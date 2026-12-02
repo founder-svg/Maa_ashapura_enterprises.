@@ -1,0 +1,44 @@
+[
+  {
+    "id": "mov-01",
+    "date": "2026-11-26 10:15",
+    "productId": "prod-01",
+    "productName": "Go Gas Commercial 19kg Cylinder",
+    "type": "Sales Dispatch",
+    "quantity": 6,
+    "statusType": "Filled",
+    "fromLocation": "Karmdhara Main Godown",
+    "toLocation": "Customer (Hotel Prince)",
+    "referenceNo": "MAE/2026-27/00142",
+    "performedBy": "Harish (Billing)",
+    "remarks": "Dispatched with invoice"
+  },
+  {
+    "id": "mov-02",
+    "date": "2026-11-26 10:15",
+    "productId": "prod-01",
+    "productName": "Go Gas Commercial 19kg Cylinder",
+    "type": "Empty Return",
+    "quantity": 6,
+    "statusType": "Empty",
+    "fromLocation": "Customer (Hotel Prince)",
+    "toLocation": "Karmdhara Main Godown",
+    "referenceNo": "MAE/2026-27/00142",
+    "performedBy": "Vikrambhai (Driver)",
+    "remarks": "Sound empty cylinders received"
+  },
+  {
+    "id": "mov-03",
+    "date": "2026-11-25 09:00",
+    "productId": "prod-01",
+    "productName": "Go Gas Commercial 19kg Cylinder",
+    "type": "Purchase Receipt",
+    "quantity": 80,
+    "statusType": "Filled",
+    "fromLocation": "Confidence Petroleum Bottling Plant (Varsana)",
+    "toLocation": "Karmdhara Main Godown",
+    "referenceNo": "CPIL-INV-8921",
+    "performedBy": "Bharatbhai (Proprietor)",
+    "remarks": "Inward stock from Go Gas company tanker/truck"
+  }
+]

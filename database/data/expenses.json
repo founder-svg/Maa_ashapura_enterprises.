@@ -1,0 +1,32 @@
+[
+  {
+    "id": "exp-01",
+    "date": "2026-11-26",
+    "category": "Fuel & Transport",
+    "description": "Diesel for Delivery Pick-up (GJ-12-BV-4821)",
+    "amount": 1500,
+    "paidTo": "Bharat Petroleum Pump Anjar",
+    "paymentMode": "UPI",
+    "voucherNo": "VCH-EXP-081"
+  },
+  {
+    "id": "exp-02",
+    "date": "2026-11-25",
+    "category": "Godown Rent",
+    "description": "Shop 33 Karmdhara Monthly Godown Maintenance",
+    "amount": 8500,
+    "paidTo": "Karmdhara Commercial Association",
+    "paymentMode": "Bank",
+    "voucherNo": "VCH-EXP-080"
+  },
+  {
+    "id": "exp-03",
+    "date": "2026-11-24",
+    "category": "Cylinder Maintenance",
+    "description": "Safety Valve Cap & Rubber O-Ring Replacement Kit (50 pcs)",
+    "amount": 650,
+    "paidTo": "Shree Krishna Tools",
+    "paymentMode": "Cash",
+    "voucherNo": "VCH-EXP-079"
+  }
+]

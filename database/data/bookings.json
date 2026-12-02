@@ -1,0 +1,50 @@
+[
+  {
+    "id": "bk-101",
+    "bookingNumber": "BK-2026-089",
+    "customerId": "cust-01",
+    "customerName": "Hotel Prince Palace & Fine Dine",
+    "customerPhone": "9825123456",
+    "customerAddress": "Near S.T. Bus Station, Bhuj Highway, Anjar",
+    "productId": "prod-01",
+    "productName": "Go Gas Commercial 19kg Cylinder",
+    "quantity": 4,
+    "bookingDate": "2026-11-26",
+    "requestedDate": "2026-11-27",
+    "status": "Assigned",
+    "source": "WhatsApp",
+    "assignedDeliveryStaff": "Vikrambhai Ahir (Driver)",
+    "notes": "Urgent for weekend kitchen prep."
+  },
+  {
+    "id": "bk-102",
+    "bookingNumber": "BK-2026-090",
+    "customerId": "cust-04",
+    "customerName": "Radhe Krishna Sweets & Farsan",
+    "customerPhone": "9909988776",
+    "customerAddress": "Ganga Naka, Main Bazar, Anjar",
+    "productId": "prod-01",
+    "productName": "Go Gas Commercial 19kg Cylinder",
+    "quantity": 2,
+    "bookingDate": "2026-11-26",
+    "requestedDate": "2026-11-26",
+    "status": "Out for Delivery",
+    "source": "Phone",
+    "assignedDeliveryStaff": "Haresh Rabari (Driver)"
+  },
+  {
+    "id": "bk-103",
+    "bookingNumber": "BK-2026-091",
+    "customerId": "cust-08",
+    "customerName": "Rameshchandra Patel",
+    "customerPhone": "9427811990",
+    "customerAddress": "Flat 302, Ashapura Heights, Near BPCL",
+    "productId": "prod-02",
+    "productName": "Go Gas Domestic 14.2kg Refill",
+    "quantity": 1,
+    "bookingDate": "2026-11-26",
+    "requestedDate": "2026-11-27",
+    "status": "New",
+    "source": "Walk-in"
+  }
+]

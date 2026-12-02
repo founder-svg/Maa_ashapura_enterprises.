@@ -1,0 +1,11 @@
+{
+  "salesLedger": "LPG Sales Account",
+  "cgstLedger": "Output CGST",
+  "sgstLedger": "Output SGST",
+  "igstLedger": "Output IGST",
+  "cashLedger": "Cash-in-Hand (Karmdhara Counter)",
+  "bankLedger": "HDFC Bank Ltd. (Anjar)",
+  "partyLedgerPrefix": "",
+  "roundOffLedger": "Round Off",
+  "purchaseLedger": "GoGas Plant Purchase A/c"
+}

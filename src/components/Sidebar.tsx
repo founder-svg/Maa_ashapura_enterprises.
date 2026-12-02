@@ -14,7 +14,8 @@ import {
   Database,
   CalendarCheck,
   Package,
-  ExternalLink
+  ExternalLink,
+  HardDrive
 } from 'lucide-react';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
@@ -30,6 +31,7 @@ export type NavTab =
   | 'payments' 
   | 'expenses'
   | 'tally' 
+  | 'drives'
   | 'reports' 
   | 'settings';
 
@@ -73,8 +75,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ]
     },
     {
-      title: 'BUSINESS INSIGHTS',
+      title: 'CLOUD & INSIGHTS',
       items: [
+        { id: 'drives' as NavTab, label: 'Cloud Drives & Vault', icon: HardDrive, badge: '75GB' },
         { id: 'reports' as NavTab, label: 'Reports & GST (GSTR-1)', icon: BarChart3 },
         { id: 'settings' as NavTab, label: 'Agency Settings', icon: Settings },
       ]

@@ -1,0 +1,41 @@
+[
+  {
+    "id": "del-01",
+    "deliveryNumber": "DLV-044",
+    "customerId": "cust-04",
+    "customerName": "Radhe Krishna Sweets & Farsan",
+    "customerPhone": "9909988776",
+    "address": "Ganga Naka, Main Bazar, Anjar",
+    "quantity": 2,
+    "productName": "Go Gas Commercial 19kg Cylinder",
+    "assignedStaff": "Haresh Rabari",
+    "driverPhone": "9825091234",
+    "vehicleNo": "GJ-12-BV-4821",
+    "deliveryDate": "2026-11-26",
+    "status": "Out for Delivery",
+    "filledDelivered": 0,
+    "emptyCollected": 0,
+    "paymentCollected": 0,
+    "paymentMethod": "UPI"
+  },
+  {
+    "id": "del-02",
+    "deliveryNumber": "DLV-043",
+    "customerId": "cust-05",
+    "customerName": "Dineshbhai V. Ahir",
+    "customerPhone": "9879512340",
+    "address": "B-14, Shivam Society, Meghpar Borichi, Anjar",
+    "quantity": 1,
+    "productName": "Go Gas Domestic 14.2kg Refill",
+    "assignedStaff": "Vikrambhai Ahir",
+    "driverPhone": "9879944112",
+    "vehicleNo": "GJ-12-AT-9023",
+    "deliveryDate": "2026-11-26",
+    "status": "Delivered",
+    "filledDelivered": 1,
+    "emptyCollected": 1,
+    "paymentCollected": 977,
+    "paymentMethod": "UPI",
+    "deliveredAt": "2026-11-26 11:45 AM"
+  }
+]

@@ -226,3 +226,49 @@ export interface TallyMapping {
   roundOffLedger: string;
   purchaseLedger: string;
 }
+
+export type DriveId = 'drive_a' | 'drive_b' | 'drive_c' | 'drive_d' | 'recycle_bin';
+
+export interface DriveTierConfig {
+  id: DriveId;
+  name: string;
+  label: string;
+  total_gb: number;
+  email: string;
+  folder_id: string;
+  color: 'blue' | 'emerald' | 'purple' | 'amber' | 'rose';
+  is_recycle_bin: boolean;
+}
+
+export interface DriveFileRecord {
+  id: string;
+  title: string;
+  file_name: string;
+  folder_category: 'Invoices' | 'Tally XML' | 'Stock Vouchers' | 'Delivery Sheets' | 'Backups' | string;
+  drive_id: DriveId;
+  original_drive?: DriveId;
+  drive_provider: 'github_drive' | 'google_drive' | 'supabase' | 'cloudinary' | 'local_drive';
+  file_size_kb: number;
+  uploaded_by: string;
+  uploaded_at: string;
+  is_deleted: boolean;
+  deleted_at?: string;
+  entity_type?: string;
+  entity_id?: string;
+  web_view_link?: string;
+  github_commit_sha?: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actor_name: string;
+  actor_role: string;
+  module: string;
+  action: string;
+  item_title: string;
+  details: string;
+  created_at: string;
+}
+
+export type BackendMode = 'github' | 'express' | 'supabase' | 'local';
+

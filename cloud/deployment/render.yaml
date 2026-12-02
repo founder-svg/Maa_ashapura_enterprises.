@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: maa-ashapura-lpg-crm-api
+    env: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BACKEND_MODE
+        value: github
+      - key: GITHUB_OWNER
+        value: founder-svg
+      - key: GITHUB_REPO
+        value: Maa_ashapura_enterprises.
+      - key: GITHUB_BRANCH
+        value: main
+      - key: STORAGE_PROVIDER
+        value: github

@@ -1,0 +1,9 @@
+{
+  "databaseName": "Maa Ashapura Enterprise LPG Agency Cloud DB",
+  "engine": "github-repo-db-v1",
+  "githubRepo": "founder-svg/Maa_ashapura_enterprises.",
+  "branch": "main",
+  "version": "1.0.0",
+  "phase": "Phase 1 (GitHub Backend + Multi-Drive Vault) -> Phase 2 Ready (Supabase + Netlify)",
+  "lastSyncedAt": "2026-12-03T00:00:00.000Z"
+}

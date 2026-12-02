@@ -1,0 +1,145 @@
+const githubDb = require('../utils/githubDbAdapter');
+const microPdf = require('../utils/microPdfGenerator');
+
+const ALLOWED_COLLECTIONS = [
+  'agency',
+  'customers',
+  'products',
+  'invoices',
+  'bookings',
+  'deliveries',
+  'movements',
+  'receipts',
+  'expenses',
+  'drive_files',
+  'tally_mapping',
+  'audit_logs'
+];
+
+exports.getBootstrapData = async (req, res, next) => {
+  try {
+    const entries = await Promise.all(
+      ALLOWED_COLLECTIONS.map(async (col) => [col, await githubDb.readCollection(col)])
+    );
+    const data = Object.fromEntries(entries);
+    res.json({ success: true, engine: 'github_repo_db', data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getCollection = async (req, res, next) => {
+  try {
+    const { collection } = req.params;
+    if (!ALLOWED_COLLECTIONS.includes(collection)) {
+      return res.status(400).json({ success: false, message: `Unknown collection: ${collection}` });
+    }
+    const records = await githubDb.readCollection(collection);
+    res.json({ success: true, collection, data: records });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.saveCollection = async (req, res, next) => {
+  try {
+    const { collection } = req.params;
+    if (!ALLOWED_COLLECTIONS.includes(collection)) {
+      return res.status(400).json({ success: false, message: `Unknown collection: ${collection}` });
+    }
+    const payload = req.body.data ?? req.body;
+    const syncInfo = await githubDb.writeCollection(
+      collection,
+      payload,
+      req.body.commitMessage || `Sync ${collection} from Maa Ashapura Backend`
+    );
+    res.json({ success: true, collection, sync: syncInfo });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.createInvoiceAndArchivePdf = async (req, res, next) => {
+  try {
+    const invoice = req.body;
+    const invoices = await githubDb.readCollection('invoices');
+    const updatedInvoices = [invoice, ...invoices.filter(i => i.id !== invoice.id)];
+    const dbSync = await githubDb.writeCollection(
+      'invoices',
+      updatedInvoices,
+      `Invoice ${invoice.invoiceNumber} created for ${invoice.customerName}`
+    );
+
+    // Auto-generate compact vector PDF (<10KB) and archive in GitHub `archive/invoices/`
+    const { buffer, sizeKB } = microPdf.generateInvoicePdf(invoice);
+    const cleanNo = (invoice.invoiceNumber || 'INV').replace(/[^a-zA-Z0-9-_]/g, '_');
+    const pdfPath = `archive/invoices/Invoice_${cleanNo}.pdf`;
+    const pdfArchive = await githubDb.archiveFile(
+      pdfPath,
+      buffer,
+      `Archive Invoice PDF ${invoice.invoiceNumber} (${sizeKB} KB)`
+    );
+
+    // Log to drive_files collection
+    const driveFiles = await githubDb.readCollection('drive_files');
+    const driveRecord = {
+      id: `df-${Date.now()}`,
+      title: `Invoice ${invoice.invoiceNumber} - ${invoice.customerName}`,
+      file_name: `Invoice_${cleanNo}.pdf`,
+      folder_category: 'Invoices',
+      drive_id: 'drive_a',
+      drive_provider: pdfArchive.syncedToGitHub ? 'github_drive' : 'local_drive',
+      file_size_kb: sizeKB,
+      uploaded_by: invoice.createdBy || 'Billing Desk',
+      uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      is_deleted: false,
+      entity_type: 'invoice',
+      entity_id: invoice.invoiceNumber,
+      web_view_link: pdfArchive.webViewLink
+    };
+    await githubDb.writeCollection('drive_files', [driveRecord, ...driveFiles]);
+
+    res.status(201).json({
+      success: true,
+      invoice,
+      pdfArchive,
+      dbSync,
+      driveRecord
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getAnalyticsSummary = async (req, res, next) => {
+  try {
+    const [invoices, customers, products, expenses] = await Promise.all([
+      githubDb.readCollection('invoices'),
+      githubDb.readCollection('customers'),
+      githubDb.readCollection('products'),
+      githubDb.readCollection('expenses')
+    ]);
+    const totalSales = invoices.reduce((s, i) => s + Number(i.grandTotal || 0), 0);
+    const totalGst = invoices.reduce((s, i) => s + Number(i.totalGst || 0), 0);
+    const totalOutstanding = customers.reduce((s, c) => s + Number(c.outstandingBalance || 0), 0);
+    const totalExpenses = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const filledCylinders = products
+      .filter(p => p.category === 'LPG Cylinder')
+      .reduce((s, p) => s + Number(p.stockFilled || 0), 0);
+
+    res.json({
+      success: true,
+      summary: {
+        totalSales,
+        totalGst,
+        totalOutstanding,
+        totalExpenses,
+        filledCylinders,
+        invoiceCount: invoices.length,
+        customerCount: customers.length
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};

@@ -1,0 +1,25 @@
+# ==============================================================================
+# NETLIFY DEPLOYMENT CONFIGURATION - MAA ASHAPURA ENTERPRISE LPG CRM
+# Ready for Phase 2 deployment on Netlify
+# ==============================================================================
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# SPA Routing Rule (prevents 404 on refresh or ?bill= links)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-XSS-Protection = "1; mode=block"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"

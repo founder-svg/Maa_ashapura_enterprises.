@@ -6,7 +6,8 @@ import {
   Share2, 
   RotateCcw,
   Smartphone,
-  Monitor
+  Monitor,
+  Database
 } from 'lucide-react';
 import { NavTab } from './Sidebar';
 
@@ -14,6 +15,9 @@ interface HeaderProps {
   onOpenMobileSidebar: () => void;
   onNavigateTab: (tab: NavTab) => void;
   onResetData: () => void;
+  onOpenBackendModal: () => void;
+  backendLabel: string;
+  isCloudWriteReady: boolean;
   isMobileDeviceView: boolean;
   setIsMobileDeviceView: (v: boolean) => void;
 }
@@ -22,6 +26,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileSidebar,
   onNavigateTab,
   onResetData,
+  onOpenBackendModal,
+  backendLabel,
+  isCloudWriteReady,
   isMobileDeviceView,
   setIsMobileDeviceView
 }) => {
@@ -72,11 +79,19 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </button>
 
-        {/* WhatsApp Direct status badge */}
-        <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium">
-          <Share2 className="w-3.5 h-3.5 text-emerald-600" />
-          <span>WhatsApp Bill Active</span>
-        </div>
+        {/* Cloud Backend & GitHub DB Status Button */}
+        <button
+          onClick={onOpenBackendModal}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+            isCloudWriteReady
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+              : 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+          }`}
+          title="Configure GitHub Repo DB, Express Server, or Supabase Cloud Sync"
+        >
+          <Database className={`w-3.5 h-3.5 ${isCloudWriteReady ? 'text-emerald-600' : 'text-blue-600'}`} />
+          <span className="hidden md:inline">{backendLabel}</span>
+        </button>
 
         {/* Reset Demo Data */}
         <button

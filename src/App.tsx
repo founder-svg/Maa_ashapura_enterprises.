@@ -14,9 +14,12 @@ import { CustomersView } from './views/CustomersView';
 import { PaymentsView } from './views/PaymentsView';
 import { ExpensesView } from './views/ExpensesView';
 import { TallyCenterView } from './views/TallyCenterView';
+import { CloudDriveView } from './views/CloudDriveView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
+import { CloudBackendModal } from './components/CloudBackendModal';
 import { useLPGStore } from './store/useLPGStore';
+import { apiClient } from './services/apiClient';
 import { Invoice, Booking, Customer } from './types';
 
 export const App: React.FC = () => {
@@ -24,6 +27,8 @@ export const App: React.FC = () => {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [isMobileDeviceView, setIsMobileDeviceView] = useState(false);
+  const [showBackendModal, setShowBackendModal] = useState(false);
+  const [backendInfo, setBackendInfo] = useState(() => apiClient.getConnectionInfo());
   
   // WhatsApp Share Modal State
   const [whatsappInvoice, setWhatsappInvoice] = useState<Invoice | null>(null);
@@ -32,7 +37,20 @@ export const App: React.FC = () => {
   // Public Online Bill Viewer State (opened from WhatsApp link)
   const [publicBillInvoice, setPublicBillInvoice] = useState<Invoice | null>(null);
 
-  const { agency, invoices, customers, resetDemoData } = useLPGStore();
+  const {
+    agency,
+    invoices,
+    lastSyncedAt,
+    syncPullFromCloud,
+    syncPushAllToCloud,
+    resetDemoData
+  } = useLPGStore();
+
+  useEffect(() => {
+    const refreshBackendInfo = () => setBackendInfo(apiClient.getConnectionInfo());
+    window.addEventListener('mae-backend-config-updated', refreshBackendInfo);
+    return () => window.removeEventListener('mae-backend-config-updated', refreshBackendInfo);
+  }, []);
 
   // Check URL parameters for direct public invoice link (?bill=INV-xxx or ?d=base64)
   useEffect(() => {
@@ -142,6 +160,8 @@ export const App: React.FC = () => {
         return <ExpensesView />;
       case 'tally':
         return <TallyCenterView />;
+      case 'drives':
+        return <CloudDriveView onOpenBackendModal={() => setShowBackendModal(true)} />;
       case 'reports':
         return <ReportsView />;
       case 'settings':
@@ -167,6 +187,17 @@ export const App: React.FC = () => {
           onOpenMobileSidebar={() => setIsMobileOpen(true)}
           onNavigateTab={setCurrentTab}
           onResetData={resetDemoData}
+          onOpenBackendModal={() => setShowBackendModal(true)}
+          backendLabel={
+            backendInfo.mode === 'supabase'
+              ? 'Supabase Live'
+              : backendInfo.mode === 'express'
+                ? 'Express API'
+                : backendInfo.githubWriteReady
+                  ? 'GitHub DB Sync ON'
+                  : 'GitHub DB (Read)'
+          }
+          isCloudWriteReady={backendInfo.githubWriteReady || backendInfo.supabaseReady}
           isMobileDeviceView={isMobileDeviceView}
           setIsMobileDeviceView={setIsMobileDeviceView}
         />
@@ -215,6 +246,15 @@ export const App: React.FC = () => {
           agency={agency}
         />
       )}
+
+      {/* Global Cloud Backend & GitHub Database Modal */}
+      <CloudBackendModal
+        isOpen={showBackendModal}
+        onClose={() => setShowBackendModal(false)}
+        onPullFromCloud={syncPullFromCloud}
+        onPushToCloud={syncPushAllToCloud}
+        lastSyncedAt={lastSyncedAt}
+      />
     </div>
   );
 };
