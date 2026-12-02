@@ -17,6 +17,7 @@ import { formatINR } from '../utils/gstCalculator';
 import { Invoice } from '../types';
 import { NavTab } from '../components/Sidebar';
 import { createWhatsAppInvoiceLink } from '../utils/whatsappHelper';
+import logoGoddess from '../assets/logo-cylinders.png';
 
 interface DashboardViewProps {
   onNavigateTab: (tab: NavTab) => void;
@@ -48,38 +49,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-radial from-orange-500/20 to-transparent pointer-events-none" />
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-orange-500/30 text-orange-300 text-xs font-semibold border border-orange-500/30">
-                Go Gas LPG Dealership
-              </span>
-              <span className="text-xs text-slate-300">Anjar - Kutch Hub</span>
+      {/* Divine Welcome Banner (Royal Navy, Sacred Gold & Flame Crimson) */}
+      <div className="bg-gradient-to-br from-[#04102E] via-[#061A48] to-[#58121B] rounded-2xl p-6 text-white shadow-xl border border-amber-400/30 relative overflow-hidden">
+        <div className="absolute -right-12 -top-12 w-72 h-72 rounded-full bg-amber-400/15 blur-3xl pointer-events-none" />
+        <div className="absolute left-1/3 -bottom-16 w-80 h-80 rounded-full bg-red-600/15 blur-3xl pointer-events-none" />
+
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-5 relative z-10">
+          <div className="flex items-center gap-4 sm:gap-5">
+            {/* Radiant Glowing Goddess Maa Ashapura Emblem */}
+            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl divine-logo-badge p-1.5 flex items-center justify-center border-2 border-amber-300 shrink-0">
+              <img
+                src={logoGoddess}
+                alt="Maa Ashapura Mataji Divine Emblem"
+                className="w-full h-full object-contain divine-logo-glow"
+              />
             </div>
-            <h2 className="text-2xl font-black tracking-tight mt-1">
-              Operations & GST Billing Portal
-            </h2>
-            <p className="text-sm text-slate-300 mt-1 max-w-xl">
-              Track filled vs empty cylinder stocks, fast counter billing, 1-click WhatsApp bills, and seamless Tally Prime XML synchronization.
-            </p>
+
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-[#061A48] text-[11px] font-black uppercase tracking-wider shadow-xs">
+                  Dealer For Go Gas
+                </span>
+                <span className="text-[11px] text-amber-200 font-semibold">
+                  || श्री आशापुरा माताजी || · Anjar – Kutch Hub
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black tracking-tight mt-1.5 text-white">
+                Maa Ashapura Enterprise · GST Billing &amp; SaaS ERP
+              </h2>
+              <p className="text-xs sm:text-sm text-amber-100/85 mt-1 max-w-xl">
+                Instant GST billing, WhatsApp PDF bill sharing, live cylinder stock &amp; godown tracking, and 1-click TallyPrime GOLD export.
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-2.5">
+          <div className="flex flex-wrap gap-2.5 shrink-0">
             <button
               onClick={() => onNavigateTab('billing')}
-              className="flex items-center gap-2 bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-orange-600/30 transition-all active:scale-95"
+              className="flex items-center gap-2 bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-orange-600/35 border border-amber-300/40 transition-all active:scale-95 cursor-pointer"
             >
-              <PlusCircle className="w-4 h-4" />
+              <PlusCircle className="w-4 h-4 text-amber-200" />
               <span>Create GST Bill (F2)</span>
             </button>
             <button
               onClick={() => onNavigateTab('tally')}
-              className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs px-4 py-2.5 rounded-xl border border-slate-700 transition-all"
+              className="flex items-center gap-2 bg-white/10 hover:bg-white/20 text-amber-100 font-bold text-xs px-4 py-2.5 rounded-xl border border-amber-300/30 transition-all cursor-pointer"
             >
-              <Database className="w-4 h-4 text-blue-400" />
+              <Database className="w-4 h-4 text-amber-300" />
               <span>Tally Export</span>
             </button>
           </div>

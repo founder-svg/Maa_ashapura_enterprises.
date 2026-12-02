@@ -216,7 +216,7 @@ export const CloudBackendModal: React.FC<CloudBackendModalProps> = ({
     >
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden my-auto">
         {/* Header */}
-        <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between border-b border-slate-800">
+        <div className="bg-gradient-to-r from-[#04102E] via-[#061A48] to-[#0B2259] text-white px-5 py-4 flex items-center justify-between border-b border-amber-400/30">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
               <Database className="w-5 h-5" />

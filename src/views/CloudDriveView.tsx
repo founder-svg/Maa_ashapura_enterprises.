@@ -237,7 +237,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white p-5 sm:p-6 rounded-2xl shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-gradient-to-br from-[#04102E] via-[#061A48] to-[#58121B] text-white p-5 sm:p-6 rounded-2xl shadow-lg border border-amber-400/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <HardDrive className="w-5 h-5 text-orange-400" />

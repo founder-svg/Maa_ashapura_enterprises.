@@ -107,23 +107,23 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
           {/* Main Printable Card */}
           <div className="border border-slate-300 rounded-lg p-6 print:border-none print:p-0">
             {/* Invoice Top Header */}
-            <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b-2 border-slate-900">
+            <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b-2 border-[#061A48]">
               <div className="space-y-1">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-white p-1 border border-slate-200 flex items-center justify-center shadow-xs shrink-0">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-16 h-16 rounded-2xl divine-logo-badge p-1 border-2 border-amber-400 flex items-center justify-center shrink-0">
                     <img 
                       src={logoCylinders} 
-                      alt="Maa Ashapura Cylinders" 
-                      className="w-full h-full object-contain"
+                      alt="Maa Ashapura Mataji Emblem" 
+                      className="w-full h-full object-contain divine-logo-glow"
                     />
                   </div>
                   <div>
-                    <h2 className="text-xl font-extrabold text-blue-950 uppercase tracking-tight">
+                    <h2 className="text-xl font-black text-[#061A48] uppercase tracking-tight">
                       {agency.name}
                     </h2>
-                    <p className="text-xs font-bold text-orange-600 uppercase">
+                    <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-amber-400 text-[#061A48] text-[10px] font-black uppercase tracking-wider">
                       {agency.tagline}
-                    </p>
+                    </span>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-600 max-w-md pt-1">

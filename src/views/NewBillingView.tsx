@@ -453,13 +453,13 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
         </div>
 
         {/* GST Tax Summary & Submit */}
-        <div className="bg-slate-900 text-white p-5 rounded-2xl shadow-xl flex flex-col justify-between space-y-4">
+        <div className="bg-gradient-to-br from-[#04102E] via-[#061A48] to-[#0B2259] text-white p-5 rounded-2xl shadow-xl border border-amber-400/30 flex flex-col justify-between space-y-4">
           <div>
-            <h3 className="font-bold text-sm text-slate-300 border-b border-slate-800 pb-2">
+            <h3 className="font-bold text-sm text-amber-300 border-b border-amber-400/20 pb-2">
               Invoice Summary
             </h3>
 
-            <div className="space-y-1.5 text-xs text-slate-300 mt-3">
+            <div className="space-y-1.5 text-xs text-slate-200 mt-3">
               <div className="flex justify-between">
                 <span>Taxable Base Value:</span>
                 <span className="font-medium text-white">{formatINR(taxableTotal)}</span>
@@ -482,14 +482,14 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
                 </div>
               )}
               {roundOff !== 0 && (
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-slate-300">
                   <span>Round Off:</span>
                   <span>{roundOff.toFixed(2)}</span>
                 </div>
               )}
-              <div className="flex justify-between text-lg font-black text-white pt-2 border-t border-slate-800">
+              <div className="flex justify-between text-lg font-black text-white pt-2 border-t border-amber-400/25">
                 <span>Grand Total:</span>
-                <span className="text-orange-400">{formatINR(roundedGrandTotal)}</span>
+                <span className="text-amber-400">{formatINR(roundedGrandTotal)}</span>
               </div>
             </div>
           </div>
@@ -497,9 +497,9 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
           {/* Action Button */}
           <button
             onClick={handleGenerateInvoice}
-            className="w-full bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-extrabold text-sm py-3 rounded-xl shadow-lg shadow-orange-600/30 transition-all active:scale-98 flex items-center justify-center gap-2"
+            className="w-full bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white font-extrabold text-sm py-3 rounded-xl shadow-lg shadow-orange-600/35 border border-amber-300/40 transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
           >
-            <Check className="w-5 h-5" />
+            <Check className="w-5 h-5 text-amber-200" />
             <span>Generate & Preview Tax Invoice</span>
           </button>
         </div>

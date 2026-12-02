@@ -95,28 +95,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside className={`
-        fixed top-0 bottom-0 left-0 z-50 w-64 bg-slate-900 text-slate-300 flex flex-col border-r border-slate-800 transition-transform duration-300 ease-in-out
+        fixed top-0 bottom-0 left-0 z-50 w-64 bg-gradient-to-b from-[#04102E] via-[#061A48] to-[#030D24] text-slate-200 flex flex-col border-r border-amber-500/20 transition-transform duration-300 ease-in-out shadow-2xl
         ${isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
       `}>
-        {/* Brand Banner */}
-        <div className="p-4 border-b border-slate-800 bg-slate-950/70">
+        {/* Top Sacred Gold & Crimson Accent Strip */}
+        <div className="h-1 w-full bg-gradient-to-r from-[#DC2626] via-[#FBBF24] to-[#EA580C]" />
+
+        {/* Divine Glowing Brand Banner */}
+        <div className="p-4 border-b border-amber-500/20 bg-gradient-to-br from-[#071D52] to-[#04102E]">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-white p-0.5 flex items-center justify-center shadow-lg shadow-orange-600/20 border border-slate-700/80 overflow-hidden shrink-0">
+            <div className="relative w-14 h-14 rounded-2xl divine-logo-badge p-1 flex items-center justify-center border-2 border-amber-400/90 overflow-visible shrink-0">
               <img 
                 src={logoCylinders} 
-                alt="Go Gas Cylinders Logo" 
-                className="w-full h-full object-contain"
+                alt="Maa Ashapura Mataji Divine Emblem" 
+                className="w-full h-full object-contain divine-logo-glow"
               />
             </div>
-            <div>
-              <h1 className="font-extrabold text-white text-sm tracking-tight leading-tight">
+            <div className="min-w-0">
+              <p className="text-[9px] font-bold text-amber-300 tracking-wider uppercase leading-none mb-1">
+                || जय श्री आशापुरा माँ ||
+              </p>
+              <h1 className="font-black text-white text-sm tracking-tight leading-tight drop-shadow-xs">
                 MAA ASHAPURA
               </h1>
-              <p className="text-[10px] font-semibold tracking-wider text-orange-400 uppercase">
+              <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-[#061A48] text-[9px] font-black uppercase tracking-wider shadow-xs">
                 Dealer For Go Gas
-              </p>
-              <span className="text-[9px] text-slate-400 flex items-center gap-1 mt-0.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
+              </span>
+              <span className="text-[9px] text-amber-100/80 flex items-center gap-1 mt-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>
                 Anjar – Kutch | FY 26-27
               </span>
             </div>
@@ -142,18 +148,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setIsMobileOpen(false);
                       }}
                       className={`
-                        w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all group
+                        w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all group
                         ${isActive 
-                          ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/30' 
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800/80'}
+                          ? 'bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] text-white font-bold shadow-lg shadow-orange-600/30 border border-amber-300/40' 
+                          : 'text-slate-200/90 hover:text-amber-200 hover:bg-white/10'}
                       `}
                     >
                       <div className="flex items-center gap-2.5">
-                        <Icon className={`w-4 h-4 transition-colors ${isActive ? 'text-white' : 'text-slate-400 group-hover:text-orange-400'}`} />
+                        <Icon className={`w-4 h-4 transition-colors ${isActive ? 'text-amber-200' : 'text-amber-400/75 group-hover:text-amber-300'}`} />
                         <span>{item.label}</span>
                       </div>
                       {item.badge && (
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold ${isActive ? 'bg-blue-700 text-white' : 'bg-slate-800 text-orange-400'}`}>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold ${isActive ? 'bg-black/25 text-amber-200' : 'bg-[#092159] text-amber-300 border border-amber-400/20'}`}>
                           {item.badge}
                         </span>
                       )}

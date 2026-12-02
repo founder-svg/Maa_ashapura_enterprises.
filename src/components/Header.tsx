@@ -33,7 +33,8 @@ export const Header: React.FC<HeaderProps> = ({
   setIsMobileDeviceView
 }) => {
   return (
-    <header className="h-16 bg-white border-b border-slate-200 px-4 lg:px-8 flex items-center justify-between sticky top-0 z-30 shadow-xs">
+    <header className="h-16 bg-white/95 backdrop-blur-md border-b border-amber-200/80 px-4 lg:px-8 flex items-center justify-between sticky top-0 z-30 shadow-xs relative">
+      <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-[#061A48] via-[#F59E0B] to-[#DC2626]" />
       {/* Left controls */}
       <div className="flex items-center gap-3">
         <button
@@ -109,11 +110,11 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Quick New Bill CTA Button */}
         <button
           onClick={() => onNavigateTab('billing')}
-          className="flex items-center gap-1.5 bg-gradient-to-r from-blue-700 to-blue-600 hover:from-blue-800 hover:to-blue-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm shadow-blue-600/30 transition-all active:scale-98"
+          className="flex items-center gap-1.5 bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white px-4 py-2 rounded-xl text-xs font-extrabold shadow-md shadow-orange-600/30 border border-amber-300/40 transition-all active:scale-95 cursor-pointer"
         >
-          <PlusCircle className="w-4 h-4" />
+          <PlusCircle className="w-4 h-4 text-amber-200" />
           <span>New GST Bill</span>
-          <kbd className="hidden sm:inline bg-blue-800/80 px-1 py-0.5 rounded text-[10px] font-mono">F2</kbd>
+          <kbd className="hidden sm:inline bg-black/25 px-1.5 py-0.5 rounded text-[10px] font-mono text-amber-200">F2</kbd>
         </button>
       </div>
     </header>

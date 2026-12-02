@@ -54,16 +54,16 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
   return (
     <div className="min-h-screen bg-slate-100/90 text-slate-800 p-3 sm:p-6 flex flex-col items-center">
       {/* Top Action Bar (no-print) */}
-      <div className="no-print w-full max-w-4xl bg-white rounded-2xl shadow-md border border-slate-200/80 p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="no-print w-full max-w-4xl bg-white rounded-2xl shadow-md border border-amber-200 p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center p-1">
-            <img src={logoCylinders} alt="Go Gas" className="w-full h-full object-contain" />
+          <div className="w-12 h-12 rounded-xl divine-logo-badge border border-amber-400 flex items-center justify-center p-1">
+            <img src={logoCylinders} alt="Maa Ashapura" className="w-full h-full object-contain divine-logo-glow" />
           </div>
           <div>
-            <h1 className="font-extrabold text-slate-900 text-sm sm:text-base">
+            <h1 className="font-black text-[#061A48] text-sm sm:text-base">
               {agency.name}
             </h1>
-            <p className="text-xs text-orange-600 font-bold uppercase">
+            <p className="text-xs text-[#DC2626] font-extrabold uppercase">
               {agency.tagline} • GST Tax Invoice
             </p>
           </div>
@@ -114,18 +114,18 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
       <div className="w-full max-w-4xl bg-white rounded-2xl shadow-xl border border-slate-300 p-6 sm:p-8 text-xs print:p-0 print:border-none print:shadow-none">
         
         {/* Header Block */}
-        <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b-2 border-slate-900">
+        <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b-2 border-[#061A48]">
           <div className="flex items-start gap-3">
-            <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0">
-              <img src={logoCylinders} alt="Maa Ashapura Cylinders" className="w-full h-full object-contain" />
+            <div className="w-16 h-16 rounded-2xl divine-logo-badge border-2 border-amber-400 p-1 flex items-center justify-center shrink-0">
+              <img src={logoCylinders} alt="Maa Ashapura Mataji Emblem" className="w-full h-full object-contain divine-logo-glow" />
             </div>
             <div className="space-y-0.5">
-              <h2 className="text-xl font-extrabold text-blue-950 uppercase tracking-tight">
+              <h2 className="text-xl font-black text-[#061A48] uppercase tracking-tight">
                 {agency.name}
               </h2>
-              <p className="text-xs font-bold text-orange-600 uppercase">
-                {agency.tagline} • LPG CYLINDER DISTRIBUTION
-              </p>
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-400 text-[#061A48] text-[10px] font-black uppercase tracking-wider">
+                {agency.tagline}
+              </span>
               <p className="text-[11px] text-slate-600 max-w-md pt-0.5">
                 {agency.address}
               </p>

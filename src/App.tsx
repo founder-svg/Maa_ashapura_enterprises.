@@ -172,7 +172,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100/70 text-slate-900 flex">
+    <div className="min-h-screen bg-[#FDF9F0] text-slate-900 flex">
       {/* Sidebar */}
       <Sidebar 
         currentTab={currentTab} 

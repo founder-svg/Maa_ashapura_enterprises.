@@ -8,14 +8,20 @@ export default {
     extend: {
       colors: {
         brand: {
-          blue: '#1E3A8A',     // Deep Navy Blue (from business card)
-          cyan: '#0284C7',     // Vibrant Cyan
-          orange: '#EA580C',   // Energetic LPG Orange (from business card)
-          red: '#DC2626',      // LPG Cylinder Red
-          dark: '#0F172A',
-          surface: '#F8FAFC',
+          blue: '#061A48',     // Deep Royal Temple Navy (from Maa Ashapura logo)
+          navy: '#061A48',
+          navyDark: '#030E2B',
+          gold: '#F59E0B',     // Sacred Saffron Gold
+          saffron: '#FB923C',  // Radiant Orange Flame
+          orange: '#EA580C',   // Energetic LPG Flame
+          red: '#DC2626',      // Sindoor Crimson Red
+          crimson: '#D91E2A',
+          ivory: '#FFFDF8',    // Warm Sacred Silk Background
+          cyan: '#0284C7',
+          dark: '#06122E',
+          surface: '#FDF9F0',
           card: '#FFFFFF',
-          border: '#E2E8F0'
+          border: '#FDE68A'
         }
       }
     },
