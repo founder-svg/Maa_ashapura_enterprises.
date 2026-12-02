@@ -439,6 +439,9 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
                 <span className="text-slate-600">Balance Due (Credit):</span>
                 <span className="font-bold text-amber-700">{formatINR(amountDue)}</span>
               </div>
+              <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200/70">
+                Tracked internally in CRM Ledger &amp; Receipts only (not shown on customer bill).
+              </p>
             </div>
           </div>
         </div>

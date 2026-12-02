@@ -172,6 +172,9 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                       }`}>
                         {inv.status}
                       </span>
+                      <span className="block text-[10px] font-semibold text-slate-500 mt-0.5">
+                        via {inv.paymentMode}
+                      </span>
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">

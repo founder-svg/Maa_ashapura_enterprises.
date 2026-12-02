@@ -65,7 +65,7 @@ class ServerMicroPdfGenerator {
       y -= 18;
     });
 
-    commands.push(`BT /F2 11 Tf 45 ${Math.min(y - 15, 580)} Td (Grand Total: Rs.${Number(invoice.grandTotal || 0).toFixed(2)} | Status: ${this.escapePdfText(invoice.status)}) Tj ET`);
+    commands.push(`BT /F2 11 Tf 45 ${Math.min(y - 15, 580)} Td (Grand Total: Rs.${Number(invoice.grandTotal || 0).toFixed(2)}) Tj ET`);
     commands.push(`${darkNavy} rg`);
     commands.push(`0 0 595.28 20 re f`);
     commands.push(`1 1 1 rg`);

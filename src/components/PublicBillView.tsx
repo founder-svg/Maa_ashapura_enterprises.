@@ -170,16 +170,16 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
 
           <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1">
             <p className="font-bold text-slate-500 uppercase text-[10px] tracking-wider mb-1">
-              Payment & Delivery Summary:
+              Supply &amp; Dispatch Details:
             </p>
             <div className="flex justify-between">
-              <span className="text-slate-600">Payment Mode:</span>
-              <span className="font-bold text-slate-900">{invoice.paymentMode}</span>
+              <span className="text-slate-600">Delivery Route:</span>
+              <span className="font-bold text-slate-900">Anjar – Gandhidham Highway</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-600">Invoice Status:</span>
-              <span className={`font-bold ${invoice.status === 'Paid' ? 'text-emerald-700' : 'text-amber-700'}`}>
-                {invoice.status}
+              <span className="text-slate-600">GST Classification:</span>
+              <span className="font-bold text-slate-900">
+                {invoice.isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
               </span>
             </div>
           </div>
@@ -264,14 +264,6 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
             <div className="flex justify-between py-2 bg-blue-950 text-white px-3 rounded-lg text-sm font-extrabold">
               <span>Grand Total:</span>
               <span className="text-orange-400">{formatINR(invoice.grandTotal)}</span>
-            </div>
-            <div className="flex justify-between py-1 pt-2">
-              <span className="text-slate-600">Amount Received / Paid:</span>
-              <span className="font-bold text-emerald-700">{formatINR(invoice.amountPaid)}</span>
-            </div>
-            <div className="flex justify-between py-1 border-t border-slate-200">
-              <span className="text-slate-700 font-bold">Balance Due:</span>
-              <span className="font-extrabold text-amber-700">{formatINR(invoice.amountDue)}</span>
             </div>
           </div>
         </div>

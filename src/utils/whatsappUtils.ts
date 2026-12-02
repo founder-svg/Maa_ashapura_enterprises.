@@ -65,12 +65,6 @@ export function formatWhatsAppInvoicePdfMessage(
   fileName: string = 'Invoice.pdf'
 ): string {
   const downloadUrl = getBillDownloadUrl(invoice);
-  const paymentStatus = invoice.amountDue <= 0 
-    ? '✅ PAID (Full)' 
-    : invoice.amountPaid > 0 
-      ? `⚠️ PARTIALLY PAID (Balance Due: ₹${invoice.amountDue.toFixed(2)})` 
-      : `⏳ UNPAID (Total Due: ₹${invoice.grandTotal.toFixed(2)})`;
-
   return `📄 *GST TAX INVOICE & OFFICIAL BILL: ${invoice.invoiceNumber}*
 🏢 *${agencyName.toUpperCase()}*
 _Authorized Dealer For Go Gas_
@@ -78,8 +72,6 @@ _Authorized Dealer For Go Gas_
 👤 *Customer:* ${invoice.customerName}
 📅 *Date:* ${invoice.date}
 🏷️ *Grand Total:* ₹${invoice.grandTotal.toFixed(2)}
-💳 *Payment Mode:* ${invoice.paymentMode}
-📌 *Status:* ${paymentStatus}
 
 📥 *DOWNLOAD / VIEW OFFICIAL ONLINE PDF BILL:*
 ${downloadUrl}

@@ -186,7 +186,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                     <strong>State:</strong> {invoice.customerState} (Code: {invoice.customerStateCode})
                   </p>
                   <p className="text-slate-700 text-[11px]">
-                    <strong>Payment Mode:</strong> <span className="font-bold text-slate-900">{invoice.paymentMode}</span>
+                    <strong>Supply Type:</strong> {invoice.isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
                   </p>
                 </div>
               </div>
@@ -281,17 +281,6 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                 <div className="flex justify-between font-extrabold text-base text-blue-950 pt-2 border-t-2 border-slate-300">
                   <span>Grand Total:</span>
                   <span>{formatINR(invoice.grandTotal)}</span>
-                </div>
-
-                <div className="pt-2 border-t border-slate-200 space-y-1">
-                  <div className="flex justify-between text-emerald-700 font-semibold text-xs">
-                    <span>Amount Paid:</span>
-                    <span>{formatINR(invoice.amountPaid)}</span>
-                  </div>
-                  <div className="flex justify-between text-amber-800 font-bold text-xs">
-                    <span>Balance Due:</span>
-                    <span>{formatINR(invoice.amountDue)}</span>
-                  </div>
                 </div>
               </div>
             </div>

@@ -5,12 +5,6 @@ export function formatWhatsAppMessage(invoice: Invoice, dealerName: string = 'Ma
     `• ${item.productName} x ${item.quantity} = ₹${item.lineTotal.toFixed(2)}`
   ).join('\n');
 
-  const paymentStatus = invoice.amountDue <= 0 
-    ? '✅ PAID (Full)' 
-    : invoice.amountPaid > 0 
-      ? `⚠️ PARTIALLY PAID (Balance Due: ₹${invoice.amountDue.toFixed(2)})` 
-      : `⏳ UNPAID (Total Due: ₹${invoice.grandTotal.toFixed(2)})`;
-
   return `*GST TAX INVOICE - ${dealerName.toUpperCase()}*
 ---------------------------------------
 Dear *${invoice.customerName}*,
@@ -25,8 +19,6 @@ ${itemLines}
 💰 *Taxable Base:* ₹${invoice.taxableTotal.toFixed(2)}
 📊 *Total GST:* ₹${invoice.totalGst.toFixed(2)}
 🏷️ *Grand Total:* ₹${invoice.grandTotal.toFixed(2)}
-💳 *Payment Mode:* ${invoice.paymentMode}
-📌 *Status:* ${paymentStatus}
 
 ---------------------------------------
 *MAA ASHAPURA ENTERPRISE*
