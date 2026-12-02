@@ -179,6 +179,9 @@ export interface PaymentReceipt {
   referenceNo?: string;
   invoiceId?: string;
   invoiceNumber?: string;
+  emptyCylindersReturned?: number;
+  cylinderProductId?: string;
+  cylinderProductName?: string;
   notes?: string;
   receivedBy: string;
 }

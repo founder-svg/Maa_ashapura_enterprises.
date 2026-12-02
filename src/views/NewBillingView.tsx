@@ -51,7 +51,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
       igstAmount: 0,
       totalTax: 1281.60,
       lineTotal: 8401.60,
-      emptyCylindersReturned: 4
+      emptyCylindersReturned: 0
     }
   ]);
 
@@ -110,7 +110,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
       igstAmount: calc.igstAmount,
       totalTax: calc.totalTax,
       lineTotal: calc.totalAmount,
-      emptyCylindersReturned: 1
+      emptyCylindersReturned: 0
     };
     setItems([...items, newItem]);
   };
@@ -147,7 +147,10 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
       return;
     }
 
-    const calculatedEmptyReturns = items.reduce((a, i) => a + (Number(i.emptyCylindersReturned) || 0), 0);
+    const emptyBottlesCollected = paymentMode !== 'Credit' || amountPaidNumber > 0 ? (Number(emptyReturnedTotal) || 0) : 0;
+    const updatedItems = items.map((it, idx) =>
+      idx === 0 ? { ...it, emptyCylindersReturned: emptyBottlesCollected } : { ...it, emptyCylindersReturned: 0 }
+    );
 
     const newInv: Invoice = {
       id: `inv-${Date.now()}`,
@@ -164,7 +167,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
       customerStateCode: selectedCustomer.stateCode,
       placeOfSupply: `${selectedCustomer.state} (${selectedCustomer.stateCode})`,
       isInterState,
-      items,
+      items: updatedItems,
       taxableTotal,
       cgstTotal,
       sgstTotal,
@@ -177,7 +180,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
       amountDue,
       paymentMode,
       status: amountDue <= 0 ? 'Paid' : (amountPaidNumber > 0 ? 'Partially Paid' : 'Unpaid'),
-      emptyReturnedTotal: calculatedEmptyReturns,
+      emptyReturnedTotal: emptyBottlesCollected,
       createdBy: 'Billing Operator (Harish)',
       createdAt: new Date().toISOString()
     };
@@ -288,13 +291,12 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
-                <th className="pb-2 w-1/3">Item / Cylinder Variant</th>
-                <th className="pb-2 text-center w-20">HSN</th>
-                <th className="pb-2 text-center w-24">Qty (Filled)</th>
-                <th className="pb-2 text-center w-24">Empty Received</th>
-                <th className="pb-2 text-right w-24">Rate (₹)</th>
-                <th className="pb-2 text-center w-16">GST %</th>
-                <th className="pb-2 text-right w-28">Total (₹)</th>
+                <th className="pb-2 w-2/5">Item / Cylinder Variant</th>
+                <th className="pb-2 text-center w-24">HSN</th>
+                <th className="pb-2 text-center w-28">Qty (Filled)</th>
+                <th className="pb-2 text-right w-28">Rate (₹)</th>
+                <th className="pb-2 text-center w-20">GST %</th>
+                <th className="pb-2 text-right w-32">Total (₹)</th>
                 <th className="pb-2 text-center w-10"></th>
               </tr>
             </thead>
@@ -334,17 +336,6 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
                         value={item.quantity}
                         onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
                         className="w-20 text-center font-bold bg-slate-50 border border-slate-300 rounded-lg p-1.5 focus:bg-white outline-none"
-                      />
-                    </td>
-
-                    <td className="py-2.5 px-2 text-center">
-                      <input 
-                        type="number"
-                        min="0"
-                        value={item.emptyCylindersReturned || 0}
-                        onChange={(e) => handleItemChange(idx, 'emptyCylindersReturned', e.target.value)}
-                        className="w-20 text-center font-bold bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-lg p-1.5 focus:bg-white outline-none"
-                        title="Empty cylinders collected back from customer"
                       />
                     </td>
 
@@ -416,17 +407,32 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
             </div>
 
             {paymentMode !== 'Credit' && (
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Amount Received Now (₹):
-                </label>
-                <input 
-                  type="number"
-                  placeholder={String(roundedGrandTotal)}
-                  value={amountPaidCustom}
-                  onChange={(e) => setAmountPaidCustom(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold focus:border-blue-500 outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Amount Received Now (₹):
+                  </label>
+                  <input 
+                    type="number"
+                    placeholder={String(roundedGrandTotal)}
+                    value={amountPaidCustom}
+                    onChange={(e) => setAmountPaidCustom(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold focus:border-blue-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Empty Bottles Received (Nos):
+                  </label>
+                  <input 
+                    type="number"
+                    min="0"
+                    value={emptyReturnedTotal}
+                    onChange={(e) => setEmptyReturnedTotal(Math.max(0, Number(e.target.value)))}
+                    className="w-full bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3 py-2 font-bold focus:bg-white outline-none"
+                    title="Empty bottles/cylinders returned by customer during payment"
+                  />
+                </div>
               </div>
             )}
 

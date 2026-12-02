@@ -16,15 +16,18 @@ import { PaymentReceipt } from '../types';
 import { formatINR } from '../utils/gstCalculator';
 
 export const PaymentsView: React.FC = () => {
-  const { receipts, invoices, customers, addPaymentReceipt } = useLPGStore();
+  const { receipts, invoices, customers, products, addPaymentReceipt } = useLPGStore();
   const [showModal, setShowModal] = useState(false);
 
   // Modal State
+  const cylinderProducts = products.filter(p => p.category === 'LPG Cylinder');
   const [customerId, setCustomerId] = useState(customers[0]?.id || '');
   const [amount, setAmount] = useState<number>(0);
   const [paymentMode, setPaymentMode] = useState<PaymentReceipt['paymentMode']>('UPI');
   const [referenceNo, setReferenceNo] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
+  const [emptyCylindersReturned, setEmptyCylindersReturned] = useState<number>(0);
+  const [cylinderProductId, setCylinderProductId] = useState<string>(cylinderProducts[0]?.id || '');
 
   const totalCollected = receipts.reduce((a, r) => a + r.amount, 0);
   const totalOutstanding = customers.reduce((a, c) => a + (c.outstandingBalance || 0), 0);
@@ -34,6 +37,7 @@ export const PaymentsView: React.FC = () => {
     const cust = customers.find(c => c.id === customerId);
     if (!cust || amount <= 0) return;
 
+    const selectedCyl = cylinderProducts.find(p => p.id === cylinderProductId) || cylinderProducts[0];
     const receipt: PaymentReceipt = {
       id: `rec-${Date.now()}`,
       receiptNumber: `REC-${String(receipts.length + 84).padStart(4, '0')}`,
@@ -44,6 +48,9 @@ export const PaymentsView: React.FC = () => {
       paymentMode,
       referenceNo: referenceNo || 'Counter Payment',
       invoiceId: selectedInvoiceId || undefined,
+      emptyCylindersReturned: Number(emptyCylindersReturned) || 0,
+      cylinderProductId: selectedCyl?.id,
+      cylinderProductName: selectedCyl?.name,
       receivedBy: 'Billing Cashier'
     };
 
@@ -51,6 +58,7 @@ export const PaymentsView: React.FC = () => {
     setShowModal(false);
     setAmount(0);
     setReferenceNo('');
+    setEmptyCylindersReturned(0);
   };
 
   return (
@@ -142,6 +150,11 @@ export const PaymentsView: React.FC = () => {
                       <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[10px] font-semibold">
                         {r.paymentMode}
                       </span>
+                      {(r.emptyCylindersReturned || 0) > 0 && (
+                        <span className="block text-[10px] text-emerald-700 font-bold mt-0.5">
+                          +{r.emptyCylindersReturned} Empty Bottle(s)
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 text-right font-black text-emerald-800 text-sm">
                       {formatINR(r.amount)}
@@ -269,6 +282,38 @@ export const PaymentsView: React.FC = () => {
                     onChange={(e) => setReferenceNo(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-slate-900 outline-none"
                   />
+                </div>
+              </div>
+
+              {/* Empty Bottles Received During Payment */}
+              <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div>
+                  <label className="block font-bold text-emerald-900 mb-1">
+                    Empty Bottles Received:
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={emptyCylindersReturned}
+                    onChange={(e) => setEmptyCylindersReturned(Math.max(0, Number(e.target.value)))}
+                    className="w-full bg-white border border-emerald-300 rounded-xl p-2 font-bold text-emerald-900 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-emerald-900 mb-1">
+                    Bottle / Cylinder Variant:
+                  </label>
+                  <select
+                    value={cylinderProductId}
+                    onChange={(e) => setCylinderProductId(e.target.value)}
+                    className="w-full bg-white border border-emerald-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                  >
+                    {cylinderProducts.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.cylinderWeight || p.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
             </div>

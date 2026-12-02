@@ -271,6 +271,7 @@ export function useLPGStore() {
       return next;
     });
 
+    // Update linked invoice if provided
     if (invoiceId) {
       setInvoices(prev => {
         const next = prev.map(inv => {
@@ -288,7 +289,47 @@ export function useLPGStore() {
       });
     }
 
-    recordAudit('Payments', 'RECEIPT_RECORDED', receipt.receiptNumber, `Collected ₹${receipt.amount} from ${receipt.customerName}`);
+    // Update Godown Empty Cylinder Stock if empty bottles were collected during payment
+    const emptiesCollected = Number(receipt.emptyCylindersReturned) || 0;
+    if (emptiesCollected > 0) {
+      const targetProdId = receipt.cylinderProductId || products.find(p => p.category === 'LPG Cylinder')?.id;
+      const targetProd = products.find(p => p.id === targetProdId);
+      if (targetProd) {
+        setProducts(prev => {
+          const next = prev.map(p =>
+            p.id === targetProd.id
+              ? { ...p, stockEmpty: p.stockEmpty + emptiesCollected }
+              : p
+          );
+          saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+          apiClient.syncCollection('products', next, `Empty bottle return during payment ${receipt.receiptNumber}`).catch(() => {});
+          return next;
+        });
+
+        const emptyMovement: InventoryMovement = {
+          id: `mov-${Date.now()}-pay-emp`,
+          date: new Date().toISOString().replace('T', ' ').substring(0, 16),
+          productId: targetProd.id,
+          productName: targetProd.name,
+          type: 'Empty Return',
+          quantity: emptiesCollected,
+          statusType: 'Empty',
+          fromLocation: `Customer (${receipt.customerName})`,
+          toLocation: 'Karmdhara Main Godown',
+          referenceNo: receipt.receiptNumber,
+          performedBy: receipt.receivedBy,
+          remarks: `Empty bottles collected at payment (${receipt.paymentMode})`
+        };
+        setMovements(prev => {
+          const next = [emptyMovement, ...prev];
+          saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+          apiClient.syncCollection('movements', next, `Empty return movement ${receipt.receiptNumber}`).catch(() => {});
+          return next;
+        });
+      }
+    }
+
+    recordAudit('Payments', 'RECEIPT_RECORDED', receipt.receiptNumber, `Collected ₹${receipt.amount} from ${receipt.customerName}${emptiesCollected > 0 ? ` + ${emptiesCollected} empty bottle(s)` : ''}`);
   };
 
   const addCustomer = (customer: Customer) => {
