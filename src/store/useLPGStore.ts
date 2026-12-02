@@ -342,6 +342,109 @@ export function useLPGStore() {
     recordAudit('Customers', 'CUSTOMER_ADDED', customer.name, `Registered ${customer.category} customer`);
   };
 
+  const updateCustomer = (updated: Customer) => {
+    setCustomers(prev => {
+      const next = prev.map(c => c.id === updated.id ? updated : c);
+      saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
+      apiClient.syncCollection('customers', next, `Update customer ${updated.name}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Customers', 'CUSTOMER_UPDATED', updated.name, `Updated customer profile (${updated.phone})`);
+  };
+
+  const deleteCustomer = (customerId: string) => {
+    const target = customers.find(c => c.id === customerId);
+    setCustomers(prev => {
+      const next = prev.filter(c => c.id !== customerId);
+      saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
+      apiClient.syncCollection('customers', next, `Delete customer ${target?.name || customerId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Customers', 'CUSTOMER_DELETED', target?.name || customerId, 'Removed customer record');
+  };
+
+  const updateInvoice = (updated: Invoice) => {
+    setInvoices(prev => {
+      const next = prev.map(i => i.id === updated.id ? updated : i);
+      saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
+      apiClient.syncCollection('invoices', next, `Update invoice ${updated.invoiceNumber}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Billing', 'INVOICE_UPDATED', updated.invoiceNumber, `Edited invoice total ₹${updated.grandTotal.toFixed(2)}`);
+  };
+
+  const deleteInvoice = (invoiceId: string) => {
+    const target = invoices.find(i => i.id === invoiceId);
+    setInvoices(prev => {
+      const next = prev.filter(i => i.id !== invoiceId);
+      saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
+      apiClient.syncCollection('invoices', next, `Delete invoice ${target?.invoiceNumber || invoiceId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Billing', 'INVOICE_DELETED', target?.invoiceNumber || invoiceId, 'Deleted GST invoice');
+  };
+
+  const addProduct = (product: Product) => {
+    setProducts(prev => {
+      const next = [product, ...prev];
+      saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+      apiClient.syncCollection('products', next, `Add product ${product.name}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Inventory', 'PRODUCT_ADDED', product.name, `Added ${product.category} (${product.sku})`);
+  };
+
+  const updateProduct = (updated: Product) => {
+    setProducts(prev => {
+      const next = prev.map(p => p.id === updated.id ? updated : p);
+      saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+      apiClient.syncCollection('products', next, `Update product ${updated.name}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Inventory', 'PRODUCT_UPDATED', updated.name, `Updated rate ₹${updated.sellingPrice}`);
+  };
+
+  const deleteProduct = (productId: string) => {
+    const target = products.find(p => p.id === productId);
+    setProducts(prev => {
+      const next = prev.filter(p => p.id !== productId);
+      saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+      apiClient.syncCollection('products', next, `Delete product ${target?.name || productId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Inventory', 'PRODUCT_DELETED', target?.name || productId, 'Deleted product SKU');
+  };
+
+  const deleteMovement = (movementId: string) => {
+    setMovements(prev => {
+      const next = prev.filter(m => m.id !== movementId);
+      saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+      apiClient.syncCollection('movements', next, `Delete stock movement ${movementId}`).catch(() => {});
+      return next;
+    });
+  };
+
+  const updatePaymentReceipt = (updated: PaymentReceipt) => {
+    setReceipts(prev => {
+      const next = prev.map(r => r.id === updated.id ? updated : r);
+      saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
+      apiClient.syncCollection('receipts', next, `Update receipt ${updated.receiptNumber}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Payments', 'RECEIPT_UPDATED', updated.receiptNumber, `Updated receipt ₹${updated.amount} (${updated.paymentMode})`);
+  };
+
+  const deletePaymentReceipt = (receiptId: string) => {
+    const target = receipts.find(r => r.id === receiptId);
+    setReceipts(prev => {
+      const next = prev.filter(r => r.id !== receiptId);
+      saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
+      apiClient.syncCollection('receipts', next, `Delete receipt ${target?.receiptNumber || receiptId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Payments', 'RECEIPT_DELETED', target?.receiptNumber || receiptId, 'Deleted payment receipt');
+  };
+
   const adjustStock = (productId: string, deltaFilled: number, deltaEmpty: number, deltaDamaged: number, remarks: string) => {
     let prodName = '';
     setProducts(prev => {
@@ -406,6 +509,27 @@ export function useLPGStore() {
     });
   };
 
+  const updateBooking = (updated: Booking) => {
+    setBookings(prev => {
+      const next = prev.map(b => b.id === updated.id ? updated : b);
+      saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
+      apiClient.syncCollection('bookings', next, `Update booking ${updated.bookingNumber}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Bookings', 'BOOKING_UPDATED', updated.bookingNumber, `Updated booking (${updated.customerName})`);
+  };
+
+  const deleteBooking = (bookingId: string) => {
+    const target = bookings.find(b => b.id === bookingId);
+    setBookings(prev => {
+      const next = prev.filter(b => b.id !== bookingId);
+      saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
+      apiClient.syncCollection('bookings', next, `Delete booking ${target?.bookingNumber || bookingId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Bookings', 'BOOKING_DELETED', target?.bookingNumber || bookingId, 'Deleted booking');
+  };
+
   const addDelivery = (d: Delivery) => {
     setDeliveries(prev => {
       const next = [d, ...prev];
@@ -413,6 +537,28 @@ export function useLPGStore() {
       apiClient.syncCollection('deliveries', next, `Delivery run ${d.deliveryNumber}`).catch(() => {});
       return next;
     });
+    recordAudit('Deliveries', 'DELIVERY_CREATED', d.deliveryNumber, `Assigned ${d.quantity}x ${d.productName} to ${d.assignedStaff}`);
+  };
+
+  const updateDelivery = (updated: Delivery) => {
+    setDeliveries(prev => {
+      const next = prev.map(d => d.id === updated.id ? updated : d);
+      saveAndBroadcast(STORAGE_KEYS.DELIVERIES, next);
+      apiClient.syncCollection('deliveries', next, `Update delivery ${updated.deliveryNumber}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Deliveries', 'DELIVERY_UPDATED', updated.deliveryNumber, `Updated delivery run (${updated.status})`);
+  };
+
+  const deleteDelivery = (deliveryId: string) => {
+    const target = deliveries.find(d => d.id === deliveryId);
+    setDeliveries(prev => {
+      const next = prev.filter(d => d.id !== deliveryId);
+      saveAndBroadcast(STORAGE_KEYS.DELIVERIES, next);
+      apiClient.syncCollection('deliveries', next, `Delete delivery ${target?.deliveryNumber || deliveryId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Deliveries', 'DELIVERY_DELETED', target?.deliveryNumber || deliveryId, 'Deleted delivery run');
   };
 
   const completeDelivery = (deliveryId: string, emptyCollected: number, paymentCollected: number) => {
@@ -440,6 +586,37 @@ export function useLPGStore() {
       const next = [e, ...prev];
       saveAndBroadcast(STORAGE_KEYS.EXPENSES, next);
       apiClient.syncCollection('expenses', next, `Record expense ${e.category}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Expenses', 'EXPENSE_ADDED', e.voucherNo, `₹${e.amount} - ${e.description}`);
+  };
+
+  const updateExpense = (updated: Expense) => {
+    setExpenses(prev => {
+      const next = prev.map(e => e.id === updated.id ? updated : e);
+      saveAndBroadcast(STORAGE_KEYS.EXPENSES, next);
+      apiClient.syncCollection('expenses', next, `Update expense ${updated.voucherNo}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Expenses', 'EXPENSE_UPDATED', updated.voucherNo, `Updated expense ₹${updated.amount}`);
+  };
+
+  const deleteExpense = (expenseId: string) => {
+    const target = expenses.find(e => e.id === expenseId);
+    setExpenses(prev => {
+      const next = prev.filter(e => e.id !== expenseId);
+      saveAndBroadcast(STORAGE_KEYS.EXPENSES, next);
+      apiClient.syncCollection('expenses', next, `Delete expense ${target?.voucherNo || expenseId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Expenses', 'EXPENSE_DELETED', target?.voucherNo || expenseId, 'Deleted expense voucher');
+  };
+
+  const updateDriveFile = (fileId: string, updates: Partial<DriveFileRecord>) => {
+    setDriveFiles(prev => {
+      const next = prev.map(f => f.id === fileId ? { ...f, ...updates } : f);
+      saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
+      apiClient.syncCollection('drive_files', next, `Update drive record ${fileId}`).catch(() => {});
       return next;
     });
   };
@@ -633,25 +810,42 @@ export function useLPGStore() {
     setAgency,
     customers,
     addCustomer,
+    updateCustomer,
+    deleteCustomer,
     products,
+    addProduct,
+    updateProduct,
+    deleteProduct,
     adjustStock,
     invoices,
     addInvoice,
+    updateInvoice,
+    deleteInvoice,
     bookings,
     addBooking,
+    updateBooking,
     updateBookingStatus,
+    deleteBooking,
     deliveries,
     addDelivery,
+    updateDelivery,
+    deleteDelivery,
     completeDelivery,
     movements,
+    deleteMovement,
     receipts,
     addPaymentReceipt,
+    updatePaymentReceipt,
+    deletePaymentReceipt,
     expenses,
     addExpense,
+    updateExpense,
+    deleteExpense,
     tallyMapping,
     setTallyMapping,
     driveFiles,
     addDriveFile,
+    updateDriveFile,
     moveDriveFile,
     deleteDriveFile,
     restoreDriveFile,

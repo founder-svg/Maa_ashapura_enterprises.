@@ -9,11 +9,15 @@ import {
   Calendar,
   CheckCircle,
   Clock,
-  AlertCircle
+  AlertCircle,
+  Eye,
+  Pencil,
+  Trash2,
+  X
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
-import { Invoice } from '../types';
-import { formatINR } from '../utils/gstCalculator';
+import { Invoice, InvoiceItem, InvoiceStatus } from '../types';
+import { formatINR, calculateLineGST, numberToWordsINR } from '../utils/gstCalculator';
 import { generateTallyCSV, downloadFile } from '../utils/tallyExporter';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 
@@ -28,9 +32,92 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   onSendWhatsApp,
   onNewBill
 }) => {
-  const { invoices } = useLPGStore();
+  const { invoices, updateInvoice, deleteInvoice } = useLPGStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Paid' | 'Partially Paid' | 'Unpaid'>('All');
+  const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editDueDate, setEditDueDate] = useState('');
+  const [editPaymentMode, setEditPaymentMode] = useState<Invoice['paymentMode']>('UPI');
+  const [editAmountPaid, setEditAmountPaid] = useState<number>(0);
+  const [editNotes, setEditNotes] = useState('');
+  const [editItems, setEditItems] = useState<InvoiceItem[]>([]);
+
+  const recalculateItems = (items: InvoiceItem[], isInterState: boolean) =>
+    items.map(item => {
+      const calc = calculateLineGST(item.quantity, item.rate, item.discount, item.gstRate, isInterState);
+      return {
+        ...item,
+        taxableAmount: calc.taxableAmount,
+        cgstAmount: calc.cgstAmount,
+        sgstAmount: calc.sgstAmount,
+        igstAmount: calc.igstAmount,
+        totalTax: calc.totalTax,
+        lineTotal: calc.totalAmount,
+      };
+    });
+
+  const openEditInvoice = (inv: Invoice) => {
+    setEditingInvoice(inv);
+    setEditDate(inv.date);
+    setEditDueDate(inv.dueDate);
+    setEditPaymentMode(inv.paymentMode);
+    setEditAmountPaid(inv.amountPaid);
+    setEditNotes(inv.notes || '');
+    setEditItems(inv.items.map(item => ({ ...item })));
+  };
+
+  const handleEditItemChange = (index: number, field: 'quantity' | 'rate' | 'discount' | 'gstRate', value: number) => {
+    if (!editingInvoice) return;
+    const next = editItems.map((it, idx) => (idx === index ? { ...it, [field]: Math.max(0, value) } : it));
+    setEditItems(recalculateItems(next, editingInvoice.isInterState));
+  };
+
+  const editTotals = React.useMemo(() => {
+    const taxableTotal = Number(editItems.reduce((s, i) => s + i.taxableAmount, 0).toFixed(2));
+    const cgstTotal = Number(editItems.reduce((s, i) => s + i.cgstAmount, 0).toFixed(2));
+    const sgstTotal = Number(editItems.reduce((s, i) => s + i.sgstAmount, 0).toFixed(2));
+    const igstTotal = Number(editItems.reduce((s, i) => s + i.igstAmount, 0).toFixed(2));
+    const totalGst = Number((cgstTotal + sgstTotal + igstTotal).toFixed(2));
+    const rawTotal = taxableTotal + totalGst;
+    const grandTotal = Math.round(rawTotal);
+    const roundOff = Number((grandTotal - rawTotal).toFixed(2));
+    const safePaid = Math.min(grandTotal, Math.max(0, Number(editAmountPaid) || 0));
+    const amountDue = Number((grandTotal - safePaid).toFixed(2));
+    const status: InvoiceStatus = amountDue <= 0 ? 'Paid' : safePaid > 0 ? 'Partially Paid' : 'Unpaid';
+    return { taxableTotal, cgstTotal, sgstTotal, igstTotal, totalGst, roundOff, grandTotal, safePaid, amountDue, status };
+  }, [editItems, editAmountPaid]);
+
+  const handleSaveEditInvoice = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInvoice || editItems.length === 0) return;
+    updateInvoice({
+      ...editingInvoice,
+      date: editDate,
+      dueDate: editDueDate,
+      items: editItems,
+      taxableTotal: editTotals.taxableTotal,
+      cgstTotal: editTotals.cgstTotal,
+      sgstTotal: editTotals.sgstTotal,
+      igstTotal: editTotals.igstTotal,
+      totalGst: editTotals.totalGst,
+      roundOff: editTotals.roundOff,
+      grandTotal: editTotals.grandTotal,
+      amountInWords: numberToWordsINR(editTotals.grandTotal),
+      paymentMode: editPaymentMode,
+      amountPaid: editTotals.safePaid,
+      amountDue: editTotals.amountDue,
+      status: editTotals.status,
+      notes: editNotes.trim() || undefined,
+    });
+    setEditingInvoice(null);
+  };
+
+  const handleDeleteInvoice = (inv: Invoice) => {
+    if (window.confirm(`Delete GST Invoice ${inv.invoiceNumber} (${inv.customerName} - ${formatINR(inv.grandTotal)})?`)) {
+      deleteInvoice(inv.id);
+    }
+  };
 
   const filteredInvoices = invoices.filter(inv => {
     const matchesSearch = 
@@ -178,8 +265,36 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        {/* View / Preview Invoice */}
+                        <button
+                          type="button"
+                          onClick={() => onSelectInvoice(inv)}
+                          className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                          title="View / Preview Invoice"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        {/* Edit Invoice */}
+                        <button
+                          type="button"
+                          onClick={() => openEditInvoice(inv)}
+                          className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                          title="Edit GST Invoice"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        {/* Delete Invoice */}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteInvoice(inv)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="Delete Invoice"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                         {/* Direct PDF Download */}
                         <button
+                          type="button"
                           onClick={() => lpgPdfGenerator.downloadInvoicePdf(inv)}
                           className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
                           title="Download Invoice Vector PDF file"
@@ -188,6 +303,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                         </button>
                         {/* WhatsApp PDF Share Modal */}
                         <button
+                          type="button"
                           onClick={() => onSendWhatsApp(inv)}
                           className="flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold px-2.5 py-1.5 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
                           title="Send GST invoice in PDF file to WhatsApp"
@@ -195,11 +311,12 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                           <Share2 className="w-3.5 h-3.5" />
                           <span className="hidden md:inline">WhatsApp PDF</span>
                         </button>
-                        {/* View / Print */}
+                        {/* Print Invoice */}
                         <button
+                          type="button"
                           onClick={() => onSelectInvoice(inv)}
                           className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-                          title="Print / View Invoice"
+                          title="Print Invoice"
                         >
                           <Printer className="w-4 h-4 text-blue-600" />
                         </button>
@@ -212,6 +329,189 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Edit GST Invoice Modal */}
+      {editingInvoice && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSaveEditInvoice} className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">Edit GST Invoice {editingInvoice.invoiceNumber}</h3>
+                <p className="text-[11px] text-amber-300 font-semibold">Party: {editingInvoice.customerName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingInvoice(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Invoice Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={editDate}
+                    onChange={e => setEditDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Due Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={editDueDate}
+                    onChange={e => setEditDueDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Payment Mode (CRM)</label>
+                  <select
+                    value={editPaymentMode}
+                    onChange={e => setEditPaymentMode(e.target.value as Invoice['paymentMode'])}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-semibold outline-none"
+                  >
+                    <option value="UPI">UPI</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Credit">Credit</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Amount Paid (₹ CRM)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max={editTotals.grandTotal}
+                    value={editAmountPaid}
+                    onChange={e => setEditAmountPaid(Number(e.target.value))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-emerald-800 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500 font-bold">
+                    <tr>
+                      <th className="py-2 px-3">Item Description</th>
+                      <th className="py-2 px-2 w-20">Qty</th>
+                      <th className="py-2 px-2 w-24">Rate (₹)</th>
+                      <th className="py-2 px-2 w-24">Disc (₹)</th>
+                      <th className="py-2 px-2 w-20">GST %</th>
+                      <th className="py-2 px-3 text-right">Line Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {editItems.map((item, idx) => (
+                      <tr key={item.id}>
+                        <td className="py-2 px-3 font-semibold text-slate-900">{item.productName}</td>
+                        <td className="py-2 px-2">
+                          <input
+                            type="number"
+                            min="1"
+                            value={item.quantity}
+                            onChange={e => handleEditItemChange(idx, 'quantity', Number(e.target.value))}
+                            className="w-full px-2 py-1 border border-slate-300 rounded-lg font-bold text-center"
+                          />
+                        </td>
+                        <td className="py-2 px-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={item.rate}
+                            onChange={e => handleEditItemChange(idx, 'rate', Number(e.target.value))}
+                            className="w-full px-2 py-1 border border-slate-300 rounded-lg font-semibold text-right"
+                          />
+                        </td>
+                        <td className="py-2 px-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={item.discount}
+                            onChange={e => handleEditItemChange(idx, 'discount', Number(e.target.value))}
+                            className="w-full px-2 py-1 border border-slate-300 rounded-lg text-right"
+                          />
+                        </td>
+                        <td className="py-2 px-2">
+                          <select
+                            value={item.gstRate}
+                            onChange={e => handleEditItemChange(idx, 'gstRate', Number(e.target.value))}
+                            className="w-full px-1.5 py-1 border border-slate-300 rounded-lg font-semibold"
+                          >
+                            <option value={0}>0%</option>
+                            <option value={5}>5%</option>
+                            <option value={12}>12%</option>
+                            <option value={18}>18%</option>
+                            <option value={28}>28%</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-3 text-right font-black text-slate-900">
+                          {formatINR(item.lineTotal)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Invoice Remarks / Delivery Note</label>
+                  <textarea
+                    rows={2}
+                    value={editNotes}
+                    onChange={e => setEditNotes(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none"
+                    placeholder="Optional route or dispatch remarks..."
+                  />
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Taxable Value:</span>
+                    <span className="font-semibold">{formatINR(editTotals.taxableTotal)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Total GST:</span>
+                    <span className="font-semibold">{formatINR(editTotals.totalGst)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-black text-[#061A48] pt-1 border-t border-slate-200">
+                    <span>Grand Total:</span>
+                    <span>{formatINR(editTotals.grandTotal)}</span>
+                  </div>
+                  <div className="flex justify-between text-[11px] font-bold text-slate-700 pt-1">
+                    <span>CRM Status: {editTotals.status}</span>
+                    <span className="text-rose-600">Balance Due: {formatINR(editTotals.amountDue)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingInvoice(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#061A48] hover:bg-blue-900 text-white font-bold cursor-pointer"
+              >
+                Update GST Invoice
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

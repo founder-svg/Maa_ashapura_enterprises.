@@ -14,12 +14,87 @@ import { useLPGStore } from '../store/useLPGStore';
 import { Customer, CustomerCategory } from '../types';
 import { formatINR } from '../utils/gstCalculator';
 
+import { Eye as ViewCustomerIcon, Pencil as EditCustomerIcon, Trash2 as DeleteCustomerIcon, X as CloseCustomerModalIcon, FileText as CustomerBillIcon } from 'lucide-react';
+
 interface CustomersViewProps {
   onShareStatement?: (customer: Customer) => void;
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement }) => {
-  const { customers, addCustomer } = useLPGStore();
+  const { customers, invoices, addCustomer, updateCustomer, deleteCustomer } = useLPGStore();
+  const [viewingCustomer, setViewingCustomer] = useState<Customer | null>(null);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    phone: '',
+    email: '',
+    gstin: '',
+    address: '',
+    city: '',
+    state: 'Gujarat',
+    stateCode: '24',
+    category: 'Commercial' as Customer['category'],
+    creditLimit: 50000,
+    securityDeposit: 0,
+    outstandingBalance: 0,
+    domestic14kg: 0,
+    commercial19kg: 0,
+    commercial47kg: 0,
+  });
+
+  const openEditModal = (c: Customer) => {
+    setEditingCustomer(c);
+    setEditForm({
+      name: c.name,
+      phone: c.phone,
+      email: c.email || '',
+      gstin: c.gstin || '',
+      address: c.address,
+      city: c.city,
+      state: c.state,
+      stateCode: c.stateCode,
+      category: c.category,
+      creditLimit: c.creditLimit,
+      securityDeposit: c.securityDeposit,
+      outstandingBalance: c.outstandingBalance,
+      domestic14kg: c.cylinderHolding.domestic14kg,
+      commercial19kg: c.cylinderHolding.commercial19kg,
+      commercial47kg: c.cylinderHolding.commercial47kg,
+    });
+  };
+
+  const handleSaveEdit = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!editingCustomer || !editForm.name.trim()) return;
+    updateCustomer({
+      ...editingCustomer,
+      name: editForm.name.trim(),
+      phone: editForm.phone.trim(),
+      email: editForm.email.trim(),
+      gstin: editForm.gstin.trim().toUpperCase(),
+      address: editForm.address.trim(),
+      city: editForm.city.trim(),
+      state: editForm.state,
+      stateCode: editForm.stateCode,
+      category: editForm.category,
+      creditLimit: Number(editForm.creditLimit) || 0,
+      securityDeposit: Number(editForm.securityDeposit) || 0,
+      outstandingBalance: Number(editForm.outstandingBalance) || 0,
+      cylinderHolding: {
+        domestic14kg: Number(editForm.domestic14kg) || 0,
+        commercial19kg: Number(editForm.commercial19kg) || 0,
+        commercial47kg: Number(editForm.commercial47kg) || 0,
+      },
+    });
+    setEditingCustomer(null);
+  };
+
+  const handleDeleteCustomer = (c: Customer) => {
+    if (window.confirm(`Delete customer "${c.name}" from CRM master?`)) {
+      deleteCustomer(c.id);
+      if (viewingCustomer?.id === c.id) setViewingCustomer(null);
+    }
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | CustomerCategory>('All');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -184,21 +259,308 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement }
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs">
+            <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs gap-2">
               <span className="text-slate-400 font-medium">Credit Limit: ₹{c.creditLimit.toLocaleString()}</span>
-              <button 
-                type="button"
-                onClick={() => onShareStatement && onShareStatement(c)} 
-                className="text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1 cursor-pointer"
-                title="Send official Customer Ledger Statement PDF to WhatsApp"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>Statement PDF</span>
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setViewingCustomer(c)}
+                  className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                  title="View / Preview Customer Profile & Ledger"
+                >
+                  <ViewCustomerIcon className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openEditModal(c)}
+                  className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                  title="Edit Customer Details"
+                >
+                  <EditCustomerIcon className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCustomer(c)}
+                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                  title="Delete Customer"
+                >
+                  <DeleteCustomerIcon className="w-3.5 h-3.5" />
+                </button>
+                <button 
+                  type="button"
+                  onClick={() => onShareStatement && onShareStatement(c)} 
+                  className="text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1 cursor-pointer pl-1"
+                  title="Send official Customer Ledger Statement PDF to WhatsApp"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Statement PDF</span>
+                </button>
+              </div>
             </div>
           </div>
         ))}
       </div>
+
+      {/* Preview Customer Profile Modal */}
+      {viewingCustomer && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black tracking-wide">{viewingCustomer.name}</h3>
+                <p className="text-[11px] text-amber-300 font-semibold">
+                  {viewingCustomer.category} Customer • {viewingCustomer.gstin || 'Unregistered / Consumer'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingCustomer(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <CloseCustomerModalIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <p className="text-[10px] uppercase font-bold text-slate-400">Outstanding</p>
+                  <p className="text-sm font-black text-rose-600 mt-0.5">₹{viewingCustomer.outstandingBalance.toLocaleString()}</p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <p className="text-[10px] uppercase font-bold text-slate-400">Cylinders Held</p>
+                  <p className="text-sm font-black text-blue-900 mt-0.5">
+                    {viewingCustomer.cylinderHolding.domestic14kg + viewingCustomer.cylinderHolding.commercial19kg + viewingCustomer.cylinderHolding.commercial47kg} Nos
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    19kg: {viewingCustomer.cylinderHolding.commercial19kg} • 14.2kg: {viewingCustomer.cylinderHolding.domestic14kg}
+                  </p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <p className="text-[10px] uppercase font-bold text-slate-400">Credit Limit</p>
+                  <p className="text-sm font-black text-slate-800 mt-0.5">₹{viewingCustomer.creditLimit.toLocaleString()}</p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <p className="text-[10px] uppercase font-bold text-slate-400">Security Deposit</p>
+                  <p className="text-sm font-black text-emerald-700 mt-0.5">₹{viewingCustomer.securityDeposit.toLocaleString()}</p>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+                <p className="font-bold text-slate-700">Contact & GST Details</p>
+                <p className="text-slate-600">Phone: <span className="font-semibold text-slate-900">{viewingCustomer.phone}</span> {viewingCustomer.email ? `• Email: ${viewingCustomer.email}` : ''}</p>
+                <p className="text-slate-600">Address: <span className="font-semibold text-slate-900">{viewingCustomer.address}, {viewingCustomer.city}, {viewingCustomer.state} ({viewingCustomer.stateCode})</span></p>
+              </div>
+
+              <div>
+                <p className="font-bold text-slate-800 mb-2 flex items-center gap-1.5">
+                  <CustomerBillIcon className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Recent Customer Invoices ({invoices.filter(i => i.customerId === viewingCustomer.id).length})</span>
+                </p>
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2 px-3">Invoice No</th>
+                        <th className="py-2 px-3">Date</th>
+                        <th className="py-2 px-3">Status</th>
+                        <th className="py-2 px-3 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {invoices.filter(i => i.customerId === viewingCustomer.id).slice(0, 8).map(inv => (
+                        <tr key={inv.id}>
+                          <td className="py-2 px-3 font-mono font-bold text-blue-900">{inv.invoiceNumber}</td>
+                          <td className="py-2 px-3 text-slate-600">{inv.date}</td>
+                          <td className="py-2 px-3 font-semibold">{inv.status}</td>
+                          <td className="py-2 px-3 text-right font-bold">₹{inv.grandTotal.toLocaleString()}</td>
+                        </tr>
+                      ))}
+                      {invoices.filter(i => i.customerId === viewingCustomer.id).length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="py-4 text-center text-slate-400">No invoices billed yet for this customer.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingCustomer;
+                  setViewingCustomer(null);
+                  openEditModal(target);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer"
+              >
+                Edit Customer
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingCustomer(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Customer Modal */}
+      {editingCustomer && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSaveEdit} className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-sm font-black">Edit Customer: {editingCustomer.name}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingCustomer(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <CloseCustomerModalIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[75vh] overflow-y-auto">
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Party / Business Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.name}
+                  onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Phone Number *</label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.phone}
+                  onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Customer Category</label>
+                <select
+                  value={editForm.category}
+                  onChange={e => setEditForm(f => ({ ...f, category: e.target.value as Customer['category'] }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                >
+                  <option value="Commercial">Commercial</option>
+                  <option value="Industrial">Industrial</option>
+                  <option value="Domestic">Domestic</option>
+                  <option value="Bulk">Bulk</option>
+                  <option value="Walk-in">Walk-in</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">GSTIN</label>
+                <input
+                  type="text"
+                  value={editForm.gstin}
+                  onChange={e => setEditForm(f => ({ ...f, gstin: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl uppercase focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  value={editForm.email}
+                  onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Address</label>
+                <input
+                  type="text"
+                  value={editForm.address}
+                  onChange={e => setEditForm(f => ({ ...f, address: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">City</label>
+                <input
+                  type="text"
+                  value={editForm.city}
+                  onChange={e => setEditForm(f => ({ ...f, city: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Credit Limit (₹)</label>
+                <input
+                  type="number"
+                  value={editForm.creditLimit}
+                  onChange={e => setEditForm(f => ({ ...f, creditLimit: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Outstanding Balance (₹)</label>
+                <input
+                  type="number"
+                  value={editForm.outstandingBalance}
+                  onChange={e => setEditForm(f => ({ ...f, outstandingBalance: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">19kg Commercial Held</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editForm.commercial19kg}
+                  onChange={e => setEditForm(f => ({ ...f, commercial19kg: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">14.2kg Domestic Held</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editForm.domestic14kg}
+                  onChange={e => setEditForm(f => ({ ...f, domestic14kg: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">47.5kg Bulk Held</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editForm.commercial47kg}
+                  onChange={e => setEditForm(f => ({ ...f, commercial47kg: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingCustomer(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#061A48] hover:bg-blue-900 text-white font-bold cursor-pointer"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Add Customer Modal */}
       {showAddModal && (

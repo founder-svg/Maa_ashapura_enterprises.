@@ -9,15 +9,21 @@ import {
   DollarSign, 
   Filter, 
   Download,
-  Receipt
+  Receipt,
+  Eye,
+  Pencil,
+  Trash2,
+  X
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { PaymentReceipt } from '../types';
 import { formatINR } from '../utils/gstCalculator';
 
 export const PaymentsView: React.FC = () => {
-  const { receipts, invoices, customers, products, addPaymentReceipt } = useLPGStore();
+  const { receipts, invoices, customers, products, addPaymentReceipt, updatePaymentReceipt, deletePaymentReceipt } = useLPGStore();
   const [showModal, setShowModal] = useState(false);
+  const [viewingReceipt, setViewingReceipt] = useState<PaymentReceipt | null>(null);
+  const [editingReceipt, setEditingReceipt] = useState<PaymentReceipt | null>(null);
 
   // Modal State
   const cylinderProducts = products.filter(p => p.category === 'LPG Cylinder');
@@ -28,6 +34,53 @@ export const PaymentsView: React.FC = () => {
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
   const [emptyCylindersReturned, setEmptyCylindersReturned] = useState<number>(0);
   const [cylinderProductId, setCylinderProductId] = useState<string>(cylinderProducts[0]?.id || '');
+
+  // Edit Receipt State
+  const [editDate, setEditDate] = useState('');
+  const [editCustomerId, setEditCustomerId] = useState('');
+  const [editAmount, setEditAmount] = useState<number>(0);
+  const [editMode, setEditMode] = useState<PaymentReceipt['paymentMode']>('UPI');
+  const [editRefNo, setEditRefNo] = useState('');
+  const [editEmptyCount, setEditEmptyCount] = useState<number>(0);
+  const [editCylId, setEditCylId] = useState<string>('');
+
+  const openEditReceipt = (r: PaymentReceipt) => {
+    setEditingReceipt(r);
+    setEditDate(r.date);
+    setEditCustomerId(r.customerId);
+    setEditAmount(r.amount);
+    setEditMode(r.paymentMode);
+    setEditRefNo(r.referenceNo || '');
+    setEditEmptyCount(r.emptyCylindersReturned || 0);
+    setEditCylId(r.cylinderProductId || cylinderProducts[0]?.id || '');
+  };
+
+  const handleSaveEditReceipt = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingReceipt || editAmount <= 0) return;
+    const cust = customers.find(c => c.id === editCustomerId);
+    const cyl = cylinderProducts.find(p => p.id === editCylId);
+    updatePaymentReceipt({
+      ...editingReceipt,
+      date: editDate,
+      customerId: cust ? cust.id : editingReceipt.customerId,
+      customerName: cust ? cust.name : editingReceipt.customerName,
+      amount: Number(editAmount) || 0,
+      paymentMode: editMode,
+      referenceNo: editRefNo.trim() || undefined,
+      emptyCylindersReturned: Number(editEmptyCount) || 0,
+      cylinderProductId: editEmptyCount > 0 ? cyl?.id : undefined,
+      cylinderProductName: editEmptyCount > 0 ? (cyl?.cylinderWeight || cyl?.name) : undefined,
+    });
+    setEditingReceipt(null);
+  };
+
+  const handleDeleteReceipt = (r: PaymentReceipt) => {
+    if (window.confirm(`Delete Payment Receipt ${r.receiptNumber} (${r.customerName} - ${formatINR(r.amount)})?`)) {
+      deletePaymentReceipt(r.id);
+      if (viewingReceipt?.id === r.id) setViewingReceipt(null);
+    }
+  };
 
   const totalCollected = receipts.reduce((a, r) => a + r.amount, 0);
   const totalOutstanding = customers.reduce((a, c) => a + (c.outstandingBalance || 0), 0);
@@ -136,6 +189,7 @@ export const PaymentsView: React.FC = () => {
                   <th className="pb-2">Customer</th>
                   <th className="pb-2">Mode</th>
                   <th className="pb-2 text-right">Amount</th>
+                  <th className="pb-2 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -158,6 +212,34 @@ export const PaymentsView: React.FC = () => {
                     </td>
                     <td className="py-2.5 text-right font-black text-emerald-800 text-sm">
                       {formatINR(r.amount)}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setViewingReceipt(r)}
+                          className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                          title="View / Preview Receipt Voucher"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditReceipt(r)}
+                          className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                          title="Edit Receipt"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReceipt(r)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="Delete Receipt"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -333,6 +415,195 @@ export const PaymentsView: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* View / Preview Payment Receipt Modal */}
+      {viewingReceipt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">Payment Receipt {viewingReceipt.receiptNumber}</h3>
+                <p className="text-[11px] text-amber-300 font-semibold">Date: {viewingReceipt.date}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingReceipt(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-center">
+                <p className="text-[10px] uppercase font-bold text-emerald-700">Amount Received</p>
+                <p className="text-2xl font-black text-emerald-900 mt-0.5">{formatINR(viewingReceipt.amount)}</p>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Customer Party:</span>
+                  <span className="font-bold text-slate-900">{viewingReceipt.customerName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Payment Mode:</span>
+                  <span className="font-bold text-slate-900">{viewingReceipt.paymentMode}</span>
+                </div>
+                {viewingReceipt.referenceNo && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Reference / UTR:</span>
+                    <span className="font-mono font-bold text-blue-900">{viewingReceipt.referenceNo}</span>
+                  </div>
+                )}
+                {(viewingReceipt.emptyCylindersReturned || 0) > 0 && (
+                  <div className="flex justify-between pt-2 border-t border-slate-200">
+                    <span className="text-emerald-800 font-bold">Empty Bottles Returned:</span>
+                    <span className="font-black text-emerald-800">
+                      {viewingReceipt.emptyCylindersReturned} Nos ({viewingReceipt.cylinderProductName || 'LPG Cylinder'})
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const r = viewingReceipt;
+                  setViewingReceipt(null);
+                  openEditReceipt(r);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer"
+              >
+                Edit Receipt
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingReceipt(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Payment Receipt Modal */}
+      {editingReceipt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSaveEditReceipt} className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-sm font-black">Edit Receipt {editingReceipt.receiptNumber}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingReceipt(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Receipt Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={editDate}
+                    onChange={e => setEditDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Amount (₹)</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    value={editAmount}
+                    onChange={e => setEditAmount(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-emerald-800 outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Customer Party</label>
+                <select
+                  value={editCustomerId}
+                  onChange={e => setEditCustomerId(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                >
+                  {customers.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Payment Method</label>
+                  <select
+                    value={editMode}
+                    onChange={e => setEditMode(e.target.value as PaymentReceipt['paymentMode'])}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                  >
+                    <option value="UPI">UPI / QR Code</option>
+                    <option value="Cash">Cash in Hand</option>
+                    <option value="Bank Transfer">Bank NEFT/RTGS</option>
+                    <option value="Cheque">Cheque</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Reference / UTR No</label>
+                  <input
+                    type="text"
+                    value={editRefNo}
+                    onChange={e => setEditRefNo(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-slate-900 outline-none"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div>
+                  <label className="block font-bold text-emerald-900 mb-1">Empty Bottles Received</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={editEmptyCount}
+                    onChange={e => setEditEmptyCount(Math.max(0, Number(e.target.value)))}
+                    className="w-full bg-white border border-emerald-300 rounded-xl p-2 font-bold text-emerald-900 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-emerald-900 mb-1">Cylinder Variant</label>
+                  <select
+                    value={editCylId}
+                    onChange={e => setEditCylId(e.target.value)}
+                    className="w-full bg-white border border-emerald-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                  >
+                    {cylinderProducts.map(p => (
+                      <option key={p.id} value={p.id}>{p.cylinderWeight || p.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setEditingReceipt(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-bold bg-[#061A48] hover:bg-blue-900 text-white rounded-xl shadow-md cursor-pointer"
+              >
+                Update Receipt
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

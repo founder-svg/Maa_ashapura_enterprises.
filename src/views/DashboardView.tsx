@@ -10,7 +10,10 @@ import {
   ArrowUpRight, 
   Truck, 
   Database,
-  ArrowRight
+  ArrowRight,
+  Eye,
+  Pencil,
+  Trash2
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { formatINR } from '../utils/gstCalculator';
@@ -30,7 +33,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSelectInvoice,
   onSendWhatsApp
 }) => {
-  const { invoices, products, customers, bookings, deliveries } = useLPGStore();
+  const { invoices, products, customers, bookings, deliveries, deleteInvoice } = useLPGStore();
 
   // Financial calculations
   const todayDateStr = new Date().toISOString().split('T')[0];
@@ -283,22 +286,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </span>
                       </td>
                       <td className="py-2.5 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1">
+                          {/* Preview Invoice */}
+                          <button
+                            type="button"
+                            onClick={() => onSelectInvoice(inv)}
+                            className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer"
+                            title="View / Preview Tax Invoice"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          {/* Edit Invoice in Ledger */}
+                          <button
+                            type="button"
+                            onClick={() => onNavigateTab('invoices')}
+                            className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
+                            title="Open Sales Ledger to Edit Invoice"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          {/* Delete Invoice */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Delete GST Invoice ${inv.invoiceNumber} (${inv.customerName})?`)) {
+                                deleteInvoice(inv.id);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer"
+                            title="Delete Tax Invoice"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                           {/* WhatsApp PDF CTA */}
                           <button
+                            type="button"
                             onClick={() => onSendWhatsApp(inv)}
                             className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-100 transition-colors inline-flex items-center justify-center cursor-pointer"
                             title="Send invoice in PDF file to WhatsApp"
                           >
                             <Share2 className="w-3.5 h-3.5" />
-                          </button>
-                          {/* View Invoice */}
-                          <button
-                            onClick={() => onSelectInvoice(inv)}
-                            className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-100 transition-colors"
-                            title="View / Print Tax Invoice"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>

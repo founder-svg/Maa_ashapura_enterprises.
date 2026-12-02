@@ -19,7 +19,10 @@ import {
   GitBranch,
   Lock,
   Unlock,
-  Server
+  Server,
+  Eye,
+  Pencil,
+  X
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { driveService } from '../services/driveService';
@@ -46,6 +49,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     driveFiles,
     auditLogs,
     addDriveFile,
+    updateDriveFile,
     moveDriveFile,
     deleteDriveFile,
     restoreDriveFile,
@@ -62,7 +66,27 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   const [showAddDocModal, setShowAddDocModal] = useState(false);
   const [newDocTitle, setNewDocTitle] = useState('');
   const [newDocCategory, setNewDocCategory] = useState('Invoices');
+  const [viewingFile, setViewingFile] = useState<DriveFileRecord | null>(null);
+  const [editingFile, setEditingFile] = useState<DriveFileRecord | null>(null);
+  const [editFileTitle, setEditFileTitle] = useState('');
+  const [editFileCategory, setEditFileCategory] = useState('Invoices');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const openEditDriveFile = (f: DriveFileRecord) => {
+    setEditingFile(f);
+    setEditFileTitle(f.title);
+    setEditFileCategory(f.folder_category);
+  };
+
+  const handleSaveEditDriveFile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingFile || !editFileTitle.trim()) return;
+    updateDriveFile(editingFile.id, {
+      title: editFileTitle.trim(),
+      folder_category: editFileCategory,
+    });
+    setEditingFile(null);
+  };
 
   const stats = useMemo(() => driveService.computeStats(driveFiles), [driveFiles]);
 
@@ -598,9 +622,26 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                         {!file.is_deleted ? (
                           <>
                             <button
-                              onClick={() => handleDownloadDriveFile(file)}
+                              type="button"
+                              onClick={() => setViewingFile(file)}
                               className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50 cursor-pointer"
-                              title="Download / View File"
+                              title="View / Preview File Metadata & Link"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditDriveFile(file)}
+                              className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 cursor-pointer"
+                              title="Edit Document Title & Category"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadDriveFile(file)}
+                              className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                              title="Download File"
                             >
                               <Download className="w-4 h-4" />
                             </button>
@@ -720,6 +761,153 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer"
               >
                 Save to {chainHierarchy.primaryDriveId?.toUpperCase() || 'Drive A'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Preview Drive File Metadata Modal */}
+      {viewingFile && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">{viewingFile.title}</h3>
+                <p className="text-[11px] font-mono text-amber-300">{viewingFile.file_name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingFile(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Folder Category:</span>
+                  <span className="font-bold text-slate-900">{viewingFile.folder_category}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Storage Drive:</span>
+                  <span className="font-mono font-bold text-blue-900">{viewingFile.drive_id.toUpperCase()} ({viewingFile.drive_provider})</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">File Size:</span>
+                  <span className="font-mono font-bold text-slate-800">{Number(viewingFile.file_size_kb).toFixed(1)} KB</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Uploaded By / On:</span>
+                  <span className="font-semibold text-slate-800">{viewingFile.uploaded_by} • {viewingFile.uploaded_at}</span>
+                </div>
+                {viewingFile.entity_id && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Linked Record:</span>
+                    <span className="font-mono font-bold text-emerald-700">{viewingFile.entity_type || 'Doc'} #{viewingFile.entity_id}</span>
+                  </div>
+                )}
+              </div>
+              {viewingFile.web_view_link && (
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3">
+                  <p className="font-bold text-blue-900 mb-1">Cloud Storage URL</p>
+                  <a
+                    href={viewingFile.web_view_link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-700 underline break-all font-mono text-[11px]"
+                  >
+                    {viewingFile.web_view_link}
+                  </a>
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleDownloadDriveFile(viewingFile)}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+              >
+                Download File
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingFile;
+                  setViewingFile(null);
+                  openEditDriveFile(target);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer"
+              >
+                Edit Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingFile(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Drive File Modal */}
+      {editingFile && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSaveEditDriveFile} className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-sm font-black">Edit Document Metadata</h3>
+              <button
+                type="button"
+                onClick={() => setEditingFile(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Document Display Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={editFileTitle}
+                  onChange={e => setEditFileTitle(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl outline-none"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Folder Category</label>
+                <select
+                  value={editFileCategory}
+                  onChange={e => setEditFileCategory(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl outline-none"
+                >
+                  <option value="Invoices">Invoices</option>
+                  <option value="Tally XML">Tally XML</option>
+                  <option value="Stock Vouchers">Stock Vouchers</option>
+                  <option value="Delivery Sheets">Delivery Sheets</option>
+                  <option value="Backups">Backups &amp; Licenses</option>
+                </select>
+              </div>
+              <p className="text-[11px] font-mono text-slate-500">Filename: {editingFile.file_name}</p>
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setEditingFile(null)}
+                className="px-4 py-2 border border-slate-300 rounded-xl font-bold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-[#061A48] hover:bg-blue-900 text-white rounded-xl font-bold cursor-pointer"
+              >
+                Save Metadata
               </button>
             </div>
           </form>
