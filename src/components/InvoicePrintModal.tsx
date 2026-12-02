@@ -189,12 +189,6 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                     <strong>Payment Mode:</strong> <span className="font-bold text-slate-900">{invoice.paymentMode}</span>
                   </p>
                 </div>
-                {invoice.emptyReturnedTotal > 0 && (
-                  <div className="mt-2 bg-emerald-100 text-emerald-900 px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1.5">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Empty Cylinders Received: {invoice.emptyReturnedTotal} Nos</span>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -219,11 +213,6 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                       <td className="py-2 px-3 font-medium text-slate-500">{idx + 1}</td>
                       <td className="py-2 px-3 font-semibold text-slate-900">
                         {item.productName}
-                        {item.emptyCylindersReturned ? (
-                          <span className="block text-[10px] text-emerald-700 font-normal">
-                            (Empty returned: {item.emptyCylindersReturned} Cyl)
-                          </span>
-                        ) : null}
                       </td>
                       <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{item.hsnCode}</td>
                       <td className="py-2 px-2 text-center font-bold">{item.quantity} {item.unit}</td>

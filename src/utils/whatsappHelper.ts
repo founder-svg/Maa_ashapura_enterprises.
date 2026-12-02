@@ -5,10 +5,6 @@ export function formatWhatsAppMessage(invoice: Invoice, dealerName: string = 'Ma
     `• ${item.productName} x ${item.quantity} = ₹${item.lineTotal.toFixed(2)}`
   ).join('\n');
 
-  const emptyText = invoice.emptyReturnedTotal > 0 
-    ? `\n🔄 Empty Cylinders Received: ${invoice.emptyReturnedTotal} Nos` 
-    : '';
-
   const paymentStatus = invoice.amountDue <= 0 
     ? '✅ PAID (Full)' 
     : invoice.amountPaid > 0 
@@ -24,7 +20,7 @@ Thank you for your LPG cylinder refill / order!
 📅 *Date:* ${invoice.date}
 
 *Order Summary:*
-${itemLines}${emptyText}
+${itemLines}
 
 💰 *Taxable Base:* ₹${invoice.taxableTotal.toFixed(2)}
 📊 *Total GST:* ₹${invoice.totalGst.toFixed(2)}

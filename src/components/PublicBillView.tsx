@@ -182,10 +182,6 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
                 {invoice.status}
               </span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-600">Empty Cylinders Returned:</span>
-              <span className="font-bold text-blue-900">{invoice.emptyReturnedTotal} Nos</span>
-            </div>
           </div>
         </div>
 

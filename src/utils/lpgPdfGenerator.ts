@@ -179,30 +179,27 @@ class LpgPdfGenerator {
       currentY -= 22;
     });
 
-    // Empty Cylinder Return & Notes Block (Left)
+    // Notes & Bank Details Block (Left)
     const summaryBoxY = Math.max(currentY - 15, 340);
     
-    // Left Box: Cylinder Reconciliation & Bank Details
+    // Left Box: Bank & Terms Details
     streamCommands.push(`${lightBg} rg`);
     streamCommands.push(`40 ${summaryBoxY - 155} 270 155 re f`);
     streamCommands.push(`${borderColor} RG 0.8 w`);
     streamCommands.push(`40 ${summaryBoxY - 155} 270 155 re S`);
 
     streamCommands.push(`0 0 0 rg`);
-    streamCommands.push(`BT /F2 8 Tf 48 ${summaryBoxY - 16} Td (CYLINDER RETURN & RECONCILIATION:) Tj ET`);
-    streamCommands.push(`BT /F2 8.5 Tf 48 ${summaryBoxY - 32} Td (Empty Cylinders Received: ${invoice.emptyReturnedTotal || 0} Nos) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 45} Td (Security Deposit Status: Accounted in Ledger) Tj ET`);
-
-    // Bank Details
-    streamCommands.push(`BT /F2 8 Tf 48 ${summaryBoxY - 65} Td (BANK & PAYMENT SETTLEMENT DETAILS:) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 78} Td (Bank: State Bank of India | Branch: Anjar) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 90} Td (A/C Name: Maa Ashapura Enterprise) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 102} Td (A/C No: 38947289123 | IFSC: SBIN0001234) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 114} Td (UPI Payment ID: 7801921514@sbi) Tj ET`);
+    streamCommands.push(`BT /F2 8 Tf 48 ${summaryBoxY - 18} Td (BANK & PAYMENT SETTLEMENT DETAILS:) Tj ET`);
+    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 34} Td (Bank: ${this.escapePdfText(agency?.bankName || 'HDFC Bank Ltd., Anjar Branch')}) Tj ET`);
+    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 48} Td (A/C Name: ${this.escapePdfText(agencyName)}) Tj ET`);
+    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 62} Td (A/C No: ${this.escapePdfText(agency?.bankAccountNo || '50200084920145')} | IFSC: ${this.escapePdfText(agency?.bankIfsc || 'HDFC0001842')}) Tj ET`);
+    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 76} Td (UPI Payment ID: ${this.escapePdfText(agency?.upiId || '7801921514@okbizaxis')}) Tj ET`);
 
     // Terms
-    streamCommands.push(`BT /F2 7.5 Tf 48 ${summaryBoxY - 132} Td (Terms & Conditions:) Tj ET`);
-    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - 144} Td (1. Check cylinder seal & weight at delivery. 2. Goods once sold will not be taken back.) Tj ET`);
+    streamCommands.push(`BT /F2 7.5 Tf 48 ${summaryBoxY - 102} Td (Terms & Conditions:) Tj ET`);
+    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - 116} Td (1. Check cylinder seal & weight at delivery.) Tj ET`);
+    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - 129} Td (2. Goods once sold will not be taken back without inspection.) Tj ET`);
+    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - 142} Td (3. Subject to Anjar / Gandhidham jurisdiction only.) Tj ET`);
 
     // Right Box: Tax Computation & Totals
     streamCommands.push(`1 1 1 rg`);

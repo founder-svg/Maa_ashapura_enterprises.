@@ -80,7 +80,7 @@ _Authorized Dealer For Go Gas_
 🏷️ *Grand Total:* ₹${invoice.grandTotal.toFixed(2)}
 💳 *Payment Mode:* ${invoice.paymentMode}
 📌 *Status:* ${paymentStatus}
-${invoice.emptyReturnedTotal > 0 ? `🔄 *Empty Cylinders Returned:* ${invoice.emptyReturnedTotal} Nos\n` : ''}
+
 📥 *DOWNLOAD / VIEW OFFICIAL ONLINE PDF BILL:*
 ${downloadUrl}
 
