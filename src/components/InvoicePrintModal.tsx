@@ -230,29 +230,36 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 pt-4 border-t border-slate-200">
               {/* Left Column: Tax Breakup & Amount in Words */}
               <div className="space-y-3">
-                <div className="bg-slate-50 p-2.5 rounded border border-slate-200 text-[11px]">
-                  <p className="font-bold text-slate-700 mb-1">GST Tax Analysis:</p>
-                  <div className="space-y-0.5 text-slate-600">
-                    <div className="flex justify-between">
-                      <span>Central GST (CGST):</span>
-                      <span className="font-medium">{formatINR(invoice.cgstTotal)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>State GST (SGST):</span>
-                      <span className="font-medium">{formatINR(invoice.sgstTotal)}</span>
-                    </div>
-                    {invoice.igstTotal > 0 && (
+                {invoice.type === 'Cash Memo' && invoice.totalGst === 0 ? (
+                  <div className="bg-amber-50/70 p-2.5 rounded border border-amber-200 text-[11px]">
+                    <p className="font-bold text-amber-900 mb-0.5">Non-GST Bill / Cash Memo</p>
+                    <p className="text-amber-800">Issued without GST tax calculation.</p>
+                  </div>
+                ) : (
+                  <div className="bg-slate-50 p-2.5 rounded border border-slate-200 text-[11px]">
+                    <p className="font-bold text-slate-700 mb-1">GST Tax Analysis:</p>
+                    <div className="space-y-0.5 text-slate-600">
                       <div className="flex justify-between">
-                        <span>Integrated GST (IGST):</span>
-                        <span className="font-medium">{formatINR(invoice.igstTotal)}</span>
+                        <span>Central GST (CGST):</span>
+                        <span className="font-medium">{formatINR(invoice.cgstTotal)}</span>
                       </div>
-                    )}
-                    <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-200">
-                      <span>Total Tax Amount:</span>
-                      <span>{formatINR(invoice.totalGst)}</span>
+                      <div className="flex justify-between">
+                        <span>State GST (SGST):</span>
+                        <span className="font-medium">{formatINR(invoice.sgstTotal)}</span>
+                      </div>
+                      {invoice.igstTotal > 0 && (
+                        <div className="flex justify-between">
+                          <span>Integrated GST (IGST):</span>
+                          <span className="font-medium">{formatINR(invoice.igstTotal)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-200">
+                        <span>Total Tax Amount:</span>
+                        <span>{formatINR(invoice.totalGst)}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <div>
                   <p className="text-[10px] uppercase font-bold text-slate-500">Amount in Words:</p>

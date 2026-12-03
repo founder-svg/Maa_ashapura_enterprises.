@@ -90,7 +90,8 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F1 7.5 Tf 55 758 Td (${this.escapePdfText(agencyAddr.slice(0, 75))}) Tj ET`);
 
     // Right side of Header Box
-    streamCommands.push(`BT /F2 9.5 Tf 410 788 Td (GST TAX INVOICE) Tj ET`);
+    const isNonGstBill = invoice.type === 'Cash Memo' && Number(invoice.totalGst) === 0;
+    streamCommands.push(`BT /F2 9.5 Tf 410 788 Td (${isNonGstBill ? 'CASH MEMO (NON-GST)' : 'GST TAX INVOICE'}) Tj ET`);
     streamCommands.push(`BT /F1 8 Tf 410 773 Td (Mo: ${this.escapePdfText(agencyPhone)}) Tj ET`);
     streamCommands.push(`BT /F1 8 Tf 410 758 Td (GSTIN: ${this.escapePdfText(agencyGstin)}) Tj ET`);
 

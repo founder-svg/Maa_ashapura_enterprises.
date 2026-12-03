@@ -237,30 +237,36 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
 
           <div className="space-y-1.5 text-xs">
             <div className="flex justify-between py-1 border-b border-slate-200">
-              <span className="text-slate-600 font-medium">Taxable Base Amount:</span>
+              <span className="text-slate-600 font-medium">
+                {invoice.type === 'Cash Memo' && invoice.totalGst === 0 ? 'Bill Subtotal (Non-GST):' : 'Taxable Base Amount:'}
+              </span>
               <span className="font-bold text-slate-900">{formatINR(invoice.taxableTotal)}</span>
             </div>
-            {!invoice.isInterState ? (
+            {!(invoice.type === 'Cash Memo' && invoice.totalGst === 0) && (
               <>
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span className="text-slate-600">Central GST (CGST):</span>
-                  <span className="font-medium text-slate-900">{formatINR(invoice.cgstTotal)}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span className="text-slate-600">State GST (SGST):</span>
-                  <span className="font-medium text-slate-900">{formatINR(invoice.sgstTotal)}</span>
+                {!invoice.isInterState ? (
+                  <>
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-600">Central GST (CGST):</span>
+                      <span className="font-medium text-slate-900">{formatINR(invoice.cgstTotal)}</span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-600">State GST (SGST):</span>
+                      <span className="font-medium text-slate-900">{formatINR(invoice.sgstTotal)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between py-1 border-b border-slate-100">
+                    <span className="text-slate-600">Integrated GST (IGST):</span>
+                    <span className="font-medium text-slate-900">{formatINR(invoice.igstTotal)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between py-1 border-b border-slate-200">
+                  <span className="text-slate-600 font-medium">Total GST Tax:</span>
+                  <span className="font-bold text-slate-900">{formatINR(invoice.totalGst)}</span>
                 </div>
               </>
-            ) : (
-              <div className="flex justify-between py-1 border-b border-slate-100">
-                <span className="text-slate-600">Integrated GST (IGST):</span>
-                <span className="font-medium text-slate-900">{formatINR(invoice.igstTotal)}</span>
-              </div>
             )}
-            <div className="flex justify-between py-1 border-b border-slate-200">
-              <span className="text-slate-600 font-medium">Total GST Tax:</span>
-              <span className="font-bold text-slate-900">{formatINR(invoice.totalGst)}</span>
-            </div>
             <div className="flex justify-between py-2 bg-blue-950 text-white px-3 rounded-lg text-sm font-extrabold">
               <span>Grand Total:</span>
               <span className="text-orange-400">{formatINR(invoice.grandTotal)}</span>
