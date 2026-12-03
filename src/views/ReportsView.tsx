@@ -20,16 +20,24 @@ export const ReportsView: React.FC = () => {
   const totalSgst = invoices.reduce((a, i) => a + i.sgstTotal, 0);
   const totalEmptyReceived = invoices.reduce((a, i) => a + i.emptyReturnedTotal, 0);
 
-  // Group by rate (5% vs 18%)
-  const rate5Taxable = invoices.reduce((acc, inv) => {
-    const items5 = inv.items.filter(it => it.gstRate === 5);
-    return acc + items5.reduce((s, it) => s + it.taxableAmount, 0);
-  }, 0);
-
-  const rate18Taxable = invoices.reduce((acc, inv) => {
-    const items18 = inv.items.filter(it => it.gstRate === 18);
-    return acc + items18.reduce((s, it) => s + it.taxableAmount, 0);
-  }, 0);
+  // Dynamically aggregate GSTR-1 tax slabs across all GST & Non-GST bills
+  const slabTotals = React.useMemo(() => {
+    const map = new Map<number, { taxable: number; cgst: number; sgst: number; igst: number; totalGst: number }>();
+    [5, 18].forEach(r => map.set(r, { taxable: 0, cgst: 0, sgst: 0, igst: 0, totalGst: 0 }));
+    invoices.forEach(inv => {
+      inv.items.forEach(it => {
+        const r = Number(it.gstRate) || 0;
+        const cur = map.get(r) || { taxable: 0, cgst: 0, sgst: 0, igst: 0, totalGst: 0 };
+        cur.taxable += Number(it.taxableAmount) || 0;
+        cur.cgst += Number(it.cgstAmount) || 0;
+        cur.sgst += Number(it.sgstAmount) || 0;
+        cur.igst += Number(it.igstAmount) || 0;
+        cur.totalGst += Number(it.totalTax) || 0;
+        map.set(r, cur);
+      });
+    });
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [invoices]);
 
   return (
     <div className="space-y-6">
@@ -78,30 +86,35 @@ export const ReportsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
-              <tr>
-                <td className="py-3 px-3 font-bold text-blue-900">5.0% Slab</td>
-                <td className="py-3 px-3">Domestic LPG Cylinders (14.2kg & 5kg)</td>
-                <td className="py-3 px-3 font-mono text-slate-500">27111900</td>
-                <td className="py-3 px-3 text-right">{formatINR(rate5Taxable)}</td>
-                <td className="py-3 px-3 text-right">{formatINR(rate5Taxable * 0.025)}</td>
-                <td className="py-3 px-3 text-right">{formatINR(rate5Taxable * 0.025)}</td>
-                <td className="py-3 px-3 text-right font-bold text-slate-900">{formatINR(rate5Taxable * 0.05)}</td>
-              </tr>
-              <tr>
-                <td className="py-3 px-3 font-bold text-orange-900">18.0% Slab</td>
-                <td className="py-3 px-3">Commercial 19kg & 47.5kg Cylinders + Regulators</td>
-                <td className="py-3 px-3 font-mono text-slate-500">27111900 / 8481</td>
-                <td className="py-3 px-3 text-right">{formatINR(rate18Taxable)}</td>
-                <td className="py-3 px-3 text-right">{formatINR(rate18Taxable * 0.09)}</td>
-                <td className="py-3 px-3 text-right">{formatINR(rate18Taxable * 0.09)}</td>
-                <td className="py-3 px-3 text-right font-bold text-slate-900">{formatINR(rate18Taxable * 0.18)}</td>
-              </tr>
+              {slabTotals.map(([rate, vals]) => (
+                <tr key={rate}>
+                  <td className="py-3 px-3 font-bold text-blue-900">
+                    {rate === 0 ? '0% (Non-GST / Exempt)' : `${rate}% Slab`}
+                  </td>
+                  <td className="py-3 px-3">
+                    {rate === 0
+                      ? 'Non-GST Cash Memos & Exempt LPG Supplies'
+                      : rate === 5
+                        ? 'Domestic LPG Cylinders (14.2kg & 5kg)'
+                        : rate === 18
+                          ? 'Commercial 19kg & 47.5kg Cylinders + Regulators'
+                          : `Custom Manual GST Rate (${rate}%)`}
+                  </td>
+                  <td className="py-3 px-3 font-mono text-slate-500">
+                    {rate === 18 ? '27111900 / 8481' : '27111900'}
+                  </td>
+                  <td className="py-3 px-3 text-right">{formatINR(vals.taxable)}</td>
+                  <td className="py-3 px-3 text-right">{formatINR(vals.cgst)}</td>
+                  <td className="py-3 px-3 text-right">{formatINR(vals.sgst)}</td>
+                  <td className="py-3 px-3 text-right font-bold text-slate-900">{formatINR(vals.totalGst)}</td>
+                </tr>
+              ))}
               <tr className="bg-slate-50 font-black text-slate-900 text-sm">
-                <td colSpan={3} className="py-3 px-3">TOTAL REPORTED TAX LIABILITY</td>
+                <td colSpan={3} className="py-3 px-3">TOTAL REPORTED TAX LIABILITY (INCL. IGST: {formatINR(invoices.reduce((a, i) => a + i.igstTotal, 0))})</td>
                 <td className="py-3 px-3 text-right">{formatINR(totalTaxable)}</td>
                 <td className="py-3 px-3 text-right">{formatINR(totalCgst)}</td>
                 <td className="py-3 px-3 text-right">{formatINR(totalSgst)}</td>
-                <td className="py-3 px-3 text-right text-blue-900">{formatINR(totalCgst + totalSgst)}</td>
+                <td className="py-3 px-3 text-right text-blue-900">{formatINR(totalCgst + totalSgst + invoices.reduce((a, i) => a + i.igstTotal, 0))}</td>
               </tr>
             </tbody>
           </table>

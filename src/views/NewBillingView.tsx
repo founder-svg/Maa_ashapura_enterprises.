@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Plus, 
   Trash2, 
@@ -15,7 +15,7 @@ import {
   Percent
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
-import { Invoice, InvoiceItem } from '../types';
+import { Booking, Invoice, InvoiceItem } from '../types';
 import { calculateLineGST, formatINR, numberToWordsINR } from '../utils/gstCalculator';
 
 const GST_MEMORY_STORAGE_KEY = 'mae_gst_rate_memory_v1';
@@ -76,9 +76,15 @@ function saveGstRateToMemory(
 
 interface NewBillingViewProps {
   onInvoiceCreated: (inv: Invoice) => void;
+  prefillBooking?: Booking | null;
+  onConsumePrefillBooking?: () => void;
 }
 
-export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated }) => {
+export const NewBillingView: React.FC<NewBillingViewProps> = ({
+  onInvoiceCreated,
+  prefillBooking,
+  onConsumePrefillBooking
+}) => {
   const { customers, products, agency, addInvoice, invoices } = useLPGStore();
 
   // Selected customer state
@@ -93,6 +99,44 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
   const [gstDrawerOpen, setGstDrawerOpen] = useState<boolean>(false);
   const [isInterState, setIsInterState] = useState<boolean>(false);
   const [emptyReturnedTotal, setEmptyReturnedTotal] = useState<number>(0);
+
+  // Pre-fill customer, cylinder SKU & quantity when converting a Booking into a Bill
+  useEffect(() => {
+    if (!prefillBooking) return;
+    if (prefillBooking.customerId) {
+      setSelectedCustomerId(prefillBooking.customerId);
+    }
+    const matchedProd =
+      products.find(p => p.id === prefillBooking.productId) ||
+      products.find(p => p.name.toLowerCase() === prefillBooking.productName.toLowerCase()) ||
+      products[0];
+    if (matchedProd) {
+      const qty = Math.max(1, Number(prefillBooking.quantity) || 1);
+      const effectiveGst = isGstBill ? matchedProd.gstRate : 0;
+      const calc = calculateLineGST(qty, matchedProd.sellingPrice, 0, effectiveGst, isInterState);
+      setItems([
+        {
+          id: `item-${Date.now()}`,
+          productId: matchedProd.id,
+          productName: matchedProd.name,
+          hsnCode: matchedProd.hsnCode,
+          quantity: qty,
+          unit: matchedProd.unit,
+          rate: matchedProd.sellingPrice,
+          discount: 0,
+          taxableAmount: calc.taxableAmount,
+          gstRate: effectiveGst,
+          cgstAmount: calc.cgstAmount,
+          sgstAmount: calc.sgstAmount,
+          igstAmount: calc.igstAmount,
+          totalTax: calc.totalTax,
+          lineTotal: calc.totalAmount,
+          emptyCylindersReturned: 0,
+        },
+      ]);
+    }
+    onConsumePrefillBooking?.();
+  }, [prefillBooking]);
 
   // Manual GST entry drafts & learned GST percentage memory
   const [gstRateMemory, setGstRateMemory] = useState<SavedGstRateEntry[]>(() => loadGstRateMemory());

@@ -119,6 +119,38 @@ export const initialDriveFiles: DriveFileRecord[] = [
     entity_type: 'delivery',
     entity_id: 'DEL-042',
     web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/database/data'
+  },
+  {
+    id: 'df-init-005',
+    title: 'Master LPG Agency Disaster Recovery Vault & Audit Snapshot',
+    file_name: 'MaaAshapura_ColdBackup_Master_Vault.json',
+    folder_category: 'Backups',
+    drive_id: 'drive_d',
+    drive_provider: 'github_drive',
+    file_size_kb: 24.5,
+    uploaded_by: 'System Auto-Backup',
+    uploaded_at: '2026-11-26 23:45',
+    is_deleted: false,
+    entity_type: 'backup',
+    entity_id: 'VAULT-COLD-D',
+    web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/database/data'
+  },
+  {
+    id: 'df-recycle-demo',
+    title: 'Archived Commercial Cylinder Rate Sheet Draft (Q3)',
+    file_name: 'Old_Commercial_Rates_Draft_Q3.pdf',
+    folder_category: 'Backups',
+    drive_id: 'recycle_bin',
+    original_drive: 'drive_a',
+    drive_provider: 'github_drive',
+    file_size_kb: 4.8,
+    uploaded_by: 'Bharatbhai Patel',
+    uploaded_at: '2026-11-20 14:10',
+    is_deleted: true,
+    deleted_at: '2026-11-26 18:30',
+    entity_type: 'archive',
+    entity_id: 'DRAFT-Q3-OLD',
+    web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/archive'
   }
 ];
 

@@ -36,6 +36,7 @@ export const App: React.FC = () => {
 
   // Public Online Bill Viewer State (opened from WhatsApp link)
   const [publicBillInvoice, setPublicBillInvoice] = useState<Invoice | null>(null);
+  const [bookingDraft, setBookingDraft] = useState<Booking | null>(null);
 
   const {
     agency,
@@ -107,6 +108,7 @@ export const App: React.FC = () => {
   };
 
   const handleConvertBookingToBill = (b: Booking) => {
+    setBookingDraft(b);
     setCurrentTab('billing');
   };
 
@@ -137,7 +139,13 @@ export const App: React.FC = () => {
           />
         );
       case 'billing':
-        return <NewBillingView onInvoiceCreated={handleInvoiceCreated} />;
+        return (
+          <NewBillingView
+            onInvoiceCreated={handleInvoiceCreated}
+            prefillBooking={bookingDraft}
+            onConsumePrefillBooking={() => setBookingDraft(null)}
+          />
+        );
       case 'invoices':
         return (
           <InvoicesListView 
@@ -186,6 +194,7 @@ export const App: React.FC = () => {
         <Header 
           onOpenMobileSidebar={() => setIsMobileOpen(true)}
           onNavigateTab={setCurrentTab}
+          onSelectInvoice={setSelectedInvoice}
           onResetData={resetDemoData}
           onOpenBackendModal={() => setShowBackendModal(true)}
           backendLabel={

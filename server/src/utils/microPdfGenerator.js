@@ -52,7 +52,8 @@ class ServerMicroPdfGenerator {
     commands.push(`1 1 1 rg`);
     commands.push(`BT /F2 16 Tf 50 788 Td (MAA ASHAPURA ENTERPRISE) Tj ET`);
     commands.push(`BT /F1 8.5 Tf 50 770 Td (Authorized Go Gas LPG Dealer - Anjar, Kutch | Mo: 7801921514) Tj ET`);
-    commands.push(`BT /F2 9.5 Tf 420 788 Td (GST TAX INVOICE) Tj ET`);
+    const isNonGst = invoice.type === 'Cash Memo' && Number(invoice.totalGst || 0) === 0;
+    commands.push(`BT /F2 9.5 Tf 420 788 Td (${isNonGst ? 'CASH MEMO (NON-GST)' : 'GST TAX INVOICE'}) Tj ET`);
     commands.push(`BT /F1 8 Tf 420 770 Td (No: ${this.escapePdfText(invoice.invoiceNumber)}) Tj ET`);
 
     commands.push(`0 0 0 rg`);
@@ -65,7 +66,9 @@ class ServerMicroPdfGenerator {
       y -= 18;
     });
 
-    commands.push(`BT /F2 11 Tf 45 ${Math.min(y - 15, 580)} Td (Grand Total: Rs.${Number(invoice.grandTotal || 0).toFixed(2)}) Tj ET`);
+    const totalY = Math.min(y - 15, 580);
+    commands.push(`BT /F2 11 Tf 45 ${totalY} Td (Grand Total: Rs.${Number(invoice.grandTotal || 0).toFixed(2)}) Tj ET`);
+    commands.push(`BT /F1 9 Tf 45 ${totalY - 16} Td (Amount Paid: Rs.${Number(invoice.amountPaid || 0).toFixed(2)} | Balance Due: Rs.${Number(invoice.amountDue || 0).toFixed(2)}) Tj ET`);
     commands.push(`${darkNavy} rg`);
     commands.push(`0 0 595.28 20 re f`);
     commands.push(`1 1 1 rg`);

@@ -22,7 +22,8 @@ import {
   Server,
   Eye,
   Pencil,
-  X
+  X,
+  Settings
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { driveService } from '../services/driveService';
@@ -70,12 +71,16 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   const [editingFile, setEditingFile] = useState<DriveFileRecord | null>(null);
   const [editFileTitle, setEditFileTitle] = useState('');
   const [editFileCategory, setEditFileCategory] = useState('Invoices');
+  const [editFileDriveId, setEditFileDriveId] = useState<DriveId>('drive_a');
+  const [showDriveConfigModal, setShowDriveConfigModal] = useState(false);
+  const [drivesConfig, setDrivesConfig] = useState(() => driveService.getDrivesConfig());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const openEditDriveFile = (f: DriveFileRecord) => {
     setEditingFile(f);
     setEditFileTitle(f.title);
     setEditFileCategory(f.folder_category);
+    setEditFileDriveId(f.drive_id);
   };
 
   const handleSaveEditDriveFile = (e: React.FormEvent) => {
@@ -84,8 +89,17 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     updateDriveFile(editingFile.id, {
       title: editFileTitle.trim(),
       folder_category: editFileCategory,
+      drive_id: editFileDriveId,
     });
     setEditingFile(null);
+  };
+
+  const handleSaveDriveConfigs = (e: React.FormEvent) => {
+    e.preventDefault();
+    driveService.saveDrivesConfig(drivesConfig);
+    setChainHierarchy(driveService.getChainHierarchy());
+    setShowDriveConfigModal(false);
+    setBannerMsg('Updated 5-Drive Cloud Configuration (75 GB Tier Emails & Folder Mapping).');
   };
 
   const stats = useMemo(() => driveService.computeStats(driveFiles), [driveFiles]);
@@ -275,6 +289,14 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            onClick={() => setShowDriveConfigModal(true)}
+            className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3.5 py-2 rounded-xl font-bold border border-white/20 transition cursor-pointer"
+          >
+            <Settings className="w-4 h-4 text-amber-300" />
+            <span>5-Drive Accounts Config</span>
+          </button>
+
           <button
             onClick={onOpenBackendModal}
             className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3.5 py-2 rounded-xl font-bold border border-white/20 transition cursor-pointer"
@@ -893,6 +915,19 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                   <option value="Backups">Backups &amp; Licenses</option>
                 </select>
               </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Storage Drive Tier</label>
+                <select
+                  value={editFileDriveId}
+                  onChange={e => setEditFileDriveId(e.target.value as DriveId)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl outline-none"
+                >
+                  <option value="drive_a">Drive A (Primary 15GB)</option>
+                  <option value="drive_b">Drive B (Secondary 15GB)</option>
+                  <option value="drive_c">Drive C (Extended Archive 15GB)</option>
+                  <option value="drive_d">Drive D (Cold Backup 15GB)</option>
+                </select>
+              </div>
               <p className="text-[11px] font-mono text-slate-500">Filename: {editingFile.file_name}</p>
             </div>
             <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-200">
@@ -908,6 +943,78 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                 className="px-4 py-2 bg-[#061A48] hover:bg-blue-900 text-white rounded-xl font-bold cursor-pointer"
               >
                 Save Metadata
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 5-Drive Accounts & Folder Configuration Modal */}
+      {showDriveConfigModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSaveDriveConfigs} className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden text-xs">
+            <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">5-Drive Cloud Storage Config (75 GB Architecture)</h3>
+                <p className="text-[11px] text-amber-300">Drive A → B → C → D Cascade Failover + Drive E Recycle Vault</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDriveConfigModal(false)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 max-h-[70vh] overflow-y-auto">
+              {drivesConfig.map((d, idx) => (
+                <div key={d.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center">
+                  <div>
+                    <p className="font-black text-slate-900">{d.name}</p>
+                    <p className="text-[10px] text-slate-500">{d.total_gb} GB Quota</p>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Google / Cloud Email</label>
+                    <input
+                      type="email"
+                      value={d.email}
+                      onChange={e => {
+                        const next = [...drivesConfig];
+                        next[idx] = { ...d, email: e.target.value };
+                        setDrivesConfig(next);
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Folder ID</label>
+                    <input
+                      type="text"
+                      value={d.folder_id}
+                      onChange={e => {
+                        const next = [...drivesConfig];
+                        next[idx] = { ...d, folder_id: e.target.value };
+                        setDrivesConfig(next);
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setShowDriveConfigModal(false)}
+                className="px-4 py-2 border border-slate-300 rounded-xl font-bold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-[#061A48] hover:bg-blue-900 text-white rounded-xl font-bold cursor-pointer"
+              >
+                Save 5-Drive Settings
               </button>
             </div>
           </form>
