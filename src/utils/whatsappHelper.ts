@@ -19,6 +19,8 @@ ${itemLines}
 💰 *Taxable Base:* ₹${invoice.taxableTotal.toFixed(2)}
 📊 *Total GST:* ₹${invoice.totalGst.toFixed(2)}
 🏷️ *Grand Total:* ₹${invoice.grandTotal.toFixed(2)}
+✅ *Amount Paid:* ₹${invoice.amountPaid.toFixed(2)}
+⏳ *Balance Due:* ₹${invoice.amountDue.toFixed(2)}
 
 ---------------------------------------
 *MAA ASHAPURA ENTERPRISE*

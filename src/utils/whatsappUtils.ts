@@ -72,6 +72,8 @@ _Authorized Dealer For Go Gas_
 👤 *Customer:* ${invoice.customerName}
 📅 *Date:* ${invoice.date}
 🏷️ *Grand Total:* ₹${invoice.grandTotal.toFixed(2)}
+✅ *Amount Paid:* ₹${invoice.amountPaid.toFixed(2)}
+⏳ *Balance Due:* ₹${invoice.amountDue.toFixed(2)}
 
 📥 *DOWNLOAD / VIEW OFFICIAL ONLINE PDF BILL:*
 ${downloadUrl}

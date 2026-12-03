@@ -232,10 +232,19 @@ class LpgPdfGenerator {
 
     // Grand Total Bar
     streamCommands.push(`${darkNavy} rg`);
-    streamCommands.push(`320 ${summaryBoxY - 140} 235 30 re f`);
+    streamCommands.push(`320 ${summaryBoxY - 114} 235 24 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F2 10.5 Tf 328 ${summaryBoxY - 122} Td (GRAND TOTAL:) Tj ET`);
-    streamCommands.push(`BT /F2 11.5 Tf 455 ${summaryBoxY - 122} Td (Rs. ${Number(invoice.grandTotal).toFixed(2)}) Tj ET`);
+    streamCommands.push(`BT /F2 10 Tf 328 ${summaryBoxY - 99} Td (GRAND TOTAL:) Tj ET`);
+    streamCommands.push(`BT /F2 11 Tf 460 ${summaryBoxY - 99} Td (Rs. ${Number(invoice.grandTotal).toFixed(2)}) Tj ET`);
+
+    // Amount Paid & Balance Due
+    streamCommands.push(`0 0 0 rg`);
+    streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 128} Td (Amount Received / Paid:) Tj ET`);
+    streamCommands.push(`BT /F2 8.5 Tf 485 ${summaryBoxY - 128} Td (Rs. ${Number(invoice.amountPaid).toFixed(2)}) Tj ET`);
+
+    streamCommands.push(`${invoice.amountDue > 0 ? orangeAcc : '0.1 0.6 0.2'} rg`);
+    streamCommands.push(`BT /F2 8.5 Tf 328 ${summaryBoxY - 144} Td (Balance Outstanding Due:) Tj ET`);
+    streamCommands.push(`BT /F2 9.5 Tf 485 ${summaryBoxY - 144} Td (Rs. ${Number(invoice.amountDue).toFixed(2)}) Tj ET`);
 
     // Signatures & Wixfox Branding
     const bottomY = summaryBoxY - 180;

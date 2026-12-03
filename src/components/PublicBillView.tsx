@@ -265,6 +265,14 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
               <span>Grand Total:</span>
               <span className="text-orange-400">{formatINR(invoice.grandTotal)}</span>
             </div>
+            <div className="flex justify-between py-1 pt-2">
+              <span className="text-slate-600">Amount Received / Paid:</span>
+              <span className="font-bold text-emerald-700">{formatINR(invoice.amountPaid)}</span>
+            </div>
+            <div className="flex justify-between py-1 border-t border-slate-200">
+              <span className="text-slate-700 font-bold">Balance Due:</span>
+              <span className="font-extrabold text-amber-700">{formatINR(invoice.amountDue)}</span>
+            </div>
           </div>
         </div>
 

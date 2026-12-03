@@ -282,6 +282,17 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   <span>Grand Total:</span>
                   <span>{formatINR(invoice.grandTotal)}</span>
                 </div>
+
+                <div className="pt-2 border-t border-slate-200 space-y-1">
+                  <div className="flex justify-between text-emerald-700 font-semibold text-xs">
+                    <span>Amount Paid:</span>
+                    <span>{formatINR(invoice.amountPaid)}</span>
+                  </div>
+                  <div className="flex justify-between text-amber-800 font-bold text-xs">
+                    <span>Balance Due:</span>
+                    <span>{formatINR(invoice.amountDue)}</span>
+                  </div>
+                </div>
               </div>
             </div>
 
