@@ -528,8 +528,8 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
                 <th className="pb-2 w-2/5">Item / Cylinder Variant</th>
                 <th className="pb-2 text-center w-24">HSN</th>
                 <th className="pb-2 text-center w-28">Qty (Filled)</th>
-                <th className="pb-2 text-center w-28">GST %</th>
                 <th className="pb-2 text-right w-28">Rate (₹)</th>
+                <th className="pb-2 text-center w-28">GST %</th>
                 <th className="pb-2 text-right w-32">Total (₹)</th>
                 <th className="pb-2 text-center w-10"></th>
               </tr>
@@ -570,6 +570,16 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
                         value={item.quantity}
                         onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
                         className="w-20 text-center font-bold bg-slate-50 border border-slate-300 rounded-lg p-1.5 focus:bg-white outline-none"
+                      />
+                    </td>
+
+                    <td className="py-2.5 px-2 text-right">
+                      <input 
+                        type="number"
+                        step="0.01"
+                        value={item.rate}
+                        onChange={(e) => handleItemChange(idx, 'rate', e.target.value)}
+                        className="w-24 text-right font-medium bg-slate-50 border border-slate-300 rounded-lg p-1.5 focus:bg-white outline-none"
                       />
                     </td>
 
@@ -645,16 +655,6 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({ onInvoiceCreated
                           })()}
                         </div>
                       )}
-                    </td>
-
-                    <td className="py-2.5 px-2 text-right">
-                      <input 
-                        type="number"
-                        step="0.01"
-                        value={item.rate}
-                        onChange={(e) => handleItemChange(idx, 'rate', e.target.value)}
-                        className="w-24 text-right font-medium bg-slate-50 border border-slate-300 rounded-lg p-1.5 focus:bg-white outline-none"
-                      />
                     </td>
 
                     <td className="py-2.5 pl-2 text-right font-black text-slate-900">
