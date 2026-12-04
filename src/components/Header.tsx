@@ -10,11 +10,14 @@ import {
   Database,
   FileText,
   Users,
-  Flame
+  Flame,
+  LogOut,
+  ShieldCheck
 } from 'lucide-react';
 import { NavTab } from './Sidebar';
 import { useLPGStore } from '../store/useLPGStore';
 import { Invoice } from '../types';
+import { AuthUser, canUserAccessTab } from '../types/auth';
 
 interface HeaderProps {
   onOpenMobileSidebar: () => void;
@@ -26,6 +29,8 @@ interface HeaderProps {
   isCloudWriteReady: boolean;
   isMobileDeviceView: boolean;
   setIsMobileDeviceView: (v: boolean) => void;
+  currentUser?: AuthUser | null;
+  onLogout?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -37,7 +42,9 @@ export const Header: React.FC<HeaderProps> = ({
   backendLabel,
   isCloudWriteReady,
   isMobileDeviceView,
-  setIsMobileDeviceView
+  setIsMobileDeviceView,
+  currentUser = null,
+  onLogout
 }) => {
   const { invoices, customers, products } = useLPGStore();
   const [globalQuery, setGlobalQuery] = useState('');
@@ -222,28 +229,55 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="hidden md:inline">{backendLabel}</span>
         </button>
 
-        {/* Reset Demo Data */}
-        <button
-          onClick={() => {
-            if (confirm('Reset all demo data to initial state?')) {
-              onResetData();
-            }
-          }}
-          className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
-          title="Reset Demo Data"
-        >
-          <RotateCcw className="w-4 h-4" />
-        </button>
+        {/* Reset Demo Data (Boss Only) */}
+        {(!currentUser || currentUser.accountType === 'boss') && (
+          <button
+            onClick={() => {
+              if (confirm('Reset all demo data to initial state?')) {
+                onResetData();
+              }
+            }}
+            className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+            title="Reset Demo Data"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+        )}
 
-        {/* Quick New Bill CTA Button */}
-        <button
-          onClick={() => onNavigateTab('billing')}
-          className="flex items-center gap-1.5 bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white px-4 py-2 rounded-xl text-xs font-extrabold shadow-md shadow-orange-600/30 border border-amber-300/40 transition-all active:scale-95 cursor-pointer"
-        >
-          <PlusCircle className="w-4 h-4 text-amber-200" />
-          <span>New GST Bill</span>
-          <kbd className="hidden sm:inline bg-black/25 px-1.5 py-0.5 rounded text-[10px] font-mono text-amber-200">F2</kbd>
-        </button>
+        {/* Active Staff Role Badge & Sign Out */}
+        {currentUser && (
+          <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+            <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+            <span>{currentUser.firstName}</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-200/70 text-amber-950 uppercase">
+              {currentUser.accountType}
+            </span>
+          </div>
+        )}
+
+        {/* Quick New Bill CTA Button (Restricted to billing-permitted roles) */}
+        {(!currentUser || canUserAccessTab(currentUser, 'billing')) && (
+          <button
+            onClick={() => onNavigateTab('billing')}
+            className="flex items-center gap-1.5 bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white px-4 py-2 rounded-xl text-xs font-extrabold shadow-md shadow-orange-600/30 border border-amber-300/40 transition-all active:scale-95 cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4 text-amber-200" />
+            <span>New GST Bill</span>
+            <kbd className="hidden sm:inline bg-black/25 px-1.5 py-0.5 rounded text-[10px] font-mono text-amber-200">F2</kbd>
+          </button>
+        )}
+
+        {onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            title="Sign Out of Device"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-bold transition cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Sign Out</span>
+          </button>
+        )}
       </div>
     </header>
   );

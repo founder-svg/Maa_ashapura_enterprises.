@@ -1,0 +1,650 @@
+// ==============================================================================
+// MAA ASHAPURA ENTERPRISE CRM - AUTHENTICATION, BOSS OTP APPROVAL & RBAC ENGINE
+// Mirrors Shashwat Group SaaS Auth Architecture + Supabase Cloud User Sync
+// Confirmation OTP dispatches strictly to Official Boss Inbox (maaashapura.gogas@gmail.com)
+// ==============================================================================
+import {
+  AccountType,
+  AuthUser,
+  OFFICIAL_BOSS_EMAIL,
+  OFFICIAL_BOSS_PHONE
+} from '../types/auth';
+import { getSupabaseConfig, supabaseRestService } from './supabaseClient';
+import { emailGatewayService } from './emailGatewayService';
+
+const REGISTERED_USERS_KEY = 'mae_registered_users_v1';
+const ACTIVE_SESSION_USER_KEY = 'mae_active_user_v1';
+const PENDING_OTP_CHALLENGES_KEY = 'mae_pending_otp_challenges_v1';
+const REVOKED_USERS_KEY = 'mae_revoked_users_v1';
+
+interface OtpChallenge {
+  email: string;
+  codeHash: string;
+  purpose: 'signup' | 'reset';
+  expiresAt: number;
+}
+
+export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
+  {
+    id: 'usr-boss-001',
+    email: OFFICIAL_BOSS_EMAIL,
+    password: 'ashapura@123',
+    firstName: 'Bharatbhai',
+    lastName: 'Patel',
+    name: 'Bharatbhai K. Patel (Proprietor)',
+    phone: OFFICIAL_BOSS_PHONE,
+    role: 'Boss / Proprietor (Full Access)',
+    accountType: 'boss',
+    salesAgentId: null,
+    approvedByEmail: OFFICIAL_BOSS_EMAIL,
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'usr-billing-002',
+    email: 'billing@maaashapura.com',
+    password: 'ashapura@123',
+    firstName: 'Office',
+    lastName: 'Billing Desk',
+    name: 'Office Billing Operator',
+    phone: '7801921515',
+    role: 'Office Billing Operator',
+    accountType: 'billing',
+    salesAgentId: null,
+    approvedByEmail: OFFICIAL_BOSS_EMAIL,
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'usr-godown-003',
+    email: 'godown@maaashapura.com',
+    password: 'ashapura@123',
+    firstName: 'Godown',
+    lastName: 'Incharge',
+    name: 'Godown & Stock Manager',
+    phone: '7801921516',
+    role: 'Godown & Inventory Manager',
+    accountType: 'godown',
+    salesAgentId: null,
+    approvedByEmail: OFFICIAL_BOSS_EMAIL,
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'usr-sales-004',
+    email: 'ramesh@maaashapura.com',
+    password: 'ashapura@123',
+    firstName: 'Ramesh',
+    lastName: 'Patel',
+    name: 'Ramesh Patel (Sales APK)',
+    phone: '+91 98251 11223',
+    role: 'Field Salesman (Android APK)',
+    accountType: 'salesman',
+    salesAgentId: 'sa-01',
+    approvedByEmail: OFFICIAL_BOSS_EMAIL,
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'usr-sales-005',
+    email: 'mukesh@maaashapura.com',
+    password: 'ashapura@123',
+    firstName: 'Mukesh',
+    lastName: 'Ahir',
+    name: 'Mukesh Ahir (Delivery & Sales)',
+    phone: '+91 98790 44556',
+    role: 'Delivery & Sales Rider',
+    accountType: 'salesman',
+    salesAgentId: 'sa-02',
+    approvedByEmail: OFFICIAL_BOSS_EMAIL,
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  }
+];
+
+export function determineAccountType(email: string, role: string): AccountType {
+  const e = (email || '').trim().toLowerCase();
+  const r = (role || '').trim().toLowerCase();
+  if (e === OFFICIAL_BOSS_EMAIL || r.includes('boss') || r.includes('proprietor') || r.includes('owner')) {
+    return 'boss';
+  }
+  if (r.includes('billing') || r.includes('cashier') || r.includes('office')) {
+    return 'billing';
+  }
+  if (r.includes('godown') || r.includes('inventory') || r.includes('stock')) {
+    return 'godown';
+  }
+  if (r.includes('accountant') || r.includes('ca')) {
+    return 'accountant';
+  }
+  return 'salesman';
+}
+
+function getRevokedEmails(): string[] {
+  try {
+    const raw = localStorage.getItem(REVOKED_USERS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.map((e) => String(e).toLowerCase()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function addRevokedEmail(email: string): void {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return;
+  const set = new Set(getRevokedEmails());
+  set.add(clean);
+  localStorage.setItem(REVOKED_USERS_KEY, JSON.stringify(Array.from(set)));
+}
+
+function removeRevokedEmail(email: string): void {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return;
+  const filtered = getRevokedEmails().filter((e) => e !== clean);
+  localStorage.setItem(REVOKED_USERS_KEY, JSON.stringify(filtered));
+}
+
+function hashOtpChallenge(email: string, code: string): string {
+  const input = `${email.trim().toLowerCase()}::${code.replace(/\D/g, '')}::mae_otp_v1`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+}
+
+function readStoredOtpChallenges(): OtpChallenge[] {
+  const now = Date.now();
+  const merged: OtpChallenge[] = [];
+  const seen = new Set<string>();
+  for (const storage of [
+    typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+    typeof localStorage !== 'undefined' ? localStorage : null
+  ]) {
+    if (!storage) continue;
+    try {
+      const raw = storage.getItem(PENDING_OTP_CHALLENGES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((entry: OtpChallenge) => {
+            if (entry?.email && entry?.codeHash && entry.expiresAt > now && !seen.has(entry.codeHash)) {
+              seen.add(entry.codeHash);
+              merged.push(entry);
+            }
+          });
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return merged.slice(0, 5);
+}
+
+function writeStoredOtpChallenges(list: OtpChallenge[]): void {
+  const clean = list.filter((e) => e && e.expiresAt > Date.now()).slice(0, 5);
+  for (const storage of [
+    typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+    typeof localStorage !== 'undefined' ? localStorage : null
+  ]) {
+    if (!storage) continue;
+    try {
+      if (clean.length === 0) storage.removeItem(PENDING_OTP_CHALLENGES_KEY);
+      else storage.setItem(PENDING_OTP_CHALLENGES_KEY, JSON.stringify(clean));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function notifyAuthChange(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('mae-auth-changed'));
+  }
+}
+
+export const authService = {
+  isBossUser(user: AuthUser | null): boolean {
+    if (!user) return false;
+    return user.accountType === 'boss' || determineAccountType(user.email, user.role) === 'boss';
+  },
+
+  getActiveUser(): AuthUser | null {
+    try {
+      for (const storage of [
+        typeof localStorage !== 'undefined' ? localStorage : null,
+        typeof sessionStorage !== 'undefined' ? sessionStorage : null
+      ]) {
+        if (!storage) continue;
+        const raw = storage.getItem(ACTIVE_SESSION_USER_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as AuthUser;
+          if (parsed?.email && !getRevokedEmails().includes(parsed.email.toLowerCase())) {
+            return parsed;
+          }
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return null;
+  },
+
+  setActiveUser(user: AuthUser | null, rememberMe = true): void {
+    try {
+      if (!user) {
+        localStorage.removeItem(ACTIVE_SESSION_USER_KEY);
+        sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY);
+      } else if (rememberMe) {
+        localStorage.setItem(ACTIVE_SESSION_USER_KEY, JSON.stringify(user));
+        sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY);
+      } else {
+        sessionStorage.setItem(ACTIVE_SESSION_USER_KEY, JSON.stringify(user));
+        localStorage.removeItem(ACTIVE_SESSION_USER_KEY);
+      }
+      notifyAuthChange();
+    } catch {
+      // Ignore
+    }
+  },
+
+  async signOut(): Promise<void> {
+    const client = supabaseRestService.getRealtimeClient();
+    if (client) {
+      await client.auth.signOut().catch(() => {});
+    }
+    this.setActiveUser(null);
+  },
+
+  getRegisteredUsers(): AuthUser[] {
+    const revoked = new Set(getRevokedEmails());
+    try {
+      const stored = localStorage.getItem(REGISTERED_USERS_KEY);
+      if (stored) {
+        const users: AuthUser[] = JSON.parse(stored).filter(
+          (u: AuthUser) => u && !revoked.has(String(u.email || '').toLowerCase())
+        );
+        let updated = false;
+        DEFAULT_AUTHORIZED_USERS.forEach((defUser) => {
+          const defEmail = defUser.email.toLowerCase();
+          if (!revoked.has(defEmail) && !users.some((u) => u.email.toLowerCase() === defEmail)) {
+            users.push(defUser);
+            updated = true;
+          }
+        });
+        if (updated || users.length > 0) {
+          localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(users));
+          return users;
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
+    const seeded = DEFAULT_AUTHORIZED_USERS.filter((u) => !revoked.has(u.email.toLowerCase()));
+    localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(seeded));
+    return seeded;
+  },
+
+  async syncUsersFromCloud(): Promise<AuthUser[]> {
+    const local = this.getRegisteredUsers();
+    if (!getSupabaseConfig().configured) return local;
+    const res = await supabaseRestService.fetchCrmUsers();
+    if (!res.ok || !res.data) return local;
+
+    const map = new Map<string, AuthUser>();
+    local.forEach((u) => map.set(u.email.toLowerCase(), u));
+    res.data.forEach((ru: any) => {
+      if (!ru?.email) return;
+      const mapped: AuthUser = {
+        id: ru.id,
+        email: ru.email,
+        password: ru.password,
+        firstName: ru.first_name || ru.firstName || '',
+        lastName: ru.last_name || ru.lastName || '',
+        name: ru.name || ru.email,
+        phone: ru.phone || '',
+        role: ru.role || 'Field Salesman (Android APK)',
+        accountType: (ru.account_type as AccountType) || determineAccountType(ru.email, ru.role),
+        salesAgentId: ru.sales_agent_id || null,
+        approvedByEmail: ru.approved_by_email || OFFICIAL_BOSS_EMAIL,
+        isActive: ru.is_active !== false,
+        createdAt: ru.created_at,
+        updatedAt: ru.updated_at
+      };
+      if (mapped.isActive === false) {
+        addRevokedEmail(mapped.email);
+      } else {
+        removeRevokedEmail(mapped.email);
+        map.set(mapped.email.toLowerCase(), mapped);
+      }
+    });
+
+    const revoked = new Set(getRevokedEmails());
+    const merged = Array.from(map.values()).filter((u) => !revoked.has(u.email.toLowerCase()));
+    localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(merged));
+
+    // If currently signed in user was revoked on another device, force logout
+    const active = this.getActiveUser();
+    if (active && revoked.has(active.email.toLowerCase())) {
+      this.setActiveUser(null);
+    }
+
+    return merged;
+  },
+
+  async saveUserToCloud(u: AuthUser): Promise<void> {
+    if (!getSupabaseConfig().configured) return;
+    await supabaseRestService.upsertCrmUser({
+      id: u.id,
+      email: u.email.trim().toLowerCase(),
+      password: u.password || 'ashapura@123',
+      first_name: u.firstName,
+      last_name: u.lastName,
+      name: u.name,
+      phone: u.phone,
+      role: u.role,
+      account_type: u.accountType || determineAccountType(u.email, u.role),
+      sales_agent_id: u.salesAgentId || null,
+      approved_by_email: u.approvedByEmail || OFFICIAL_BOSS_EMAIL,
+      is_active: u.isActive !== false,
+      created_at: u.createdAt || new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    });
+  },
+
+  async authenticate(email: string, password: string, rememberMe = true): Promise<AuthUser> {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPass = password.trim();
+    if (!cleanEmail || !cleanPass) {
+      throw new Error('Please enter both your email address and password.');
+    }
+
+    // 1. Check Supabase `crm_users` + local multi-device directory
+    const users = await this.syncUsersFromCloud();
+    const matched = users.find((u) => u.email.toLowerCase() === cleanEmail);
+
+    if (matched) {
+      if (matched.password && matched.password !== cleanPass) {
+        throw new Error('Incorrect password. Verify your password or use "Forgot Password".');
+      }
+      if (matched.isActive === false) {
+        throw new Error('This staff account has been revoked by the Proprietor.');
+      }
+
+      // Optionally establish native Supabase Auth session quietly when configured
+      const sbClient = supabaseRestService.getRealtimeClient();
+      if (sbClient) {
+        await sbClient.auth.signInWithPassword({ email: cleanEmail, password: cleanPass }).catch(() => {});
+      }
+
+      const sessionUser: AuthUser = {
+        ...matched,
+        accountType: matched.accountType || determineAccountType(matched.email, matched.role),
+        loggedInAt: new Date().toISOString()
+      };
+      this.setActiveUser(sessionUser, rememberMe);
+      return sessionUser;
+    }
+
+    // 2. Fallback: Try direct Supabase Auth if user was created directly inside Supabase Dashboard
+    const sbClient = supabaseRestService.getRealtimeClient();
+    if (sbClient) {
+      const { data, error } = await sbClient.auth.signInWithPassword({
+        email: cleanEmail,
+        password: cleanPass
+      });
+      if (!error && data?.user) {
+        const meta = data.user.user_metadata || {};
+        const role = String(meta.role || 'Field Salesman (Android APK)');
+        const accountType = determineAccountType(cleanEmail, role);
+        const newUser: AuthUser = {
+          id: data.user.id,
+          email: cleanEmail,
+          password: cleanPass,
+          firstName: String(meta.firstName || cleanEmail.split('@')[0]),
+          lastName: String(meta.lastName || ''),
+          name: String(meta.fullName || cleanEmail.split('@')[0]),
+          phone: String(meta.phone || ''),
+          role,
+          accountType,
+          salesAgentId: meta.salesAgentId || null,
+          approvedByEmail: OFFICIAL_BOSS_EMAIL,
+          isActive: true,
+          loggedInAt: new Date().toISOString()
+        };
+        this.setActiveUser(newUser, rememberMe);
+        return newUser;
+      }
+    }
+
+    throw new Error('Account not registered yet. Click "Create Account" and verify with Boss OTP first.');
+  },
+
+  async dispatchOtp(params: {
+    email: string;
+    firstName?: string;
+    lastName?: string;
+    role?: string;
+    phone?: string;
+    purpose: 'signup' | 'reset';
+  }): Promise<{
+    success: boolean;
+    targetEmail: string;
+    provider: string;
+    sentAt: string;
+    whatsappNotifyUrl: string;
+  }> {
+    const cleanEmail = params.email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Valid email address is required.');
+    }
+
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const challengeHash = hashOtpChallenge(cleanEmail, code);
+    const expiresAt = Date.now() + 15 * 60 * 1000;
+
+    writeStoredOtpChallenges([
+      { email: cleanEmail, codeHash: challengeHash, purpose: params.purpose, expiresAt },
+      ...readStoredOtpChallenges()
+    ]);
+
+    const applicantFullName = `${params.firstName || ''} ${params.lastName || ''}`.trim() || cleanEmail;
+    const actionLabel = params.purpose === 'reset' ? 'Password Reset Approval' : 'New Staff Account Approval';
+
+    const res = await emailGatewayService.sendOtpEmail({
+      targetEmail: OFFICIAL_BOSS_EMAIL,
+      code,
+      actionLabel,
+      applicantFullName,
+      applicantEmail: cleanEmail,
+      phone: params.phone,
+      role: params.role || 'Field Salesman (Android APK)'
+    });
+
+    if (!res.ok) {
+      writeStoredOtpChallenges(readStoredOtpChallenges().filter((c) => c.codeHash !== challengeHash));
+      throw new Error(
+        res.error ||
+          `OTP email failed to deliver. Connect Google Apps Script OTP below or activate FormSubmit on ${OFFICIAL_BOSS_EMAIL}.`
+      );
+    }
+
+    const whatsappText = encodeURIComponent(
+      `|| Jay Shree Ashapura Maa ||\n` +
+        `*Maa Ashapura Enterprise CRM - ${actionLabel}*\n\n` +
+        `Namaste Bharatbhai Sir,\n` +
+        `I submitted my ${params.purpose === 'reset' ? 'password reset' : 'staff account'} request.\n\n` +
+        `Name: ${applicantFullName}\n` +
+        `Email: ${cleanEmail}\n` +
+        `Role: ${params.role || 'Staff'}\n` +
+        `OTP sent to: ${OFFICIAL_BOSS_EMAIL}\n\n` +
+        `Kindly share the 6-digit OTP to activate my device access.`
+    );
+
+    return {
+      success: true,
+      targetEmail: OFFICIAL_BOSS_EMAIL,
+      provider: res.provider,
+      sentAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      whatsappNotifyUrl: `https://api.whatsapp.com/send?phone=91${OFFICIAL_BOSS_PHONE}&text=${whatsappText}`
+    };
+  },
+
+  verifyOtp(applicantEmail: string, inputCode: string): boolean {
+    const cleanInput = String(inputCode || '').replace(/\D/g, '');
+    const cleanEmail = applicantEmail.trim().toLowerCase();
+    if (cleanInput.length !== 6 || !cleanEmail) return false;
+    const expectedHash = hashOtpChallenge(cleanEmail, cleanInput);
+    const challenges = readStoredOtpChallenges();
+    const matched = challenges.find(
+      (c) => c.email === cleanEmail && c.codeHash === expectedHash && Date.now() < c.expiresAt
+    );
+    if (matched) {
+      writeStoredOtpChallenges(challenges.filter((c) => c.email !== cleanEmail));
+      return true;
+    }
+    return false;
+  },
+
+  async register(params: {
+    email: string;
+    password: string;
+    firstName: string;
+    lastName: string;
+    phone: string;
+    role: string;
+    salesAgentId?: string | null;
+    autoLogin?: boolean;
+  }): Promise<AuthUser> {
+    const cleanEmail = params.email.trim().toLowerCase();
+    if (!cleanEmail.includes('@')) throw new Error('Enter a valid email address.');
+    if (!params.password || params.password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+
+    removeRevokedEmail(cleanEmail);
+    const users = await this.syncUsersFromCloud();
+    const accountType = determineAccountType(cleanEmail, params.role);
+    const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
+
+    const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    const savedUser: AuthUser = {
+      id: existing?.id || `usr-${Date.now()}`,
+      email: cleanEmail,
+      password: params.password.trim(),
+      firstName: params.firstName.trim(),
+      lastName: params.lastName.trim(),
+      name: fullName,
+      phone: params.phone.trim(),
+      role: params.role.trim(),
+      accountType,
+      salesAgentId: params.salesAgentId ?? existing?.salesAgentId ?? null,
+      approvedByEmail: OFFICIAL_BOSS_EMAIL,
+      isActive: true,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      loggedInAt: new Date().toISOString()
+    };
+
+    const nextUsers = existing
+      ? users.map((u) => (u.email.toLowerCase() === cleanEmail ? savedUser : u))
+      : [...users, savedUser];
+
+    localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(nextUsers));
+    await this.saveUserToCloud(savedUser);
+
+    // Optional native Supabase Auth sign-up sync
+    const sbClient = supabaseRestService.getRealtimeClient();
+    if (sbClient) {
+      await sbClient.auth
+        .signUp({
+          email: cleanEmail,
+          password: params.password.trim(),
+          options: {
+            data: {
+              fullName,
+              role: params.role,
+              phone: params.phone
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (params.autoLogin !== false) {
+      this.setActiveUser(savedUser, true);
+    }
+    return savedUser;
+  },
+
+  async resetPassword(email: string, newPassword: string): Promise<AuthUser> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !newPassword || newPassword.length < 6) {
+      throw new Error('New password must be at least 6 characters.');
+    }
+    const users = await this.syncUsersFromCloud();
+    const target = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!target) {
+      throw new Error('No registered account found for this email.');
+    }
+    const updated: AuthUser = {
+      ...target,
+      password: newPassword.trim(),
+      updatedAt: new Date().toISOString()
+    };
+    const next = users.map((u) => (u.email.toLowerCase() === cleanEmail ? updated : u));
+    localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(next));
+    await this.saveUserToCloud(updated);
+    return updated;
+  },
+
+  async deleteUserAccount(targetEmail: string): Promise<AuthUser[]> {
+    const cleanEmail = targetEmail.trim().toLowerCase();
+    if (!cleanEmail) throw new Error('Email required.');
+    if (cleanEmail === OFFICIAL_BOSS_EMAIL) {
+      throw new Error(`Primary Proprietor account (${OFFICIAL_BOSS_EMAIL}) cannot be revoked.`);
+    }
+    addRevokedEmail(cleanEmail);
+    const remaining = this.getRegisteredUsers().filter(
+      (u) => u.email.toLowerCase() !== cleanEmail
+    );
+    localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(remaining));
+
+    const active = this.getActiveUser();
+    if (active && active.email.toLowerCase() === cleanEmail) {
+      this.setActiveUser(null);
+    }
+
+    if (getSupabaseConfig().configured) {
+      await supabaseRestService.deleteCrmUserByEmail(cleanEmail);
+    }
+    notifyAuthChange();
+    return remaining;
+  },
+
+  buildOnboardingShareLink(): string {
+    if (typeof window === 'undefined') return '';
+    const sb = getSupabaseConfig();
+    const url = new URL(window.location.origin + window.location.pathname);
+    if (sb.configured) {
+      url.searchParams.set('sb_url', sb.url);
+      url.searchParams.set('sb_key', sb.anonKey);
+    }
+    const gas = localStorage.getItem('mae_email_gateway_config_v1');
+    if (gas) {
+      try {
+        const parsed = JSON.parse(gas);
+        if (parsed?.gasUrl) url.searchParams.set('gas_url', parsed.gasUrl);
+      } catch {
+        // Ignore
+      }
+    }
+    return url.toString();
+  }
+};

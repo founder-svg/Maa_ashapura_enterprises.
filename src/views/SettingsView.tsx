@@ -1,18 +1,56 @@
-import React from 'react';
-import { 
-  Building, 
-  Phone, 
-  MapPin, 
-  Mail, 
-  RotateCcw, 
-  Check, 
-  Flame,
-  ShieldCheck
+import React, { useState, useEffect } from 'react';
+import {
+  RotateCcw,
+  ShieldCheck,
+  Users,
+  Trash2,
+  Copy,
+  CheckCircle2,
+  RefreshCw
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
+import { authService } from '../services/authService';
+import { AuthUser, OFFICIAL_BOSS_EMAIL } from '../types/auth';
 
-export const SettingsView: React.FC = () => {
+interface SettingsViewProps {
+  currentUser?: AuthUser | null;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }) => {
   const { agency, setAgency, resetDemoData } = useLPGStore();
+  const [staffUsers, setStaffUsers] = useState<AuthUser[]>(() => authService.getRegisteredUsers());
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [staffStatus, setStaffStatus] = useState('');
+
+  useEffect(() => {
+    authService.syncUsersFromCloud().then(setStaffUsers);
+  }, []);
+
+  const handleCopyOnboardingLink = async () => {
+    const link = authService.buildOnboardingShareLink();
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedLink(true);
+      setStaffStatus('1-Click Device Onboarding Link copied! Share with staff phones/PCs via WhatsApp.');
+      setTimeout(() => setCopiedLink(false), 3000);
+    } catch {
+      setStaffStatus(link);
+    }
+  };
+
+  const handleRevokeStaff = async (email: string) => {
+    if (!confirm(`Revoke CRM & APK login access for ${email}? Historical bills & stock entries stay safe.`)) {
+      return;
+    }
+    try {
+      const remaining = await authService.deleteUserAccount(email);
+      setStaffUsers(remaining);
+      setStaffStatus(`Revoked access for ${email} across local & Supabase devices.`);
+    } catch (err: any) {
+      setStaffStatus(err?.message || 'Could not revoke account.');
+    }
+  };
 
   const handleUpdate = (field: keyof typeof agency, val: any) => {
     setAgency({ ...agency, [field]: val });
@@ -157,6 +195,88 @@ export const SettingsView: React.FC = () => {
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-mono text-blue-900 font-bold"
             />
           </div>
+        </div>
+      </div>
+
+      {/* 5-Device Staff Access & Protected Roles Panel (Boss Control) */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
+          <div>
+            <h3 className="font-black text-sm text-slate-900 flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#061A48]" />
+              <span>5-Device Staff Logins &amp; Role Access Control</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Signed in as <strong>{currentUser?.name || agency.proprietor}</strong>. Manage approved Windows PCs &amp; Android Salesman APKs.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => authService.syncUsersFromCloud().then(setStaffUsers)}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Refresh List</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyOnboardingLink}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#061A48] hover:bg-[#092159] text-white font-bold cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 text-amber-300" />
+              <span>{copiedLink ? 'Link Copied!' : 'Copy 1-Click Device Link'}</span>
+            </button>
+          </div>
+        </div>
+
+        {staffStatus && (
+          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center gap-2 font-medium">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{staffStatus}</span>
+          </div>
+        )}
+
+        <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+          {staffUsers.map((u) => {
+            const isPrimaryBoss = u.email.toLowerCase() === OFFICIAL_BOSS_EMAIL;
+            return (
+              <div key={u.id} className="p-3 bg-slate-50/40 hover:bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-900">{u.name}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-900 border border-amber-200">
+                      {u.accountType}
+                    </span>
+                    {u.salesAgentId && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                        GPS ID: {u.salesAgentId}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {u.email} • {u.phone} • {u.role}
+                  </p>
+                </div>
+
+                {isPrimaryBoss ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Primary Boss Protected</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleRevokeStaff(u.email)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Revoke Device</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 

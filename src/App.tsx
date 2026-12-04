@@ -19,12 +19,17 @@ import { CloudDriveView } from './views/CloudDriveView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
 import { CloudBackendModal } from './components/CloudBackendModal';
+import { AuthScreen } from './components/AuthScreen';
+import { ProtectedRoute } from './components/ProtectedRoute';
 import { useLPGStore } from './store/useLPGStore';
 import { apiClient } from './services/apiClient';
+import { authService } from './services/authService';
 import { Invoice, Booking, Customer } from './types';
+import { AuthUser, canUserAccessTab, getDefaultLandingTab } from './types/auth';
 
 export const App: React.FC = () => {
-  const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => authService.getActiveUser());
+  const [currentTab, setCurrentTab] = useState<NavTab>(() => getDefaultLandingTab(authService.getActiveUser()));
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [isMobileDeviceView, setIsMobileDeviceView] = useState(false);
@@ -54,6 +59,27 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('mae-backend-config-updated', refreshBackendInfo);
   }, []);
 
+  // Sync login session + cloud user directory (auto-enforces Boss device revocation)
+  useEffect(() => {
+    const onAuthChanged = () => {
+      const next = authService.getActiveUser();
+      setCurrentUser(next);
+      if (next) {
+        setCurrentTab((prev) => (canUserAccessTab(next, prev) ? prev : getDefaultLandingTab(next)));
+      }
+    };
+    authService.syncUsersFromCloud();
+    const onFocusSync = () => authService.syncUsersFromCloud();
+    window.addEventListener('mae-auth-changed', onAuthChanged);
+    window.addEventListener('focus', onFocusSync);
+    window.addEventListener('online', onFocusSync);
+    return () => {
+      window.removeEventListener('mae-auth-changed', onAuthChanged);
+      window.removeEventListener('focus', onFocusSync);
+      window.removeEventListener('online', onFocusSync);
+    };
+  }, []);
+
   // Check URL parameters for direct public invoice link (?bill=INV-xxx or ?d=base64)
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -80,12 +106,14 @@ export const App: React.FC = () => {
     }
   }, [invoices]);
 
-  // F2 keyboard shortcut for instant billing
+  // F2 keyboard shortcut for instant billing (respects protected role permissions)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F2') {
-        e.preventDefault();
-        setCurrentTab('billing');
+        if (currentUser && canUserAccessTab(currentUser, 'billing')) {
+          e.preventDefault();
+          setCurrentTab('billing');
+        }
       } else if (e.key === 'Escape') {
         setSelectedInvoice(null);
         setWhatsappInvoice(null);
@@ -94,7 +122,21 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [currentUser]);
+
+  const navigateTab = (tab: NavTab) => {
+    if (!currentUser) return;
+    if (canUserAccessTab(currentUser, tab)) {
+      setCurrentTab(tab);
+    } else {
+      setCurrentTab(getDefaultLandingTab(currentUser));
+    }
+  };
+
+  const handleLogout = async () => {
+    await authService.signOut();
+    setCurrentUser(null);
+  };
 
   const handleSendWhatsApp = (inv: Invoice) => {
     setWhatsappInvoice(inv);
@@ -110,7 +152,7 @@ export const App: React.FC = () => {
 
   const handleConvertBookingToBill = (b: Booking) => {
     setBookingDraft(b);
-    setCurrentTab('billing');
+    navigateTab('billing');
   };
 
   // If viewing a public bill opened directly from WhatsApp link:
@@ -129,18 +171,48 @@ export const App: React.FC = () => {
     );
   }
 
+  // Protected App Auth Gate (requires verified staff/Boss sign in)
+  if (!currentUser) {
+    return (
+      <>
+        <AuthScreen
+          onLoginSuccess={(user) => {
+            setCurrentUser(user);
+            setCurrentTab(getDefaultLandingTab(user));
+          }}
+          onOpenCloudModal={() => setShowBackendModal(true)}
+        />
+        <CloudBackendModal
+          isOpen={showBackendModal}
+          onClose={() => setShowBackendModal(false)}
+          onPullFromCloud={syncPullFromCloud}
+          onPushToCloud={syncPushAllToCloud}
+          lastSyncedAt={lastSyncedAt}
+        />
+      </>
+    );
+  }
+
+  const renderProtectedTab = (tab: NavTab, element: React.ReactNode) => (
+    <ProtectedRoute user={currentUser} tab={tab} onFallbackTab={navigateTab}>
+      {element}
+    </ProtectedRoute>
+  );
+
   const renderContent = () => {
     switch (currentTab) {
       case 'dashboard':
-        return (
-          <DashboardView 
-            onNavigateTab={setCurrentTab}
+        return renderProtectedTab(
+          'dashboard',
+          <DashboardView
+            onNavigateTab={navigateTab}
             onSelectInvoice={setSelectedInvoice}
             onSendWhatsApp={handleSendWhatsApp}
           />
         );
       case 'billing':
-        return (
+        return renderProtectedTab(
+          'billing',
           <NewBillingView
             onInvoiceCreated={handleInvoiceCreated}
             prefillBooking={bookingDraft}
@@ -148,37 +220,53 @@ export const App: React.FC = () => {
           />
         );
       case 'invoices':
-        return (
-          <InvoicesListView 
+        return renderProtectedTab(
+          'invoices',
+          <InvoicesListView
             onSelectInvoice={setSelectedInvoice}
             onSendWhatsApp={handleSendWhatsApp}
-            onNewBill={() => setCurrentTab('billing')}
+            onNewBill={() => navigateTab('billing')}
           />
         );
       case 'inventory':
-        return <InventoryView />;
+        return renderProtectedTab('inventory', <InventoryView />);
       case 'bookings':
-        return <BookingsView onConvertBookingToBill={handleConvertBookingToBill} />;
+        return renderProtectedTab('bookings', <BookingsView onConvertBookingToBill={handleConvertBookingToBill} />);
       case 'deliveries':
-        return <DeliveriesView />;
+        return renderProtectedTab('deliveries', <DeliveriesView />);
       case 'sales_tracking':
-        return <SalesTrackingView onConvertVisitToBill={handleConvertBookingToBill} />;
+        return renderProtectedTab(
+          'sales_tracking',
+          <SalesTrackingView
+            currentUser={currentUser}
+            onConvertVisitToBill={
+              canUserAccessTab(currentUser, 'billing') ? handleConvertBookingToBill : undefined
+            }
+          />
+        );
       case 'customers':
-        return <CustomersView onShareStatement={handleShareCustomerStatement} />;
+        return renderProtectedTab('customers', <CustomersView onShareStatement={handleShareCustomerStatement} />);
       case 'payments':
-        return <PaymentsView />;
+        return renderProtectedTab('payments', <PaymentsView />);
       case 'expenses':
-        return <ExpensesView />;
+        return renderProtectedTab('expenses', <ExpensesView />);
       case 'tally':
-        return <TallyCenterView />;
+        return renderProtectedTab('tally', <TallyCenterView />);
       case 'drives':
-        return <CloudDriveView onOpenBackendModal={() => setShowBackendModal(true)} />;
+        return renderProtectedTab('drives', <CloudDriveView onOpenBackendModal={() => setShowBackendModal(true)} />);
       case 'reports':
-        return <ReportsView />;
+        return renderProtectedTab('reports', <ReportsView />);
       case 'settings':
-        return <SettingsView />;
+        return renderProtectedTab('settings', <SettingsView currentUser={currentUser} />);
       default:
-        return <DashboardView onNavigateTab={setCurrentTab} onSelectInvoice={setSelectedInvoice} onSendWhatsApp={handleSendWhatsApp} />;
+        return renderProtectedTab(
+          'dashboard',
+          <DashboardView
+            onNavigateTab={navigateTab}
+            onSelectInvoice={setSelectedInvoice}
+            onSendWhatsApp={handleSendWhatsApp}
+          />
+        );
     }
   };
 
@@ -187,16 +275,18 @@ export const App: React.FC = () => {
       {/* Sidebar */}
       <Sidebar 
         currentTab={currentTab} 
-        onTabChange={setCurrentTab}
+        onTabChange={navigateTab}
         isMobileOpen={isMobileOpen}
         setIsMobileOpen={setIsMobileOpen}
+        currentUser={currentUser}
+        onLogout={handleLogout}
       />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
         <Header 
           onOpenMobileSidebar={() => setIsMobileOpen(true)}
-          onNavigateTab={setCurrentTab}
+          onNavigateTab={navigateTab}
           onSelectInvoice={setSelectedInvoice}
           onResetData={resetDemoData}
           onOpenBackendModal={() => setShowBackendModal(true)}
@@ -212,6 +302,8 @@ export const App: React.FC = () => {
           isCloudWriteReady={backendInfo.githubWriteReady || backendInfo.supabaseReady}
           isMobileDeviceView={isMobileDeviceView}
           setIsMobileDeviceView={setIsMobileDeviceView}
+          currentUser={currentUser}
+          onLogout={handleLogout}
         />
 
         <main className={`flex-1 p-4 sm:p-6 lg:p-8 transition-all ${

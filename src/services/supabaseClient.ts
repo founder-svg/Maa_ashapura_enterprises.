@@ -54,6 +54,8 @@ export function clearSupabaseConfig(): void {
   window.dispatchEvent(new CustomEvent('mae-backend-config-updated'));
 }
 
+let cachedSupabaseClient: { key: string; client: SupabaseClient } | null = null;
+
 export const supabaseRestService = {
   async testConnection(): Promise<{ ok: boolean; message: string }> {
     const cfg = getSupabaseConfig();
@@ -126,10 +128,78 @@ export const supabaseRestService = {
   getRealtimeClient(): SupabaseClient | null {
     const cfg = getSupabaseConfig();
     if (!cfg.configured) return null;
+    const cacheKey = `${cfg.url}|${cfg.anonKey}`;
+    if (cachedSupabaseClient && cachedSupabaseClient.key === cacheKey) {
+      return cachedSupabaseClient.client;
+    }
     try {
-      return createClient(cfg.url, cfg.anonKey);
+      const client = createClient(cfg.url, cfg.anonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          storageKey: 'mae-supabase-auth-token'
+        }
+      });
+      cachedSupabaseClient = { key: cacheKey, client };
+      return client;
     } catch {
       return null;
+    }
+  },
+
+  async fetchCrmUsers(): Promise<{ data: any[] | null; ok: boolean; error?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { data: null, ok: false, error: 'Supabase not configured' };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/crm_users?select=*&order=created_at.asc`, {
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${cfg.anonKey}`
+        }
+      });
+      if (!res.ok) return { data: null, ok: false, error: `HTTP ${res.status}` };
+      const rows = await res.json();
+      return { data: Array.isArray(rows) ? rows : [], ok: true };
+    } catch (err: any) {
+      return { data: null, ok: false, error: err?.message };
+    }
+  },
+
+  async upsertCrmUser(row: Record<string, any>): Promise<{ ok: boolean; error?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false, error: 'Supabase not configured' };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/crm_users?on_conflict=email`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${cfg.anonKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify([row])
+      });
+      return { ok: res.ok, error: res.ok ? undefined : `HTTP ${res.status}` };
+    } catch (err: any) {
+      return { ok: false, error: err?.message };
+    }
+  },
+
+  async deleteCrmUserByEmail(email: string): Promise<{ ok: boolean; error?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false, error: 'Supabase not configured' };
+    try {
+      const clean = encodeURIComponent(email.trim().toLowerCase());
+      const res = await fetch(`${cfg.url}/rest/v1/crm_users?email=eq.${clean}`, {
+        method: 'DELETE',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${cfg.anonKey}`
+        }
+      });
+      return { ok: res.ok, error: res.ok ? undefined : `HTTP ${res.status}` };
+    } catch (err: any) {
+      return { ok: false, error: err?.message };
     }
   },
 

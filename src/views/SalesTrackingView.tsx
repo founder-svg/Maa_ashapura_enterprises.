@@ -31,12 +31,17 @@ import {
   clearOfflineGpsQueue
 } from '../services/nativeGpsService';
 import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClient';
+import { AuthUser } from '../types/auth';
 
 interface SalesTrackingViewProps {
   onConvertVisitToBill?: (booking: Booking) => void;
+  currentUser?: AuthUser | null;
 }
 
-export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertVisitToBill }) => {
+export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
+  onConvertVisitToBill,
+  currentUser = null
+}) => {
   const {
     salesTeam,
     salesVisits,
@@ -53,14 +58,28 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
     syncPullFromCloud
   } = useLPGStore();
 
-  const [selectedAgentId, setSelectedAgentId] = useState<string>(salesTeam[0]?.id || '');
+  const isSalesmanLocked = currentUser?.accountType === 'salesman';
+  const matchedSalesman = currentUser
+    ? salesTeam.find(
+        (a) =>
+          (currentUser.salesAgentId && a.id === currentUser.salesAgentId) ||
+          a.name.toLowerCase().includes((currentUser.firstName || '').toLowerCase()) ||
+          (currentUser.phone && a.phone.replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
+      )
+    : undefined;
+
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(
+    matchedSalesman?.id || salesTeam[0]?.id || ''
+  );
   const [mapFocus, setMapFocus] = useState<{ lat: number; lng: number; label: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [outcomeFilter, setOutcomeFilter] = useState<string>('All');
   const [bannerMsg, setBannerMsg] = useState<string>('');
 
   // Live Native APK / Browser GPS Beacon + Offline Highway Queue
-  const [beaconAgentId, setBeaconAgentId] = useState<string>(salesTeam[0]?.id || '');
+  const [beaconAgentId, setBeaconAgentId] = useState<string>(
+    matchedSalesman?.id || salesTeam[0]?.id || ''
+  );
   const [isBeaconActive, setIsBeaconActive] = useState(false);
   const [offlineQueueCount, setOfflineQueueCount] = useState<number>(() => loadOfflineGpsQueue().length);
   const stopBeaconRef = useRef<(() => Promise<void>) | null>(null);
@@ -487,14 +506,16 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button
-            type="button"
-            onClick={openNewAgentModal}
-            className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3.5 py-2 rounded-xl font-bold border border-white/20 transition cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4 text-amber-300" />
-            <span>+ Add Salesman</span>
-          </button>
+          {!isSalesmanLocked && (
+            <button
+              type="button"
+              onClick={openNewAgentModal}
+              className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3.5 py-2 rounded-xl font-bold border border-white/20 transition cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 text-amber-300" />
+              <span>+ Add Salesman</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -542,8 +563,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
           <select
             value={beaconAgentId}
             onChange={(e) => setBeaconAgentId(e.target.value)}
-            disabled={isBeaconActive}
-            className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800 outline-none disabled:opacity-60"
+            disabled={isBeaconActive || isSalesmanLocked}
+            className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800 outline-none disabled:opacity-70"
           >
             {salesTeam.map(a => (
               <option key={a.id} value={a.id}>{a.name} ({a.phone})</option>

@@ -16,39 +16,31 @@ import {
   Package,
   ExternalLink,
   HardDrive,
-  Navigation
+  Navigation,
+  LogOut
 } from 'lucide-react';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
+import { AuthUser, NavTab, canUserAccessTab } from '../types/auth';
 
-export type NavTab = 
-  | 'dashboard' 
-  | 'billing' 
-  | 'invoices' 
-  | 'bookings' 
-  | 'deliveries' 
-  | 'sales_tracking'
-  | 'inventory' 
-  | 'customers' 
-  | 'payments' 
-  | 'expenses'
-  | 'tally' 
-  | 'drives'
-  | 'reports' 
-  | 'settings';
+export type { NavTab };
 
 interface SidebarProps {
   currentTab: NavTab;
   onTabChange: (tab: NavTab) => void;
   isMobileOpen: boolean;
   setIsMobileOpen: (open: boolean) => void;
+  currentUser?: AuthUser | null;
+  onLogout?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onTabChange,
   isMobileOpen,
-  setIsMobileOpen
+  setIsMobileOpen,
+  currentUser = null,
+  onLogout
 }) => {
   const navSections = [
     {
@@ -132,9 +124,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Navigation list */}
+        {/* Navigation list (Protected Routes filtered by signed-in Role) */}
         <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-          {navSections.map(section => (
+          {navSections
+            .map(section => ({
+              ...section,
+              items: section.items.filter(item => !currentUser || canUserAccessTab(currentUser, item.id))
+            }))
+            .filter(section => section.items.length > 0)
+            .map(section => (
             <div key={section.title}>
               <p className="px-3 text-[10px] font-bold tracking-wider text-slate-400 uppercase mb-2">
                 {section.title}
@@ -177,14 +175,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Agency quick footer info */}
         <div className="p-3 border-t border-slate-800 bg-slate-950/60 space-y-2">
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-slate-800/50">
-            <div className="w-7 h-7 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center font-bold text-xs">
-              BP
+            <div className="w-7 h-7 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 flex items-center justify-center font-bold text-xs shrink-0">
+              {currentUser
+                ? `${currentUser.firstName?.[0] || ''}${currentUser.lastName?.[0] || ''}`.toUpperCase() || 'MA'
+                : 'BP'}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-white truncate">Bharatbhai Patel</p>
-              <p className="text-[10px] text-slate-400 truncate">Agency Proprietor</p>
+              <p className="text-xs font-semibold text-white truncate">
+                {currentUser?.name || 'Bharatbhai Patel'}
+              </p>
+              <p className="text-[10px] text-amber-300/90 truncate">
+                {currentUser?.role || 'Agency Proprietor'}
+              </p>
             </div>
-            <span className="w-2 h-2 rounded-full bg-emerald-400" title="Cloud DB Connected"></span>
+            {onLogout ? (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sign Out"
+                className="p-1.5 rounded-lg text-slate-300 hover:text-rose-400 hover:bg-slate-700/60 transition cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <span className="w-2 h-2 rounded-full bg-emerald-400" title="Cloud DB Connected"></span>
+            )}
           </div>
 
           {/* Engineered by Wixfox Technologies */}

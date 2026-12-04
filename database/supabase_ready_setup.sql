@@ -132,7 +132,45 @@ CREATE TABLE IF NOT EXISTS sales_visits (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- Enable Row Level Security (RLS)
+-- Cross-Device Staff Login & Role-Based Protected Routes Table (Boss OTP Approved)
+CREATE TABLE IF NOT EXISTS crm_users (
+    id VARCHAR(80) PRIMARY KEY,
+    organization_id UUID NOT NULL DEFAULT 'a0000000-0000-0000-0000-000000000001',
+    email VARCHAR(190) UNIQUE NOT NULL,
+    password TEXT NOT NULL,
+    first_name VARCHAR(120) NOT NULL,
+    last_name VARCHAR(120) DEFAULT '',
+    name VARCHAR(200) NOT NULL,
+    phone VARCHAR(40),
+    role VARCHAR(120) NOT NULL,
+    account_type VARCHAR(40) NOT NULL DEFAULT 'salesman', -- 'boss' | 'billing' | 'godown' | 'salesman' | 'accountant'
+    sales_agent_id VARCHAR(80), -- Links field salesmen to their GPS profile (e.g. 'sa-01')
+    approved_by_email VARCHAR(190) DEFAULT 'maaashapura.gogas@gmail.com',
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Indexes for fast login & field-visit lookups
+CREATE INDEX IF NOT EXISTS idx_crm_users_email_lower ON crm_users (LOWER(email));
+CREATE INDEX IF NOT EXISTS idx_sales_visits_salesman ON sales_visits (salesman_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices (customer_id);
+
+-- Pre-seed Default Authorized Agency Accounts (Proprietor + Office + Godown + Field Sales APK)
+INSERT INTO crm_users (id, email, password, first_name, last_name, name, phone, role, account_type, sales_agent_id, approved_by_email)
+VALUES
+    ('usr-boss-001', 'maaashapura.gogas@gmail.com', 'ashapura@123', 'Bharatbhai', 'Patel', 'Bharatbhai K. Patel (Proprietor)', '7801921514', 'Boss / Proprietor (Full Access)', 'boss', NULL, 'maaashapura.gogas@gmail.com'),
+    ('usr-billing-002', 'billing@maaashapura.com', 'ashapura@123', 'Office', 'Billing Desk', 'Office Billing Operator', '7801921515', 'Office Billing Operator', 'billing', NULL, 'maaashapura.gogas@gmail.com'),
+    ('usr-godown-003', 'godown@maaashapura.com', 'ashapura@123', 'Godown', 'Incharge', 'Godown & Stock Manager', '7801921516', 'Godown & Inventory Manager', 'godown', NULL, 'maaashapura.gogas@gmail.com'),
+    ('usr-sales-004', 'ramesh@maaashapura.com', 'ashapura@123', 'Ramesh', 'Patel', 'Ramesh Patel (Sales APK)', '+91 98251 11223', 'Field Salesman (Android APK)', 'salesman', 'sa-01', 'maaashapura.gogas@gmail.com'),
+    ('usr-sales-005', 'mukesh@maaashapura.com', 'ashapura@123', 'Mukesh', 'Ahir', 'Mukesh Ahir (Delivery & Sales)', '+91 98790 44556', 'Delivery & Sales Rider', 'salesman', 'sa-02', 'maaashapura.gogas@gmail.com')
+ON CONFLICT (email) DO NOTHING;
+
+-- Expose public tables to Supabase Data API (anon + authenticated roles)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+
+-- Enable Row Level Security (RLS) on every public table
 ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lpg_crm_sync ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
@@ -141,15 +179,46 @@ ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE drive_files ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sales_team ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sales_visits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE crm_users ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Allow all operations on organizations" ON organizations FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on lpg_crm_sync" ON lpg_crm_sync FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on customers" ON customers FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on products" ON products FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on invoices" ON invoices FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on drive_files" ON drive_files FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on sales_team" ON sales_team FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on sales_visits" ON sales_visits FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow all operations on organizations" ON organizations;
+DROP POLICY IF EXISTS "Allow all operations on lpg_crm_sync" ON lpg_crm_sync;
+DROP POLICY IF EXISTS "Allow all operations on customers" ON customers;
+DROP POLICY IF EXISTS "Allow all operations on products" ON products;
+DROP POLICY IF EXISTS "Allow all operations on invoices" ON invoices;
+DROP POLICY IF EXISTS "Allow all operations on drive_files" ON drive_files;
+DROP POLICY IF EXISTS "Allow all operations on sales_team" ON sales_team;
+DROP POLICY IF EXISTS "Allow all operations on sales_visits" ON sales_visits;
+DROP POLICY IF EXISTS "Allow all operations on crm_users" ON crm_users;
 
--- Enable Realtime Live Broadcast for Boss GPS Tracker & Android Sales APK
-ALTER PUBLICATION supabase_realtime ADD TABLE lpg_crm_sync, sales_team, sales_visits;
+CREATE POLICY "Allow all operations on organizations" ON organizations FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on lpg_crm_sync" ON lpg_crm_sync FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on customers" ON customers FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on products" ON products FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on invoices" ON invoices FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on drive_files" ON drive_files FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on sales_team" ON sales_team FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on sales_visits" ON sales_visits FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on crm_users" ON crm_users FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- Enable Realtime Live Broadcast safely (idempotent across re-runs)
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE lpg_crm_sync;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE sales_team;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE sales_visits;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE crm_users;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
