@@ -141,6 +141,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   // Manual GST entry drafts & learned GST percentage memory
   const [gstRateMemory, setGstRateMemory] = useState<SavedGstRateEntry[]>(() => loadGstRateMemory());
   const [gstDrafts, setGstDrafts] = useState<Record<string, string>>({});
+  const [totalDrafts, setTotalDrafts] = useState<Record<string, string>>({});
   const [activeGstRowId, setActiveGstRowId] = useState<string | null>(null);
   const [savedGstBackup, setSavedGstBackup] = useState<Record<string, number>>({});
 
@@ -205,6 +206,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
       });
       setSavedGstBackup(backup);
       setGstDrafts({});
+      setTotalDrafts({});
       setActiveGstRowId(null);
       setItems(recalculateAllRows(items, false, isInterState));
     } else {
@@ -214,12 +216,14 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
         return { ...it, gstRate: restoredRate };
       });
       setGstDrafts({});
+      setTotalDrafts({});
       setItems(recalculateAllRows(restored, true, isInterState));
     }
   };
 
   const handleSupplyTypeChange = (interState: boolean) => {
     setIsInterState(interState);
+    setTotalDrafts({});
     setItems(recalculateAllRows(items, isGstBill, interState));
   };
 
@@ -227,6 +231,13 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   const handleItemChange = (index: number, field: keyof InvoiceItem, value: any) => {
     const updated = [...items];
     const current = { ...updated[index], [field]: value };
+
+    setTotalDrafts(prev => {
+      if (!(current.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[current.id];
+      return next;
+    });
 
     if (field === 'productId') {
       const prod = products.find(p => p.id === value);
@@ -257,6 +268,39 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     current.igstAmount = calc.igstAmount;
     current.totalTax = calc.totalTax;
     current.lineTotal = calc.totalAmount;
+
+    updated[index] = current;
+    setItems(updated);
+  };
+
+  // Direct editable Line Total -> reverse-calculates Rate, Taxable & GST cleanly
+  const handleManualTotalInput = (index: number, itemId: string, rawVal: string) => {
+    if (rawVal !== '' && !/^\d*(\.\d{0,2})?$/.test(rawVal)) return;
+    setTotalDrafts(prev => ({ ...prev, [itemId]: rawVal }));
+
+    const targetTotal = rawVal === '' ? 0 : Math.max(0, Number(rawVal));
+    const updated = [...items];
+    const current = { ...updated[index] };
+
+    const qty = Number(current.quantity) || 0;
+    const disc = Number(current.discount) || 0;
+    const gstRate = isGstBill ? (Number(current.gstRate) || 0) : 0;
+
+    const lineTotal = Number(targetTotal.toFixed(2));
+    const taxableAmount = gstRate > 0 ? Number((lineTotal / (1 + gstRate / 100)).toFixed(2)) : lineTotal;
+    const totalTax = Number((lineTotal - taxableAmount).toFixed(2));
+    const cgstAmount = isInterState ? 0 : Number((totalTax / 2).toFixed(2));
+    const sgstAmount = isInterState ? 0 : Number((totalTax - cgstAmount).toFixed(2));
+    const igstAmount = isInterState ? totalTax : 0;
+    const derivedRate = qty > 0 ? Number(((taxableAmount + disc) / qty).toFixed(2)) : 0;
+
+    current.rate = derivedRate;
+    current.taxableAmount = taxableAmount;
+    current.cgstAmount = cgstAmount;
+    current.sgstAmount = sgstAmount;
+    current.igstAmount = igstAmount;
+    current.totalTax = totalTax;
+    current.lineTotal = lineTotal;
 
     updated[index] = current;
     setItems(updated);
@@ -701,8 +745,33 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
                       )}
                     </td>
 
-                    <td className="py-2.5 pl-2 text-right font-black text-slate-900">
-                      {formatINR(item.lineTotal)}
+                    <td className="py-2.5 pl-2 text-right">
+                      <div className="relative inline-flex items-center">
+                        <span className="absolute left-2 text-xs font-bold text-slate-400 pointer-events-none">₹</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={
+                            totalDrafts[item.id] !== undefined
+                              ? totalDrafts[item.id]
+                              : item.lineTotal.toFixed(2)
+                          }
+                          onFocus={(e) => {
+                            setTotalDrafts(prev => ({ ...prev, [item.id]: String(item.lineTotal) }));
+                            setTimeout(() => e.target.select(), 0);
+                          }}
+                          onBlur={() => {
+                            setTotalDrafts(prev => {
+                              const next = { ...prev };
+                              delete next[item.id];
+                              return next;
+                            });
+                          }}
+                          onChange={(e) => handleManualTotalInput(idx, item.id, e.target.value)}
+                          className="w-28 text-right font-black bg-slate-50 border border-slate-300 rounded-lg py-1.5 pl-5 pr-2 text-slate-900 focus:bg-white focus:border-blue-500 outline-none"
+                          title="Edit Total (₹) directly — Rate & GST automatically reverse-calculate"
+                        />
+                      </div>
                     </td>
 
                     <td className="py-2.5 text-center">
