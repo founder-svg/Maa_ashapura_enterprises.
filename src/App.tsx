@@ -21,9 +21,11 @@ import { SettingsView } from './views/SettingsView';
 import { CloudBackendModal } from './components/CloudBackendModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { SalesmanMobileApp } from './views/SalesmanMobileApp';
 import { useLPGStore } from './store/useLPGStore';
 import { apiClient } from './services/apiClient';
 import { authService } from './services/authService';
+import { nativeGpsService } from './services/nativeGpsService';
 import { Invoice, Booking, Customer } from './types';
 import { AuthUser, canUserAccessTab, getDefaultLandingTab } from './types/auth';
 
@@ -180,6 +182,26 @@ export const App: React.FC = () => {
             setCurrentUser(user);
             setCurrentTab(getDefaultLandingTab(user));
           }}
+          onOpenCloudModal={() => setShowBackendModal(true)}
+        />
+        <CloudBackendModal
+          isOpen={showBackendModal}
+          onClose={() => setShowBackendModal(false)}
+          onPullFromCloud={syncPullFromCloud}
+          onPushToCloud={syncPushAllToCloud}
+          lastSyncedAt={lastSyncedAt}
+        />
+      </>
+    );
+  }
+
+  // Dedicated Salesman-Only Interface inside Android APK or when Salesman signs in
+  if (nativeGpsService.isAndroidNativeApk() || currentUser.accountType === 'salesman') {
+    return (
+      <>
+        <SalesmanMobileApp
+          currentUser={currentUser}
+          onLogout={handleLogout}
           onOpenCloudModal={() => setShowBackendModal(true)}
         />
         <CloudBackendModal

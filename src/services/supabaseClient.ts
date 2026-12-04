@@ -249,6 +249,54 @@ export const supabaseRestService = {
     }
   },
 
+  async pushSalesVisitRow(visit: {
+    id: string;
+    visitNumber: string;
+    salesmanId: string;
+    salesmanName: string;
+    hotelName: string;
+    address: string;
+    mobileNumber: string;
+    locationText: string;
+    latitude?: number;
+    longitude?: number;
+    orderDetails: string;
+    visitOutcome: string;
+    visitTime: string;
+  }): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_visits`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${cfg.anonKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify([{
+          id: visit.id,
+          visit_number: visit.visitNumber,
+          salesman_id: visit.salesmanId,
+          salesman_name: visit.salesmanName,
+          hotel_name: visit.hotelName,
+          address: visit.address,
+          mobile_number: visit.mobileNumber,
+          location_text: visit.locationText,
+          latitude: visit.latitude ?? null,
+          longitude: visit.longitude ?? null,
+          order_details: visit.orderDetails,
+          visit_outcome: visit.visitOutcome,
+          visit_time: visit.visitTime
+        }])
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
   subscribeToSalesGps(onSyncTrigger: (payload: any) => void): () => void {
     const client = this.getRealtimeClient();
     if (!client) return () => {};
@@ -262,6 +310,11 @@ export const supabaseRestService = {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'sales_team' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'sales_visits' },
         (payload) => onSyncTrigger(payload)
       )
       .subscribe();

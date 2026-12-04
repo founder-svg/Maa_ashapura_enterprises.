@@ -32,6 +32,7 @@ import {
 import { defaultTallyMapping } from '../utils/tallyExporter';
 import { driveService, initialDriveFiles } from '../services/driveService';
 import { apiClient } from '../services/apiClient';
+import { supabaseRestService } from '../services/supabaseClient';
 import { MasterVaultPayload } from '../utils/disasterRecovery';
 
 const STORAGE_KEYS = {
@@ -705,6 +706,7 @@ export function useLPGStore() {
       apiClient.syncCollection('sales_team', next, `Check-in by ${visit.salesmanName}`).catch(() => {});
       return next;
     });
+    supabaseRestService.pushSalesVisitRow(visit).catch(() => {});
     recordAudit('Sales Tracking', 'FIELD_VISIT_LOGGED', visit.hotelName, `${visit.salesmanName} • ${visit.orderDetails}`);
   };
 

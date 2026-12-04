@@ -32,6 +32,7 @@ import {
 } from '../services/emailGatewayService';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
+import { nativeGpsService } from '../services/nativeGpsService';
 
 type AuthMode = 'login' | 'signup' | 'otp_signup' | 'forgot_password' | 'otp_reset';
 
@@ -103,6 +104,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return () => clearInterval(id);
   }, [mode, timer]);
 
+  const isSalesmanApk = nativeGpsService.isAndroidNativeApk();
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -110,6 +113,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setLoading(true);
     try {
       const user = await authService.authenticate(email, password, rememberMe);
+      if (isSalesmanApk && user.accountType !== 'salesman') {
+        await authService.signOut();
+        setErrorMsg(
+          'This Android APK is exclusively for Field Salesmen. Sign in with your Salesman account (e.g. ramesh@maaashapura.com).'
+        );
+        return;
+      }
       onLoginSuccess(user);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Sign in failed.');
@@ -324,7 +334,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </h1>
           <div className="inline-flex items-center gap-1.5 mt-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-200 text-[11px] font-bold">
             <Flame className="w-3.5 h-3.5 text-orange-400" />
-            <span>Authorized Go Gas Dealer • 5-Device Secure Portal</span>
+            <span>
+              {isSalesmanApk
+                ? 'Field Salesman APK • Live GPS & Order Upload'
+                : 'Authorized Go Gas Dealer • 5-Device Secure Portal'}
+            </span>
           </div>
         </div>
 
@@ -462,7 +476,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     1-Click 5-Device Quick Login Demo
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {DEFAULT_AUTHORIZED_USERS.map((u) => (
+                    {DEFAULT_AUTHORIZED_USERS.filter((u) =>
+                      isSalesmanApk ? u.accountType === 'salesman' : true
+                    ).map((u) => (
                       <button
                         key={u.id}
                         type="button"
@@ -519,7 +535,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       onChange={(e) => setRole(e.target.value)}
                       className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800"
                     >
-                      {EMPLOYEE_ROLES.map((r) => (
+                      {EMPLOYEE_ROLES.filter((r) =>
+                        isSalesmanApk ? r.includes('Sales') : true
+                      ).map((r) => (
                         <option key={r} value={r}>
                           {r}
                         </option>

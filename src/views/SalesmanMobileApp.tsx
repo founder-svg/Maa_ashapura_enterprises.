@@ -1,0 +1,849 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  MapPin,
+  Navigation,
+  Phone,
+  LocateFixed,
+  CheckCircle2,
+  ClipboardList,
+  Building2,
+  Send,
+  Eye,
+  ExternalLink,
+  LogOut,
+  Radio,
+  Smartphone,
+  Database,
+  X,
+  Flame,
+  RefreshCw,
+  Map as MapIcon
+} from 'lucide-react';
+import { useLPGStore } from '../store/useLPGStore';
+import { AuthUser } from '../types/auth';
+import { Booking, SalesAgentLocation, SalesVisitOrder } from '../types';
+import {
+  nativeGpsService,
+  loadOfflineGpsQueue,
+  enqueueOfflineGpsPing,
+  clearOfflineGpsQueue
+} from '../services/nativeGpsService';
+import { getSupabaseConfig, supabaseRestService } from '../services/supabaseClient';
+import { LiveSalesMap } from '../components/LiveSalesMap';
+import logoCylinders from '../assets/logo-cylinders.png';
+
+interface SalesmanMobileAppProps {
+  currentUser: AuthUser;
+  onLogout: () => void;
+  onOpenCloudModal: () => void;
+}
+
+type MobileTab = 'upload' | 'visits' | 'map';
+
+const QUICK_ORDER_PRESETS = [
+  '2 x Go Gas 19kg Commercial',
+  '5 x Go Gas 19kg Commercial',
+  '10 x Go Gas 19kg Commercial',
+  '1 x Go Gas 47.5kg Industrial',
+  '2 x Go Gas 14.2kg Domestic'
+];
+
+export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
+  currentUser,
+  onLogout,
+  onOpenCloudModal
+}) => {
+  const {
+    salesTeam,
+    salesVisits,
+    products,
+    addSalesAgent,
+    updateSalesAgentLocation,
+    addSalesVisit,
+    addBooking,
+    syncPullFromCloud
+  } = useLPGStore();
+
+  const [activeTab, setActiveTab] = useState<MobileTab>('upload');
+
+  // Resolve matching salesman agent record for this signed-in user (or auto-provision one)
+  const matchedAgent: SalesAgentLocation =
+    salesTeam.find(
+      (a) =>
+        (currentUser.salesAgentId && a.id === currentUser.salesAgentId) ||
+        a.name.toLowerCase().includes((currentUser.firstName || '').toLowerCase()) ||
+        (currentUser.phone &&
+          a.phone.replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
+    ) || {
+      id: currentUser.salesAgentId || `sa-${currentUser.id}`,
+      name: currentUser.name || `${currentUser.firstName} ${currentUser.lastName}`.trim(),
+      phone: currentUser.phone || '7801921514',
+      role: 'Field Salesman',
+      vehicleNo: 'GJ-12-SALES',
+      status: 'Live Tracking',
+      latitude: 23.1182,
+      longitude: 70.0391,
+      accuracyMeters: 20,
+      areaName: 'Anjar – Highway Route',
+      lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      batteryPercent: 100,
+      ordersBookedToday: 0,
+      visitsToday: 0,
+      apkLinked: true,
+      deviceLabel: 'Salesman Android APK'
+    };
+
+  // Auto-register salesman into salesTeam roster if newly signed up
+  const ensuredAgentRef = useRef(false);
+  useEffect(() => {
+    if (ensuredAgentRef.current) return;
+    if (!salesTeam.some((a) => a.id === matchedAgent.id)) {
+      ensuredAgentRef.current = true;
+      addSalesAgent(matchedAgent);
+    }
+  }, [salesTeam, matchedAgent.id]);
+
+  // Live Native Background GPS state
+  const isNativeApk = nativeGpsService.isAndroidNativeApk();
+  const isSupabaseReady = getSupabaseConfig().configured;
+  const [isGpsTracking, setIsGpsTracking] = useState(false);
+  const [offlineCount, setOfflineCount] = useState(() => loadOfflineGpsQueue().length);
+  const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number; acc: number }>({
+    lat: matchedAgent.latitude || 23.1182,
+    lng: matchedAgent.longitude || 70.0391,
+    acc: matchedAgent.accuracyMeters || 15
+  });
+  const stopWatcherRef = useRef<(() => Promise<void>) | null>(null);
+
+  // ONLY the 5 requested Salesman Upload Fields:
+  // 1. Order details  2. Hotel name  3. Address  4. Mobile number  5. Location
+  const [orderDetails, setOrderDetails] = useState('');
+  const [hotelName, setHotelName] = useState('');
+  const [address, setAddress] = useState('');
+  const [mobileNumber, setMobileNumber] = useState('');
+  const [locationText, setLocationText] = useState('');
+
+  const [capturingGps, setCapturingGps] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [previewVisit, setPreviewVisit] = useState<SalesVisitOrder | null>(null);
+
+  // Flush queued highway GPS pings automatically when back online + cleanup on unmount
+  useEffect(() => {
+    const handleOnlineFlush = async () => {
+      const queued = loadOfflineGpsQueue();
+      if (queued.length === 0) return;
+      const latest = queued[0];
+      updateSalesAgentLocation(matchedAgent.id, {
+        latitude: latest.latitude,
+        longitude: latest.longitude,
+        accuracyMeters: latest.accuracyMeters,
+        areaName: `Live Highway GPS (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`,
+        status: 'Live Tracking'
+      });
+      await supabaseRestService.pushSalesLocationRow({
+        ...matchedAgent,
+        latitude: latest.latitude,
+        longitude: latest.longitude,
+        accuracyMeters: latest.accuracyMeters,
+        areaName: `Live Highway GPS (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`,
+        status: 'Live Tracking',
+        lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+      });
+      clearOfflineGpsQueue();
+      setOfflineCount(0);
+      setStatusBanner({
+        ok: true,
+        text: `Back online! Synced ${queued.length} queued highway GPS ping(s) to Boss.`
+      });
+    };
+
+    window.addEventListener('online', handleOnlineFlush);
+    return () => {
+      window.removeEventListener('online', handleOnlineFlush);
+      if (stopWatcherRef.current) {
+        stopWatcherRef.current().catch(() => {});
+      }
+    };
+  }, [matchedAgent.id]);
+
+  // Toggle Continuous Native Background GPS Tracking
+  const handleToggleGpsTracking = async () => {
+    if (isGpsTracking) {
+      if (stopWatcherRef.current) {
+        await stopWatcherRef.current().catch(() => {});
+        stopWatcherRef.current = null;
+      }
+      setIsGpsTracking(false);
+      setStatusBanner({ ok: true, text: 'Live GPS tracking paused.' });
+      return;
+    }
+
+    try {
+      setIsGpsTracking(true);
+      setStatusBanner({
+        ok: true,
+        text: isNativeApk
+          ? 'Background GPS Active — Continues tracking even when phone screen is locked!'
+          : 'Live GPS Tracking Started — Sharing coordinates with Boss CRM!'
+      });
+
+      stopWatcherRef.current = await nativeGpsService.startContinuousTracking(
+        (pos) => {
+          setLiveCoords({
+            lat: pos.latitude,
+            lng: pos.longitude,
+            acc: pos.accuracyMeters
+          });
+          const gpsArea = `GPS ${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)}`;
+
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            const nextQueue = enqueueOfflineGpsPing({
+              ...pos,
+              agentId: matchedAgent.id,
+              queuedAt: new Date().toISOString()
+            });
+            setOfflineCount(nextQueue.length);
+            return;
+          }
+
+          const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+          updateSalesAgentLocation(matchedAgent.id, {
+            latitude: pos.latitude,
+            longitude: pos.longitude,
+            accuracyMeters: pos.accuracyMeters,
+            areaName: gpsArea,
+            status: 'Live Tracking'
+          });
+          supabaseRestService
+            .pushSalesLocationRow({
+              ...matchedAgent,
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+              accuracyMeters: pos.accuracyMeters,
+              areaName: gpsArea,
+              status: 'Live Tracking',
+              lastUpdatedAt: nowStr
+            })
+            .catch(() => {});
+        },
+        (errMsg) => {
+          setStatusBanner({ ok: false, text: errMsg });
+        }
+      );
+    } catch (err: any) {
+      setIsGpsTracking(false);
+      setStatusBanner({
+        ok: false,
+        text: err?.message || 'Unable to start GPS. Enable Location permission on phone.'
+      });
+    }
+  };
+
+  // 1-Tap Capture Current GPS Location for the Visit Form
+  const handleCaptureLocation = async () => {
+    setCapturingGps(true);
+    try {
+      const pos = await nativeGpsService.getCurrentPosition();
+      setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
+      const formatted = `GPS: ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`;
+      setLocationText((prev) => (prev && !prev.startsWith('GPS:') ? `${prev} (${formatted})` : formatted));
+      updateSalesAgentLocation(matchedAgent.id, {
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyMeters: pos.accuracyMeters,
+        areaName: formatted,
+        status: 'On Field Visit'
+      });
+      setStatusBanner({
+        ok: true,
+        text: `Location captured (±${pos.accuracyMeters}m): ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`
+      });
+    } catch (err: any) {
+      setStatusBanner({
+        ok: false,
+        text: err?.message || 'Turn on Phone GPS / Location to auto-capture coordinates.'
+      });
+    } finally {
+      setCapturingGps(false);
+    }
+  };
+
+  // Upload ONLY the 5 Salesman Details -> Synced to Boss CRM + Bookings + Live Map
+  const handleUploadOrderDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderDetails.trim()) {
+      setStatusBanner({ ok: false, text: 'Please enter Order Details.' });
+      return;
+    }
+    if (!hotelName.trim()) {
+      setStatusBanner({ ok: false, text: 'Please enter Hotel Name.' });
+      return;
+    }
+    if (!address.trim()) {
+      setStatusBanner({ ok: false, text: 'Please enter Address.' });
+      return;
+    }
+    if (!mobileNumber.trim()) {
+      setStatusBanner({ ok: false, text: 'Please enter Mobile Number.' });
+      return;
+    }
+
+    // Try refreshing GPS quietly if locationText is empty
+    let lat = liveCoords.lat;
+    let lng = liveCoords.lng;
+    let finalLocation = locationText.trim();
+    if (!finalLocation) {
+      try {
+        const fresh = await nativeGpsService.getCurrentPosition();
+        lat = fresh.latitude;
+        lng = fresh.longitude;
+        finalLocation = `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      } catch {
+        finalLocation = `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      }
+    }
+
+    const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    const visitNo = `SV-${String(salesVisits.length + 101).padStart(4, '0')}`;
+    const defaultProd = products[0];
+
+    const newVisit: SalesVisitOrder = {
+      id: `sv-${Date.now()}`,
+      visitNumber: visitNo,
+      salesmanId: matchedAgent.id,
+      salesmanName: matchedAgent.name,
+      salesmanPhone: matchedAgent.phone,
+      hotelName: hotelName.trim(),
+      address: address.trim(),
+      mobileNumber: mobileNumber.trim(),
+      locationText: finalLocation,
+      latitude: lat,
+      longitude: lng,
+      orderDetails: orderDetails.trim(),
+      productId: defaultProd?.id || 'prod-01',
+      quantity: 1,
+      visitOutcome: 'Order Confirmed',
+      visitTime: nowTime
+    };
+
+    const linkedBooking: Booking = {
+      id: `bk-sales-${Date.now()}`,
+      bookingNumber: `BK-${visitNo}`,
+      customerId: `walkin-${Date.now()}`,
+      customerName: hotelName.trim(),
+      hotelName: hotelName.trim(),
+      customerPhone: mobileNumber.trim(),
+      customerAddress: address.trim(),
+      locationLabel: finalLocation,
+      latitude: lat,
+      longitude: lng,
+      productId: defaultProd?.id || 'prod-01',
+      productName: defaultProd?.name || 'Go Gas Commercial 19kg Cylinder',
+      quantity: 1,
+      orderDetails: orderDetails.trim(),
+      bookingDate: nowTime.slice(0, 10),
+      requestedDate: nowTime.slice(0, 10),
+      status: 'Confirmed',
+      source: 'Sales App',
+      assignedDeliveryStaff: matchedAgent.name,
+      notes: `Uploaded via Salesman APK (${visitNo})`
+    };
+
+    addSalesVisit(newVisit);
+    addBooking(linkedBooking);
+    supabaseRestService
+      .pushSalesLocationRow({
+        ...matchedAgent,
+        latitude: lat,
+        longitude: lng,
+        areaName: finalLocation,
+        status: 'On Field Visit',
+        lastUpdatedAt: nowTime
+      })
+      .catch(() => {});
+
+    // Clear 5 form fields & confirm upload
+    setOrderDetails('');
+    setHotelName('');
+    setAddress('');
+    setMobileNumber('');
+    setLocationText('');
+    setStatusBanner({
+      ok: true,
+      text: `Uploaded ${visitNo} (${newVisit.hotelName})! Boss can now see the order & live GPS pin.`
+    });
+  };
+
+  // Only show visits uploaded by this salesman (or all if salesman ID matches)
+  const myVisits = salesVisits.filter(
+    (v) =>
+      v.salesmanId === matchedAgent.id ||
+      v.salesmanName.toLowerCase() === matchedAgent.name.toLowerCase()
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col max-w-md mx-auto shadow-2xl border-x border-slate-200 pb-20">
+      {/* Top Native Android App Bar */}
+      <header className="bg-gradient-to-r from-[#04102E] via-[#061A48] to-[#7F1D1D] text-white px-4 pt-3.5 pb-4 shadow-md sticky top-0 z-30">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-white/10 border border-amber-400/70 p-1 shrink-0 flex items-center justify-center">
+              <img src={logoCylinders} alt="Maa Ashapura" className="w-full h-full object-contain" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[9px] font-bold text-amber-300 uppercase tracking-widest leading-none">
+                Maa Ashapura Salesman APK
+              </p>
+              <h1 className="text-sm font-black truncate mt-0.5">{matchedAgent.name}</h1>
+              <p className="text-[10px] text-slate-300 truncate">{matchedAgent.phone}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenCloudModal}
+              title="Supabase Cloud Status"
+              className={`p-2 rounded-xl border text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                isSupabaseReady
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                  : 'bg-white/10 border-white/20 text-amber-200'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Sign Out"
+              className="p-2 rounded-xl bg-white/10 hover:bg-rose-600/80 border border-white/20 text-white cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Integrated Live GPS Control Strip */}
+        <div className="mt-3 p-3 rounded-2xl bg-black/30 border border-white/15 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isGpsTracking ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'
+                }`}
+              />
+              <span className="text-[11px] font-black tracking-wide uppercase text-white">
+                {isGpsTracking ? 'Live GPS Tracking ON' : 'GPS Tracking Paused'}
+              </span>
+            </div>
+            <p className="text-[10px] font-mono text-amber-200/90 mt-0.5 truncate">
+              {liveCoords.lat.toFixed(5)}, {liveCoords.lng.toFixed(5)} (±{liveCoords.acc}m)
+            </p>
+            {offlineCount > 0 && (
+              <p className="text-[10px] text-rose-300 font-bold mt-0.5">
+                {offlineCount} offline GPS ping(s) queued
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleGpsTracking}
+            className={`px-3.5 py-2 rounded-xl font-black text-[11px] shadow-md flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
+              isGpsTracking
+                ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                : 'bg-emerald-500 hover:bg-emerald-600 text-slate-950'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>{isGpsTracking ? 'Stop GPS' : 'Start GPS'}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Mobile Screen Content */}
+      <main className="flex-1 p-4 space-y-4">
+        {statusBanner && (
+          <div
+            className={`p-3 rounded-2xl border text-xs font-semibold flex items-start justify-between gap-2 ${
+              statusBanner.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              <CheckCircle2
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  statusBanner.ok ? 'text-emerald-600' : 'text-rose-600'
+                }`}
+              />
+              <span>{statusBanner.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              className="text-slate-400 hover:text-slate-700"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* TAB 1: UPLOAD ORDER DETAILS (EXACT 5 FIELDS ONLY) */}
+        {activeTab === 'upload' && (
+          <form
+            onSubmit={handleUploadOrderDetails}
+            className="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 text-[#DC2626]" />
+                  <span>Upload Hotel Order Details</span>
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Instant sync to Maa Ashapura Office &amp; Boss Map
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">
+                5 Quick Fields
+              </span>
+            </div>
+
+            {/* 1. Order Details */}
+            <div>
+              <label className="block text-xs font-black text-slate-800 mb-1.5">
+                1. Order Details *
+              </label>
+              <textarea
+                rows={2}
+                required
+                value={orderDetails}
+                onChange={(e) => setOrderDetails(e.target.value)}
+                placeholder="e.g. 5 x Go Gas 19kg Commercial + 2 Empty Return"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+              />
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {QUICK_ORDER_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setOrderDetails(preset)}
+                    className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-900 cursor-pointer"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 2. Hotel Name */}
+            <div>
+              <label className="block text-xs font-black text-slate-800 mb-1.5">
+                2. Hotel Name *
+              </label>
+              <div className="relative">
+                <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  value={hotelName}
+                  onChange={(e) => setHotelName(e.target.value)}
+                  placeholder="Enter Hotel / Dhaba / Restaurant Name"
+                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+                />
+              </div>
+            </div>
+
+            {/* 3. Address */}
+            <div>
+              <label className="block text-xs font-black text-slate-800 mb-1.5">
+                3. Address *
+              </label>
+              <textarea
+                rows={2}
+                required
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="Highway / Shop No / Area Address"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+              />
+            </div>
+
+            {/* 4. Mobile Number */}
+            <div>
+              <label className="block text-xs font-black text-slate-800 mb-1.5">
+                4. Mobile Number *
+              </label>
+              <div className="relative">
+                <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="tel"
+                  required
+                  value={mobileNumber}
+                  onChange={(e) => setMobileNumber(e.target.value)}
+                  placeholder="10-digit Mobile Number"
+                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-mono font-bold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+                />
+              </div>
+            </div>
+
+            {/* 5. Location (with 1-Tap GPS Capture) */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-black text-slate-800">5. Location (GPS Pin) *</label>
+                <button
+                  type="button"
+                  onClick={handleCaptureLocation}
+                  disabled={capturingGps}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold cursor-pointer"
+                >
+                  <LocateFixed className={`w-3.5 h-3.5 ${capturingGps ? 'animate-spin' : ''}`} />
+                  <span>{capturingGps ? 'Capturing GPS...' : 'Capture Live GPS'}</span>
+                </button>
+              </div>
+              <div className="relative">
+                <MapPin className="w-4 h-4 text-rose-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={locationText}
+                  onChange={(e) => setLocationText(e.target.value)}
+                  placeholder={`Tap "Capture Live GPS" or type landmark (current: ${liveCoords.lat.toFixed(4)}, ${liveCoords.lng.toFixed(4)})`}
+                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:brightness-105 text-white font-black text-xs uppercase tracking-wider shadow-lg shadow-orange-600/30 flex items-center justify-center gap-2 cursor-pointer active:scale-98 transition"
+            >
+              <Send className="w-4 h-4" />
+              <span>Upload Order &amp; GPS Location</span>
+            </button>
+          </form>
+        )}
+
+        {/* TAB 2: MY UPLOADED VISITS */}
+        {activeTab === 'visits' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-black text-slate-900">
+                My Uploaded Orders ({myVisits.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => syncPullFromCloud()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Sync</span>
+              </button>
+            </div>
+
+            {myVisits.length === 0 ? (
+              <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-2">
+                <ClipboardList className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-xs font-bold text-slate-600">No hotel orders uploaded today yet.</p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('upload')}
+                  className="px-4 py-2 rounded-xl bg-[#061A48] text-white text-xs font-bold"
+                >
+                  Upload First Order
+                </button>
+              </div>
+            ) : (
+              myVisits.map((v) => (
+                <div
+                  key={v.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full">
+                        {v.visitNumber} • {v.visitTime}
+                      </span>
+                      <h3 className="text-sm font-black text-slate-900 mt-1 truncate">
+                        {v.hotelName}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewVisit(v)}
+                      className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-amber-100 text-slate-800 font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Preview</span>
+                    </button>
+                  </div>
+
+                  <p className="p-2 rounded-xl bg-amber-50 border border-amber-200 font-bold text-amber-950">
+                    Order: {v.orderDetails}
+                  </p>
+
+                  <p className="text-[11px] text-slate-600">
+                    <strong>Address:</strong> {v.address}
+                  </p>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    <span>
+                      <strong>Mobile:</strong> {v.mobileNumber}
+                    </span>
+                    {v.latitude && v.longitude && (
+                      <a
+                        href={`https://www.google.com/maps?q=${v.latitude},${v.longitude}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-blue-700 font-bold"
+                      >
+                        <MapPin className="w-3 h-3" />
+                        <span>Map</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: LIVE GPS MAP */}
+        {activeTab === 'map' && (
+          <div className="space-y-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between text-xs">
+              <div>
+                <p className="font-black text-slate-900">Live Route &amp; Hotel Pins</p>
+                <p className="text-[11px] text-slate-500">
+                  {matchedAgent.areaName || `${liveCoords.lat.toFixed(4)}, ${liveCoords.lng.toFixed(4)}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCaptureLocation}
+                className="px-3 py-1.5 rounded-xl bg-[#061A48] text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+              >
+                <Navigation className="w-3.5 h-3.5 text-amber-300" />
+                <span>Refresh GPS</span>
+              </button>
+            </div>
+
+            <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
+              <LiveSalesMap
+                salesTeam={[{ ...matchedAgent, latitude: liveCoords.lat, longitude: liveCoords.lng }]}
+                salesVisits={myVisits}
+                focusPoint={{
+                  lat: liveCoords.lat,
+                  lng: liveCoords.lng,
+                  label: matchedAgent.name
+                }}
+              />
+            </div>
+
+            <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-blue-700 shrink-0" />
+              <span>
+                {isNativeApk
+                  ? 'Running in Native Android APK Mode with Foreground Background GPS notification.'
+                  : 'Running in Mobile Salesman View. Install Maa-Ashapura-Sales-Tracker.apk on Android for screen-off GPS tracking.'}
+              </span>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Bottom Native Mobile Tab Navigation */}
+      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-slate-200 px-2 py-1.5 flex items-center justify-around z-30 shadow-lg">
+        <button
+          type="button"
+          onClick={() => setActiveTab('upload')}
+          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+            activeTab === 'upload'
+              ? 'bg-[#061A48] text-amber-300'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Send className="w-4 h-4" />
+          <span>Upload Order</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('visits')}
+          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+            activeTab === 'visits'
+              ? 'bg-[#061A48] text-amber-300'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <ClipboardList className="w-4 h-4" />
+          <span>My Visits ({myVisits.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('map')}
+          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+            activeTab === 'map'
+              ? 'bg-[#061A48] text-amber-300'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <MapIcon className="w-4 h-4" />
+          <span>Live Map</span>
+        </button>
+      </nav>
+
+      {/* Full Order Preview Modal */}
+      {previewVisit && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl border border-amber-200">
+            <div className="flex items-center justify-between border-b pb-2.5">
+              <div>
+                <p className="text-[10px] font-mono font-bold text-blue-700">
+                  {previewVisit.visitNumber} • {previewVisit.visitTime}
+                </p>
+                <h3 className="text-base font-black text-slate-900">{previewVisit.hotelName}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewVisit(null)}
+                className="p-1.5 rounded-xl bg-slate-100 text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                <p className="text-[10px] font-bold uppercase text-amber-700">Order Details</p>
+                <p className="font-bold text-slate-900 mt-0.5">{previewVisit.orderDetails}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Address</p>
+                <p className="font-semibold text-slate-800 mt-0.5">{previewVisit.address}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Mobile Number</p>
+                <p className="font-mono font-bold text-slate-900 mt-0.5">{previewVisit.mobileNumber}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Location</p>
+                <p className="font-semibold text-slate-800 mt-0.5">{previewVisit.locationText}</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPreviewVisit(null)}
+              className="w-full py-2.5 rounded-xl bg-[#061A48] text-white font-bold text-xs"
+            >
+              Close Preview
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
