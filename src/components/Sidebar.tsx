@@ -15,7 +15,8 @@ import {
   CalendarCheck,
   Package,
   ExternalLink,
-  HardDrive
+  HardDrive,
+  Navigation
 } from 'lucide-react';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
@@ -26,6 +27,7 @@ export type NavTab =
   | 'invoices' 
   | 'bookings' 
   | 'deliveries' 
+  | 'sales_tracking'
   | 'inventory' 
   | 'customers' 
   | 'payments' 
@@ -57,6 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'invoices' as NavTab, label: 'Invoices & Sales', icon: FileSpreadsheet },
         { id: 'bookings' as NavTab, label: 'Bookings & Refills', icon: CalendarCheck },
         { id: 'deliveries' as NavTab, label: 'Delivery Runs', icon: Truck },
+        { id: 'sales_tracking' as NavTab, label: 'Salesman GPS & Visits', icon: Navigation, badge: 'LIVE' },
       ]
     },
     {

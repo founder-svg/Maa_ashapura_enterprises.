@@ -12,6 +12,8 @@ import {
   Invoice,
   PaymentReceipt,
   Product,
+  SalesAgentLocation,
+  SalesVisitOrder,
   TallyMapping
 } from '../types';
 import {
@@ -23,7 +25,9 @@ import {
   initialInvoices,
   initialMovements,
   initialProducts,
-  initialReceipts
+  initialReceipts,
+  initialSalesTeam,
+  initialSalesVisits
 } from '../data/seedData';
 import { defaultTallyMapping } from '../utils/tallyExporter';
 import { driveService, initialDriveFiles } from '../services/driveService';
@@ -40,6 +44,8 @@ const STORAGE_KEYS = {
   MOVEMENTS: 'mae_lpg_movements',
   RECEIPTS: 'mae_lpg_receipts',
   EXPENSES: 'mae_lpg_expenses',
+  SALES_TEAM: 'mae_lpg_sales_team',
+  SALES_VISITS: 'mae_lpg_sales_visits',
   TALLY_MAP: 'mae_lpg_tally_map',
   DRIVE_FILES: 'mae_lpg_drive_files',
   AUDIT_LOGS: 'mae_lpg_audit_logs',
@@ -74,6 +80,8 @@ export function useLPGStore() {
   const [movements, setMovements] = useState<InventoryMovement[]>(() => getStored(STORAGE_KEYS.MOVEMENTS, initialMovements));
   const [receipts, setReceipts] = useState<PaymentReceipt[]>(() => getStored(STORAGE_KEYS.RECEIPTS, initialReceipts));
   const [expenses, setExpenses] = useState<Expense[]>(() => getStored(STORAGE_KEYS.EXPENSES, initialExpenses));
+  const [salesTeam, setSalesTeam] = useState<SalesAgentLocation[]>(() => getStored(STORAGE_KEYS.SALES_TEAM, initialSalesTeam));
+  const [salesVisits, setSalesVisits] = useState<SalesVisitOrder[]>(() => getStored(STORAGE_KEYS.SALES_VISITS, initialSalesVisits));
   const [tallyMapping, setTallyMappingState] = useState<TallyMapping>(() => getStored(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping));
   const [driveFiles, setDriveFiles] = useState<DriveFileRecord[]>(() => getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => getStored(STORAGE_KEYS.AUDIT_LOGS, []));
@@ -94,6 +102,8 @@ export function useLPGStore() {
       if (!key || key === STORAGE_KEYS.MOVEMENTS) setMovements(getStored(STORAGE_KEYS.MOVEMENTS, initialMovements));
       if (!key || key === STORAGE_KEYS.RECEIPTS) setReceipts(getStored(STORAGE_KEYS.RECEIPTS, initialReceipts));
       if (!key || key === STORAGE_KEYS.EXPENSES) setExpenses(getStored(STORAGE_KEYS.EXPENSES, initialExpenses));
+      if (!key || key === STORAGE_KEYS.SALES_TEAM) setSalesTeam(getStored(STORAGE_KEYS.SALES_TEAM, initialSalesTeam));
+      if (!key || key === STORAGE_KEYS.SALES_VISITS) setSalesVisits(getStored(STORAGE_KEYS.SALES_VISITS, initialSalesVisits));
       if (!key || key === STORAGE_KEYS.TALLY_MAP) setTallyMappingState(getStored(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping));
       if (!key || key === STORAGE_KEYS.DRIVE_FILES) setDriveFiles(getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
       if (!key || key === STORAGE_KEYS.AUDIT_LOGS) setAuditLogs(getStored(STORAGE_KEYS.AUDIT_LOGS, []));
@@ -612,6 +622,113 @@ export function useLPGStore() {
     recordAudit('Expenses', 'EXPENSE_DELETED', target?.voucherNo || expenseId, 'Deleted expense voucher');
   };
 
+  // Salesman Team & Live GPS Field Tracking
+  const addSalesAgent = (agent: SalesAgentLocation) => {
+    setSalesTeam(prev => {
+      const next = [agent, ...prev];
+      saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
+      apiClient.syncCollection('sales_team', next, `Add salesman ${agent.name}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Sales Tracking', 'SALESMAN_ADDED', agent.name, `Registered field executive (${agent.phone})`);
+  };
+
+  const updateSalesAgent = (updated: SalesAgentLocation) => {
+    setSalesTeam(prev => {
+      const next = prev.map(a => a.id === updated.id ? updated : a);
+      saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
+      apiClient.syncCollection('sales_team', next, `Update salesman ${updated.name}`).catch(() => {});
+      return next;
+    });
+  };
+
+  const updateSalesAgentLocation = (
+    agentId: string,
+    coords: { latitude: number; longitude: number; accuracyMeters?: number; areaName?: string; status?: SalesAgentLocation['status'] }
+  ) => {
+    const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    setSalesTeam(prev => {
+      const next = prev.map(a =>
+        a.id === agentId
+          ? {
+              ...a,
+              latitude: Number(coords.latitude.toFixed(6)),
+              longitude: Number(coords.longitude.toFixed(6)),
+              accuracyMeters: coords.accuracyMeters ?? a.accuracyMeters,
+              areaName: coords.areaName || a.areaName,
+              status: coords.status || 'Live Tracking',
+              lastUpdatedAt: timestamp
+            }
+          : a
+      );
+      saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
+      apiClient.syncCollection('sales_team', next, `GPS Ping ${agentId} @ ${coords.latitude.toFixed(4)},${coords.longitude.toFixed(4)}`).catch(() => {});
+      return next;
+    });
+  };
+
+  const deleteSalesAgent = (agentId: string) => {
+    const target = salesTeam.find(a => a.id === agentId);
+    setSalesTeam(prev => {
+      const next = prev.filter(a => a.id !== agentId);
+      saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
+      apiClient.syncCollection('sales_team', next, `Remove salesman ${target?.name || agentId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Sales Tracking', 'SALESMAN_DELETED', target?.name || agentId, 'Removed salesman from GPS tracker');
+  };
+
+  const addSalesVisit = (visit: SalesVisitOrder) => {
+    setSalesVisits(prev => {
+      const next = [visit, ...prev];
+      saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
+      apiClient.syncCollection('sales_visits', next, `Field visit ${visit.visitNumber} (${visit.hotelName})`).catch(() => {});
+      return next;
+    });
+    // Increment salesman visit counter + update latest GPS if provided
+    setSalesTeam(prev => {
+      const next = prev.map(a =>
+        a.id === visit.salesmanId
+          ? {
+              ...a,
+              visitsToday: a.visitsToday + 1,
+              ordersBookedToday: visit.visitOutcome === 'Order Confirmed' ? a.ordersBookedToday + 1 : a.ordersBookedToday,
+              latitude: visit.latitude ?? a.latitude,
+              longitude: visit.longitude ?? a.longitude,
+              areaName: visit.locationText || a.areaName,
+              status: 'On Field Visit' as const,
+              lastUpdatedAt: visit.visitTime
+            }
+          : a
+      );
+      saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
+      apiClient.syncCollection('sales_team', next, `Check-in by ${visit.salesmanName}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Sales Tracking', 'FIELD_VISIT_LOGGED', visit.hotelName, `${visit.salesmanName} • ${visit.orderDetails}`);
+  };
+
+  const updateSalesVisit = (updated: SalesVisitOrder) => {
+    setSalesVisits(prev => {
+      const next = prev.map(v => v.id === updated.id ? updated : v);
+      saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
+      apiClient.syncCollection('sales_visits', next, `Update field visit ${updated.visitNumber}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Sales Tracking', 'FIELD_VISIT_UPDATED', updated.visitNumber, `Updated order/location for ${updated.hotelName}`);
+  };
+
+  const deleteSalesVisit = (visitId: string) => {
+    const target = salesVisits.find(v => v.id === visitId);
+    setSalesVisits(prev => {
+      const next = prev.filter(v => v.id !== visitId);
+      saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
+      apiClient.syncCollection('sales_visits', next, `Delete field visit ${target?.visitNumber || visitId}`).catch(() => {});
+      return next;
+    });
+    recordAudit('Sales Tracking', 'FIELD_VISIT_DELETED', target?.visitNumber || visitId, 'Deleted field visit log');
+  };
+
   const updateDriveFile = (fileId: string, updates: Partial<DriveFileRecord>) => {
     setDriveFiles(prev => {
       const next = prev.map(f => f.id === fileId ? { ...f, ...updates } : f);
@@ -707,6 +824,8 @@ export function useLPGStore() {
         ['movements', setMovements, STORAGE_KEYS.MOVEMENTS],
         ['receipts', setReceipts, STORAGE_KEYS.RECEIPTS],
         ['expenses', setExpenses, STORAGE_KEYS.EXPENSES],
+        ['sales_team', setSalesTeam, STORAGE_KEYS.SALES_TEAM],
+        ['sales_visits', setSalesVisits, STORAGE_KEYS.SALES_VISITS],
         ['tally_mapping', setTallyMappingState, STORAGE_KEYS.TALLY_MAP],
         ['drive_files', setDriveFiles, STORAGE_KEYS.DRIVE_FILES],
         ['audit_logs', setAuditLogs, STORAGE_KEYS.AUDIT_LOGS]
@@ -748,6 +867,8 @@ export function useLPGStore() {
       ['movements', movements],
       ['receipts', receipts],
       ['expenses', expenses],
+      ['sales_team', salesTeam],
+      ['sales_visits', salesVisits],
       ['tally_mapping', tallyMapping],
       ['drive_files', driveFiles],
       ['audit_logs', auditLogs]
@@ -799,6 +920,8 @@ export function useLPGStore() {
     setMovements(initialMovements);
     setReceipts(initialReceipts);
     setExpenses(initialExpenses);
+    setSalesTeam(initialSalesTeam);
+    setSalesVisits(initialSalesVisits);
     setTallyMappingState(defaultTallyMapping);
     setDriveFiles(initialDriveFiles);
     setAuditLogs([]);
@@ -841,6 +964,15 @@ export function useLPGStore() {
     addExpense,
     updateExpense,
     deleteExpense,
+    salesTeam,
+    addSalesAgent,
+    updateSalesAgent,
+    updateSalesAgentLocation,
+    deleteSalesAgent,
+    salesVisits,
+    addSalesVisit,
+    updateSalesVisit,
+    deleteSalesVisit,
     tallyMapping,
     setTallyMapping,
     driveFiles,

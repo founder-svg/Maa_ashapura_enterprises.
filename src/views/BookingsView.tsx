@@ -9,7 +9,11 @@ import {
   Phone,
   MapPin,
   Calendar,
-  User
+  User,
+  Navigation,
+  ExternalLink,
+  Building2,
+  ClipboardList
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { Booking } from '../types';
@@ -26,55 +30,123 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
 
   // Booking form state (Create / Edit)
   const [customerId, setCustomerId] = useState(customers[0]?.id || '');
+  const [hotelName, setHotelName] = useState(customers[0]?.name || '');
+  const [mobileNumber, setMobileNumber] = useState(customers[0]?.phone || '');
+  const [address, setAddress] = useState(customers[0]?.address || '');
+  const [locationLabel, setLocationLabel] = useState('');
+  const [latitude, setLatitude] = useState<string>('23.1128');
+  const [longitude, setLongitude] = useState<string>('70.0264');
   const [productId, setProductId] = useState(products[0]?.id || '');
   const [quantity, setQuantity] = useState(1);
+  const [orderDetails, setOrderDetails] = useState('');
   const [requestedDate, setRequestedDate] = useState(new Date().toISOString().split('T')[0]);
   const [source, setSource] = useState<Booking['source']>('WhatsApp');
   const [status, setStatus] = useState<Booking['status']>('New');
   const [assignedStaff, setAssignedStaff] = useState('');
   const [notes, setNotes] = useState('');
+  const [gpsStatusMsg, setGpsStatusMsg] = useState('');
+
+  const handleSelectCustomerForBooking = (cid: string) => {
+    setCustomerId(cid);
+    const c = customers.find(x => x.id === cid);
+    if (c) {
+      setHotelName(c.name);
+      setMobileNumber(c.phone);
+      setAddress(`${c.address}${c.city ? ', ' + c.city : ''}`);
+      if (!locationLabel) setLocationLabel(`${c.city || 'Anjar'} - Kutch`);
+    }
+  };
+
+  const captureCurrentGpsForBooking = () => {
+    if (!navigator.geolocation) {
+      setGpsStatusMsg('GPS not supported in this browser.');
+      return;
+    }
+    setGpsStatusMsg('Fetching live GPS...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude.toFixed(5);
+        const lng = pos.coords.longitude.toFixed(5);
+        setLatitude(lat);
+        setLongitude(lng);
+        setLocationLabel(prev => prev ? `${prev.replace(/\s*\([^)]*\)$/, '')} (${lat}, ${lng})` : `Live GPS (${lat}, ${lng})`);
+        setGpsStatusMsg(`GPS Locked (±${Math.round(pos.coords.accuracy)}m)`);
+      },
+      () => {
+        setGpsStatusMsg('Could not access GPS permission — enter landmark manually.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
 
   const openCreateModal = () => {
     setEditingBooking(null);
-    setCustomerId(customers[0]?.id || '');
-    setProductId(products.find(p => p.category === 'LPG Cylinder')?.id || products[0]?.id || '');
+    const defaultCust = customers[0];
+    setCustomerId(defaultCust?.id || '');
+    setHotelName(defaultCust?.name || '');
+    setMobileNumber(defaultCust?.phone || '');
+    setAddress(defaultCust ? `${defaultCust.address}, ${defaultCust.city}` : '');
+    setLocationLabel('Anjar - Kutch Highway');
+    setLatitude('23.1128');
+    setLongitude('70.0264');
+    const defaultProd = products.find(p => p.category === 'LPG Cylinder') || products[0];
+    setProductId(defaultProd?.id || '');
     setQuantity(1);
+    setOrderDetails(defaultProd ? `1 x ${defaultProd.name}` : '');
     setRequestedDate(new Date().toISOString().split('T')[0]);
     setSource('WhatsApp');
     setStatus('New');
     setAssignedStaff('');
     setNotes('');
+    setGpsStatusMsg('');
     setShowFormModal(true);
   };
 
   const openEditModal = (b: Booking) => {
     setEditingBooking(b);
     setCustomerId(b.customerId);
+    setHotelName(b.hotelName || b.customerName);
+    setMobileNumber(b.customerPhone);
+    setAddress(b.customerAddress);
+    setLocationLabel(b.locationLabel || b.customerAddress);
+    setLatitude(b.latitude ? String(b.latitude) : '23.1128');
+    setLongitude(b.longitude ? String(b.longitude) : '70.0264');
     setProductId(b.productId);
     setQuantity(b.quantity);
+    setOrderDetails(b.orderDetails || `${b.quantity} x ${b.productName}`);
     setRequestedDate(b.requestedDate || b.bookingDate);
     setSource(b.source);
     setStatus(b.status);
     setAssignedStaff(b.assignedDeliveryStaff || '');
     setNotes(b.notes || '');
+    setGpsStatusMsg('');
     setShowFormModal(true);
   };
 
   const handleSaveBooking = () => {
     const cust = customers.find(c => c.id === customerId);
     const prod = products.find(p => p.id === productId);
-    if (!cust || !prod) return;
+    if (!prod || !hotelName.trim()) return;
+
+    const cleanLat = Number(latitude) || undefined;
+    const cleanLng = Number(longitude) || undefined;
+    const cleanOrderDetails = orderDetails.trim() || `${quantity} x ${prod.name}`;
 
     if (editingBooking) {
       updateBooking({
         ...editingBooking,
-        customerId: cust.id,
-        customerName: cust.name,
-        customerPhone: cust.phone,
-        customerAddress: cust.address,
+        customerId: cust?.id || editingBooking.customerId,
+        customerName: hotelName.trim(),
+        hotelName: hotelName.trim(),
+        customerPhone: mobileNumber.trim() || cust?.phone || '',
+        customerAddress: address.trim() || cust?.address || '',
+        locationLabel: locationLabel.trim() || undefined,
+        latitude: cleanLat,
+        longitude: cleanLng,
         productId: prod.id,
         productName: prod.name,
         quantity,
+        orderDetails: cleanOrderDetails,
         requestedDate,
         source,
         status,
@@ -85,13 +157,18 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
       addBooking({
         id: `bk-${Date.now()}`,
         bookingNumber: `BK-2026-${String(bookings.length + 92).padStart(3, '0')}`,
-        customerId: cust.id,
-        customerName: cust.name,
-        customerPhone: cust.phone,
-        customerAddress: cust.address,
+        customerId: cust?.id || `cust-walkin-${Date.now()}`,
+        customerName: hotelName.trim(),
+        hotelName: hotelName.trim(),
+        customerPhone: mobileNumber.trim() || cust?.phone || '',
+        customerAddress: address.trim() || cust?.address || '',
+        locationLabel: locationLabel.trim() || undefined,
+        latitude: cleanLat,
+        longitude: cleanLng,
         productId: prod.id,
         productName: prod.name,
         quantity,
+        orderDetails: cleanOrderDetails,
         bookingDate: new Date().toISOString().split('T')[0],
         requestedDate,
         status,
@@ -139,9 +216,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
                 <th className="py-3 px-4">Booking ID</th>
-                <th className="py-3 px-4">Customer Details</th>
-                <th className="py-3 px-4">Cylinder Product</th>
-                <th className="py-3 px-4 text-center">Qty</th>
+                <th className="py-3 px-4">Hotel Name &amp; Mobile</th>
+                <th className="py-3 px-4">Address &amp; Location</th>
+                <th className="py-3 px-4">Order Details</th>
                 <th className="py-3 px-4 text-center">Source</th>
                 <th className="py-3 px-4 text-center">Status</th>
                 <th className="py-3 px-4">Delivery Staff</th>
@@ -162,14 +239,27 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                       {b.bookingNumber}
                     </td>
                     <td className="py-3 px-4">
-                      <p className="font-bold text-slate-900">{b.customerName}</p>
-                      <p className="text-[11px] text-slate-500">{b.customerPhone}</p>
+                      <p className="font-bold text-slate-900">{b.hotelName || b.customerName}</p>
+                      <p className="text-[11px] font-mono text-slate-600">{b.customerPhone}</p>
                     </td>
-                    <td className="py-3 px-4 font-semibold text-slate-800">
-                      {b.productName}
+                    <td className="py-3 px-4 max-w-[210px]">
+                      <p className="text-slate-700 truncate font-medium" title={b.customerAddress}>{b.customerAddress}</p>
+                      {b.locationLabel && (
+                        <a
+                          href={b.latitude && b.longitude ? `https://maps.google.com/?q=${b.latitude},${b.longitude}` : `https://maps.google.com/?q=${encodeURIComponent(b.locationLabel)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 hover:underline mt-0.5"
+                          title="Open Order Location in Google Maps"
+                        >
+                          <MapPin className="w-3 h-3 text-rose-500" />
+                          <span className="truncate max-w-[165px]">{b.locationLabel}</span>
+                        </a>
+                      )}
                     </td>
-                    <td className="py-3 px-4 text-center font-bold text-slate-900">
-                      {b.quantity} Nos
+                    <td className="py-3 px-4">
+                      <p className="font-bold text-slate-900">{b.orderDetails || `${b.quantity} x ${b.productName}`}</p>
+                      <p className="text-[10px] text-slate-500">Qty: {b.quantity} Nos</p>
                     </td>
                     <td className="py-3 px-4 text-center">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -254,15 +344,43 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
             </div>
             <div className="p-5 space-y-3">
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
-                <p className="font-extrabold text-sm text-slate-900">{previewBooking.customerName}</p>
-                <p className="text-slate-600 flex items-center gap-1.5"><Phone className="w-3.5 h-3.5" /> {previewBooking.customerPhone}</p>
-                <p className="text-slate-600 flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5" /> {previewBooking.customerAddress}</p>
+                <p className="text-[10px] font-bold uppercase text-slate-400">Hotel / Customer Party</p>
+                <p className="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-blue-800" />
+                  <span>{previewBooking.hotelName || previewBooking.customerName}</span>
+                </p>
+                <p className="text-slate-600 flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-emerald-600" /> {previewBooking.customerPhone}</p>
+                <p className="text-slate-600 flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-rose-500" /> {previewBooking.customerAddress}</p>
+                {(previewBooking.locationLabel || (previewBooking.latitude && previewBooking.longitude)) && (
+                  <div className="pt-1 flex items-center justify-between gap-2 border-t border-slate-200/70">
+                    <span className="text-[11px] font-semibold text-blue-900">
+                      Location: {previewBooking.locationLabel || `${previewBooking.latitude}, ${previewBooking.longitude}`}
+                    </span>
+                    <a
+                      href={
+                        previewBooking.latitude && previewBooking.longitude
+                          ? `https://maps.google.com/?q=${previewBooking.latitude},${previewBooking.longitude}`
+                          : `https://maps.google.com/?q=${encodeURIComponent(previewBooking.locationLabel || previewBooking.customerAddress)}`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-600 text-white font-bold text-[10px] hover:bg-blue-700"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Map Pin</span>
+                    </a>
+                  </div>
+                )}
+              </div>
+              <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200">
+                <p className="text-[10px] text-amber-800 font-bold uppercase flex items-center gap-1">
+                  <ClipboardList className="w-3 h-3" /> Order Details
+                </p>
+                <p className="font-bold text-slate-900 mt-0.5">
+                  {previewBooking.orderDetails || `${previewBooking.quantity} x ${previewBooking.productName}`}
+                </p>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-2.5 bg-amber-50/70 rounded-xl border border-amber-200">
-                  <p className="text-[10px] text-amber-800 font-bold uppercase">Cylinder</p>
-                  <p className="font-bold text-slate-900">{previewBooking.productName}</p>
-                </div>
                 <div className="p-2.5 bg-blue-50/70 rounded-xl border border-blue-200">
                   <p className="text-[10px] text-blue-800 font-bold uppercase">Quantity &amp; Source</p>
                   <p className="font-bold text-slate-900">{previewBooking.quantity} Nos ({previewBooking.source})</p>
@@ -325,13 +443,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="space-y-3 text-xs max-h-[70vh] overflow-y-auto pr-1">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Select Customer:</label>
+                <label className="block font-bold text-slate-700 mb-1">Quick-Fill Existing Customer (Optional):</label>
                 <select
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-semibold text-slate-900 outline-none"
+                  onChange={(e) => handleSelectCustomerForBooking(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
                 >
                   {customers.map(c => (
                     <option key={c.id} value={c.id}>{c.name} - {c.phone}</option>
@@ -339,17 +457,108 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                 </select>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Hotel / Party Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={hotelName}
+                    onChange={(e) => setHotelName(e.target.value)}
+                    placeholder="e.g. Hotel Prince Palace"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Mobile Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={mobileNumber}
+                    onChange={(e) => setMobileNumber(e.target.value)}
+                    placeholder="9825123456"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-mono font-semibold text-slate-900 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Full Address *</label>
+                <input
+                  type="text"
+                  required
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="Shop/Hotel Street, Area, City"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-slate-900 outline-none"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="font-bold text-blue-950">GPS / Google Maps Location Pin</label>
+                  <button
+                    type="button"
+                    onClick={captureCurrentGpsForBooking}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] cursor-pointer"
+                  >
+                    <Navigation className="w-3 h-3" />
+                    <span>Capture Live GPS</span>
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={locationLabel}
+                  onChange={(e) => setLocationLabel(e.target.value)}
+                  placeholder="Landmark or Area (e.g. Anjar Highway Cross Road)"
+                  className="w-full bg-white border border-blue-200 rounded-xl p-2 text-slate-900 outline-none"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={latitude}
+                    onChange={(e) => setLatitude(e.target.value)}
+                    placeholder="Lat (23.1128)"
+                    className="w-full bg-white border border-blue-200 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={longitude}
+                    onChange={(e) => setLongitude(e.target.value)}
+                    placeholder="Lng (70.0264)"
+                    className="w-full bg-white border border-blue-200 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
+                  />
+                </div>
+                {gpsStatusMsg && <p className="text-[10px] font-bold text-emerald-700">{gpsStatusMsg}</p>}
+              </div>
+
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Cylinder Type:</label>
                 <select
                   value={productId}
-                  onChange={(e) => setProductId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-semibold text-slate-900 outline-none"
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    setProductId(pid);
+                    const p = products.find(x => x.id === pid);
+                    if (p) setOrderDetails(`${quantity} x ${p.name}`);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
                 >
                   {products.filter(p => p.category === 'LPG Cylinder').map(p => (
                     <option key={p.id} value={p.id}>{p.name} (₹{p.sellingPrice})</option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Order Details Summary *</label>
+                <input
+                  type="text"
+                  value={orderDetails}
+                  onChange={(e) => setOrderDetails(e.target.value)}
+                  placeholder="e.g. 4 x 19kg Commercial Cylinder + 1 Regulator"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -373,7 +582,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     <option value="WhatsApp">WhatsApp</option>
                     <option value="Phone">Phone Call</option>
                     <option value="Walk-in">Walk-in Counter</option>
-                    <option value="Portal">Online Portal</option>
+                    <option value="Staff Entry">Staff Entry</option>
+                    <option value="Sales App">Sales APK App</option>
                   </select>
                 </div>
               </div>

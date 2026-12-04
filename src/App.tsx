@@ -10,6 +10,7 @@ import { InvoicesListView } from './views/InvoicesListView';
 import { InventoryView } from './views/InventoryView';
 import { BookingsView } from './views/BookingsView';
 import { DeliveriesView } from './views/DeliveriesView';
+import { SalesTrackingView } from './views/SalesTrackingView';
 import { CustomersView } from './views/CustomersView';
 import { PaymentsView } from './views/PaymentsView';
 import { ExpensesView } from './views/ExpensesView';
@@ -160,6 +161,8 @@ export const App: React.FC = () => {
         return <BookingsView onConvertBookingToBill={handleConvertBookingToBill} />;
       case 'deliveries':
         return <DeliveriesView />;
+      case 'sales_tracking':
+        return <SalesTrackingView onConvertVisitToBill={handleConvertBookingToBill} />;
       case 'customers':
         return <CustomersView onShareStatement={handleShareCustomerStatement} />;
       case 'payments':

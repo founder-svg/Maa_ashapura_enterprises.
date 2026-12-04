@@ -115,15 +115,20 @@ export interface Booking {
   bookingNumber: string;
   customerId: string;
   customerName: string;
+  hotelName?: string;
   customerPhone: string;
   customerAddress: string;
+  locationLabel?: string;
+  latitude?: number;
+  longitude?: number;
   productId: string;
   productName: string;
   quantity: number;
+  orderDetails?: string;
   bookingDate: string;
   requestedDate: string;
   status: 'New' | 'Confirmed' | 'Assigned' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
-  source: 'Phone' | 'Walk-in' | 'WhatsApp' | 'Staff Entry';
+  source: 'Phone' | 'Walk-in' | 'WhatsApp' | 'Staff Entry' | 'Sales App';
   assignedDeliveryStaff?: string;
   convertedToInvoiceId?: string;
   notes?: string;
@@ -274,4 +279,44 @@ export interface AuditLogEntry {
 }
 
 export type BackendMode = 'github' | 'express' | 'supabase' | 'local';
+
+export interface SalesAgentLocation {
+  id: string;
+  name: string;
+  phone: string;
+  role: 'Field Salesman' | 'Senior Sales Executive' | 'Delivery & Sales Rider';
+  vehicleNo?: string;
+  status: 'Live Tracking' | 'On Field Visit' | 'Idle' | 'Offline';
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+  areaName: string;
+  lastUpdatedAt: string;
+  batteryPercent?: number;
+  ordersBookedToday: number;
+  visitsToday: number;
+  apkLinked: boolean;
+  deviceLabel?: string;
+}
+
+export interface SalesVisitOrder {
+  id: string;
+  visitNumber: string;
+  salesmanId: string;
+  salesmanName: string;
+  salesmanPhone: string;
+  hotelName: string;
+  address: string;
+  mobileNumber: string;
+  locationText: string;
+  latitude?: number;
+  longitude?: number;
+  orderDetails: string;
+  productId?: string;
+  quantity?: number;
+  visitOutcome: 'Order Confirmed' | 'Follow-up Quoted' | 'New Hotel Lead' | 'Empty Cylinder Pickup' | 'Payment Collected';
+  visitTime: string;
+  notes?: string;
+  convertedBookingId?: string;
+}
 

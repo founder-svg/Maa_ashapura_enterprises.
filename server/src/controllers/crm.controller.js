@@ -14,7 +14,9 @@ const ALLOWED_COLLECTIONS = [
   'drive_files',
   'tally_mapping',
   'audit_logs',
-  'meta'
+  'meta',
+  'sales_team',
+  'sales_visits'
 ];
 
 exports.getBootstrapData = async (req, res, next) => {
