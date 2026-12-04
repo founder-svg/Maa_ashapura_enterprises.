@@ -23,6 +23,14 @@ import {
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { Booking, SalesAgentLocation, SalesVisitOrder } from '../types';
+import { LiveSalesMap } from '../components/LiveSalesMap';
+import {
+  nativeGpsService,
+  loadOfflineGpsQueue,
+  enqueueOfflineGpsPing,
+  clearOfflineGpsQueue
+} from '../services/nativeGpsService';
+import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClient';
 
 interface SalesTrackingViewProps {
   onConvertVisitToBill?: (booking: Booking) => void;
@@ -41,7 +49,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
     addSalesVisit,
     updateSalesVisit,
     deleteSalesVisit,
-    addBooking
+    addBooking,
+    syncPullFromCloud
   } = useLPGStore();
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>(salesTeam[0]?.id || '');
@@ -50,10 +59,13 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
   const [outcomeFilter, setOutcomeFilter] = useState<string>('All');
   const [bannerMsg, setBannerMsg] = useState<string>('');
 
-  // Live Browser / Android GPS Beacon
+  // Live Native APK / Browser GPS Beacon + Offline Highway Queue
   const [beaconAgentId, setBeaconAgentId] = useState<string>(salesTeam[0]?.id || '');
   const [isBeaconActive, setIsBeaconActive] = useState(false);
-  const watchIdRef = useRef<number | null>(null);
+  const [offlineQueueCount, setOfflineQueueCount] = useState<number>(() => loadOfflineGpsQueue().length);
+  const stopBeaconRef = useRef<(() => Promise<void>) | null>(null);
+  const isNativeApk = nativeGpsService.isAndroidNativeApk();
+  const isRealtimeReady = getSupabaseConfig().configured;
 
   // Modals
   const [showVisitModal, setShowVisitModal] = useState(false);
@@ -93,106 +105,142 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
     ? { lat: selectedAgent.latitude, lng: selectedAgent.longitude, label: `${selectedAgent.name} — ${selectedAgent.areaName}` }
     : { lat: 23.1182, lng: 70.0391, label: 'Maa Ashapura Enterprise (Karmdhara Godown)' });
 
+  // Subscribe to Supabase Realtime updates + auto-flush Offline GPS queue when back online
   useEffect(() => {
+    const unsubRealtime = supabaseRestService.subscribeToSalesGps(() => {
+      syncPullFromCloud().catch(() => {});
+    });
+
+    const handleOnlineFlush = async () => {
+      const queued = loadOfflineGpsQueue();
+      if (queued.length === 0) return;
+      const latest = queued[0];
+      updateSalesAgentLocation(latest.agentId, {
+        latitude: latest.latitude,
+        longitude: latest.longitude,
+        accuracyMeters: latest.accuracyMeters,
+        areaName: `Synced Offline Ping (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`,
+        status: 'Live Tracking'
+      });
+      clearOfflineGpsQueue();
+      setOfflineQueueCount(0);
+      setBannerMsg(`Back online! Synced ${queued.length} offline GPS coordinate ping(s) to cloud.`);
+    };
+
+    window.addEventListener('online', handleOnlineFlush);
     return () => {
-      if (watchIdRef.current !== null && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
+      unsubRealtime();
+      window.removeEventListener('online', handleOnlineFlush);
+      if (stopBeaconRef.current) {
+        stopBeaconRef.current().catch(() => {});
       }
     };
   }, []);
 
-  const toggleLiveBeacon = () => {
+  const toggleLiveBeacon = async () => {
     if (isBeaconActive) {
-      if (watchIdRef.current !== null && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-        watchIdRef.current = null;
+      if (stopBeaconRef.current) {
+        await stopBeaconRef.current().catch(() => {});
+        stopBeaconRef.current = null;
       }
       setIsBeaconActive(false);
       setBannerMsg('Live GPS Beacon stopped.');
       return;
     }
 
-    if (!navigator.geolocation) {
-      setBannerMsg('Geolocation is not supported on this device/browser.');
-      return;
-    }
-
     const targetAgent = salesTeam.find(a => a.id === beaconAgentId) || salesTeam[0];
     if (!targetAgent) return;
 
-    setIsBeaconActive(true);
-    setSelectedAgentId(targetAgent.id);
-    setBannerMsg(`Live GPS Beacon started for ${targetAgent.name} — syncing coordinates to Boss Tracker...`);
+    try {
+      setIsBeaconActive(true);
+      setSelectedAgentId(targetAgent.id);
+      setBannerMsg(
+        isNativeApk
+          ? `Native Android Background GPS Service started for ${targetAgent.name} (tracks even with screen locked!).`
+          : `Live GPS Beacon started for ${targetAgent.name} — syncing coordinates to Boss Map...`
+      );
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const acc = Math.round(pos.coords.accuracy);
-        updateSalesAgentLocation(targetAgent.id, {
-          latitude: lat,
-          longitude: lng,
-          accuracyMeters: acc,
-          areaName: `Live GPS Ping (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-          status: 'Live Tracking'
-        });
-        setMapFocus({ lat, lng, label: `${targetAgent.name} (LIVE ±${acc}m)` });
-      },
-      (err) => {
-        setBannerMsg(`GPS Notice (${err.message}). Ensure Location Permission is enabled on Android/Windows.`);
-        setIsBeaconActive(false);
-      },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
-    );
+      stopBeaconRef.current = await nativeGpsService.startContinuousTracking(
+        (pos) => {
+          const areaLabel = `Live GPS (${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)})`;
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            const nextQueue = enqueueOfflineGpsPing({
+              ...pos,
+              agentId: targetAgent.id,
+              queuedAt: new Date().toISOString()
+            });
+            setOfflineQueueCount(nextQueue.length);
+          } else {
+            updateSalesAgentLocation(targetAgent.id, {
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+              accuracyMeters: pos.accuracyMeters,
+              areaName: areaLabel,
+              status: 'Live Tracking'
+            });
+            supabaseRestService.pushSalesLocationRow({
+              ...targetAgent,
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+              accuracyMeters: pos.accuracyMeters,
+              areaName: areaLabel,
+              status: 'Live Tracking',
+              lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+            }).catch(() => {});
+          }
+          setMapFocus({ lat: pos.latitude, lng: pos.longitude, label: `${targetAgent.name} (LIVE ±${pos.accuracyMeters}m)` });
+        },
+        (errMsg) => {
+          setBannerMsg(`GPS Notice: ${errMsg}`);
+          setIsBeaconActive(false);
+        }
+      );
+    } catch (err: any) {
+      setBannerMsg(err?.message || 'Unable to start GPS service.');
+      setIsBeaconActive(false);
+    }
   };
 
-  const handleSinglePing = (agent: SalesAgentLocation) => {
-    if (!navigator.geolocation) {
-      setBannerMsg('Browser geolocation unavailable on this device.');
-      return;
+  const handleSinglePing = async (agent: SalesAgentLocation) => {
+    try {
+      const pos = await nativeGpsService.getCurrentPosition();
+      updateSalesAgentLocation(agent.id, {
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyMeters: pos.accuracyMeters,
+        areaName: `GPS Pin (${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)})`,
+        status: 'Live Tracking'
+      });
+      supabaseRestService.pushSalesLocationRow({
+        ...agent,
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyMeters: pos.accuracyMeters,
+        areaName: `GPS Pin (${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)})`,
+        status: 'Live Tracking',
+        lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+      }).catch(() => {});
+      setSelectedAgentId(agent.id);
+      setMapFocus({ lat: pos.latitude, lng: pos.longitude, label: `${agent.name} (±${pos.accuracyMeters}m)` });
+      setBannerMsg(`Updated live GPS pin for ${agent.name}: ${pos.latitude}, ${pos.longitude}`);
+    } catch {
+      setBannerMsg(`Unable to read device GPS for ${agent.name} — showing last recorded coordinates.`);
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const acc = Math.round(pos.coords.accuracy);
-        updateSalesAgentLocation(agent.id, {
-          latitude: lat,
-          longitude: lng,
-          accuracyMeters: acc,
-          status: 'Live Tracking'
-        });
-        setSelectedAgentId(agent.id);
-        setMapFocus({ lat, lng, label: `${agent.name} (±${acc}m)` });
-        setBannerMsg(`Updated live GPS pin for ${agent.name}: ${lat}, ${lng}`);
-      },
-      () => {
-        setBannerMsg(`Unable to read device GPS for ${agent.name} — showing last recorded coordinates.`);
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
   };
 
-  const captureVisitGps = () => {
-    if (!navigator.geolocation) {
-      setVGpsMsg('GPS not available on this browser.');
-      return;
-    }
+  const captureVisitGps = async () => {
     setVGpsMsg('Capturing GPS coordinates...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(5);
-        const lng = pos.coords.longitude.toFixed(5);
-        setVLat(lat);
-        setVLng(lng);
-        setVLocationText(prev => prev ? `${prev.replace(/\s*\([^)]*\)$/, '')} (${lat}, ${lng})` : `GPS Pin (${lat}, ${lng})`);
-        setVGpsMsg(`GPS Locked (±${Math.round(pos.coords.accuracy)}m)`);
-      },
-      () => {
-        setVGpsMsg('Location permission denied — enter landmark text manually.');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+    try {
+      const pos = await nativeGpsService.getCurrentPosition();
+      const lat = pos.latitude.toFixed(5);
+      const lng = pos.longitude.toFixed(5);
+      setVLat(lat);
+      setVLng(lng);
+      setVLocationText(prev => prev ? `${prev.replace(/\s*\([^)]*\)$/, '')} (${lat}, ${lng})` : `GPS Pin (${lat}, ${lng})`);
+      setVGpsMsg(`GPS Locked (±${pos.accuracyMeters}m • ${pos.source === 'android_apk_background' ? 'Native Android GPS' : 'Browser GPS'})`);
+    } catch {
+      setVGpsMsg('Location permission denied — enter landmark text manually.');
+    }
   };
 
   const openNewVisitModal = () => {
@@ -403,8 +451,6 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
     return matchesQ && matchesOutcome;
   });
 
-  const osmBbox = `${(activeMapPoint.lng - 0.015).toFixed(4)},${(activeMapPoint.lat - 0.012).toFixed(4)},${(activeMapPoint.lng + 0.015).toFixed(4)},${(activeMapPoint.lat + 0.012).toFixed(4)}`;
-
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Command Header */}
@@ -417,8 +463,20 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
             </span>
             <span className="inline-flex items-center gap-1 bg-amber-400/20 text-amber-200 border border-amber-300/30 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
               <Smartphone className="w-3 h-3" />
-              <span>Android Sales APK Sync Ready</span>
+              <span>{isNativeApk ? 'Native Android Background GPS' : 'Capacitor Android APK Ready'}</span>
             </span>
+            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+              isRealtimeReady
+                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                : 'bg-white/10 text-slate-200 border-white/20'
+            }`}>
+              <span>{isRealtimeReady ? 'Supabase Realtime ON' : 'Leaflet Multi-Pin Map ON'}</span>
+            </span>
+            {offlineQueueCount > 0 && (
+              <span className="inline-flex items-center gap-1 bg-rose-500/30 text-rose-100 border border-rose-300/40 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                <span>{offlineQueueCount} Offline Ping(s) Queued</span>
+              </span>
+            )}
           </div>
           <h2 className="text-lg sm:text-xl font-black tracking-tight">
             Salesman Activity &amp; Live GPS Tracking Module
@@ -661,14 +719,17 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({ onConvertV
             </div>
           </div>
 
-          <div className="relative flex-1 min-h-[340px] bg-slate-100">
-            <iframe
-              title="Salesman Live GPS Location Map"
-              className="w-full h-full min-h-[340px] border-0"
-              loading="lazy"
-              src={`https://www.openstreetmap.org/export/embed.html?bbox=${osmBbox}&layer=mapnik&marker=${activeMapPoint.lat},${activeMapPoint.lng}`}
+          <div className="relative flex-1 min-h-[350px] bg-slate-100">
+            <LiveSalesMap
+              salesTeam={salesTeam}
+              salesVisits={salesVisits}
+              focusPoint={activeMapPoint}
+              onSelectAgent={(agent) => {
+                setSelectedAgentId(agent.id);
+                setMapFocus({ lat: agent.latitude, lng: agent.longitude, label: `${agent.name} — ${agent.areaName}` });
+              }}
             />
-            <div className="absolute bottom-3 left-3 bg-slate-900/85 text-white px-3 py-1.5 rounded-xl text-[11px] font-mono backdrop-blur-xs shadow-lg">
+            <div className="pointer-events-none absolute bottom-3 left-3 z-20 bg-slate-900/85 text-white px-3 py-1.5 rounded-xl text-[11px] font-mono backdrop-blur-xs shadow-lg">
               LAT {activeMapPoint.lat.toFixed(5)} • LNG {activeMapPoint.lng.toFixed(5)}
             </div>
           </div>

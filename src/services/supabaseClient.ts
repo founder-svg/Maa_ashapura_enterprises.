@@ -1,8 +1,9 @@
 /**
- * Phase 2 Ready: Zero-Dependency Supabase REST Client
- * Mirrors the exact ?sb_url=...&sb_key=... shareable multi-device sync pattern
- * used in Shashwat Group CRM software. Ready for activation whenever Supabase is connected.
+ * Phase 2 Ready: Supabase REST + Realtime WebSocket Client
+ * Supports real-time Salesman GPS tracking across Android APK & Boss Windows PC
+ * alongside zero-config offline fallback and ?sb_url=...&sb_key=... onboarding.
  */
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 const SB_URL_KEY = 'mae_supabase_url';
 const SB_KEY_KEY = 'mae_supabase_anon_key';
@@ -120,5 +121,83 @@ export const supabaseRestService = {
     } catch {
       return { data: null, ok: false };
     }
+  },
+
+  getRealtimeClient(): SupabaseClient | null {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return null;
+    try {
+      return createClient(cfg.url, cfg.anonKey);
+    } catch {
+      return null;
+    }
+  },
+
+  async pushSalesLocationRow(agent: {
+    id: string;
+    name: string;
+    phone: string;
+    role: string;
+    vehicleNo?: string;
+    status: string;
+    latitude: number;
+    longitude: number;
+    accuracyMeters?: number;
+    areaName: string;
+    lastUpdatedAt: string;
+    batteryPercent?: number;
+  }): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_team`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${cfg.anonKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify([{
+          id: agent.id,
+          name: agent.name,
+          phone: agent.phone,
+          role: agent.role,
+          vehicle_no: agent.vehicleNo || '',
+          status: agent.status,
+          latitude: agent.latitude,
+          longitude: agent.longitude,
+          accuracy_meters: agent.accuracyMeters || 15,
+          area_name: agent.areaName,
+          battery_percent: agent.batteryPercent ?? 100,
+          last_updated_at: agent.lastUpdatedAt
+        }])
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  subscribeToSalesGps(onSyncTrigger: (payload: any) => void): () => void {
+    const client = this.getRealtimeClient();
+    if (!client) return () => {};
+    const channel = client
+      .channel('mae-sales-gps-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'lpg_crm_sync' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'sales_team' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .subscribe();
+
+    return () => {
+      client.removeChannel(channel).catch(() => {});
+    };
   }
 };

@@ -1,0 +1,173 @@
+import React, { useEffect, useRef } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { SalesAgentLocation, SalesVisitOrder } from '../types';
+
+interface LiveSalesMapProps {
+  salesTeam: SalesAgentLocation[];
+  salesVisits: SalesVisitOrder[];
+  focusPoint: { lat: number; lng: number; label: string };
+  onSelectAgent?: (agent: SalesAgentLocation) => void;
+}
+
+const GODOWN_COORDS: [number, number] = [23.1182, 70.0391];
+
+function createBadgeIcon(label: string, colorHex: string, subText: string): L.DivIcon {
+  return L.divIcon({
+    className: 'mae-map-pin',
+    html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
+      <div style="background:${colorHex};color:#fff;font-family:system-ui,sans-serif;font-size:10px;font-weight:800;padding:3px 7px;border-radius:999px;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.35);white-space:nowrap;">
+        ${label}
+      </div>
+      <div style="font-size:9px;font-weight:700;background:rgba(15,23,42,0.85);color:#fef3c7;padding:1px 5px;border-radius:4px;margin-top:2px;white-space:nowrap;">
+        ${subText}
+      </div>
+    </div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0]
+  });
+}
+
+export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
+  salesTeam,
+  salesVisits,
+  focusPoint,
+  onSelectAgent
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const layerGroupRef = useRef<L.LayerGroup | null>(null);
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = L.map(containerRef.current, {
+      center: [focusPoint.lat || GODOWN_COORDS[0], focusPoint.lng || GODOWN_COORDS[1]],
+      zoom: 12,
+      zoomControl: true
+    });
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map);
+
+    const group = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    layerGroupRef.current = group;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      layerGroupRef.current = null;
+    };
+  }, []);
+
+  // Re-render all markers cleanly whenever salesman pings or visits update
+  useEffect(() => {
+    const map = mapRef.current;
+    const group = layerGroupRef.current;
+    if (!map || !group) return;
+
+    group.clearLayers();
+
+    // 1. Agency HQ Godown marker
+    const hqMarker = L.marker(GODOWN_COORDS, {
+      icon: createBadgeIcon('HQ GODOWN', '#061A48', 'Anjar Go Gas')
+    }).bindPopup(
+      `<div style="font-size:12px;">
+        <strong>Maa Ashapura Enterprise (HQ Godown)</strong><br/>
+        Shop 33, Karmdhara, Bhuj-Bhachau Highway, Anjar
+      </div>`
+    );
+    hqMarker.addTo(group);
+
+    // 2. Sales Team live markers
+    salesTeam.forEach((agent) => {
+      const color =
+        agent.status === 'Live Tracking'
+          ? '#059669'
+          : agent.status === 'On Field Visit'
+            ? '#2563EB'
+            : agent.status === 'Idle'
+              ? '#D97706'
+              : '#64748B';
+
+      const marker = L.marker([agent.latitude, agent.longitude], {
+        icon: createBadgeIcon(agent.name.split(' ')[0], color, agent.status)
+      });
+
+      marker.bindPopup(
+        `<div style="font-size:12px;line-height:1.4;">
+          <strong>${agent.name}</strong> (${agent.role})<br/>
+          📞 ${agent.phone} • 🚚 ${agent.vehicleNo || 'Field Bike'}<br/>
+          📍 ${agent.areaName}<br/>
+          🕒 Updated: ${agent.lastUpdatedAt}<br/>
+          <a href="https://maps.google.com/?q=${agent.latitude},${agent.longitude}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;font-weight:700;">Open Google Maps Pin ↗</a>
+        </div>`
+      );
+
+      marker.on('click', () => {
+        onSelectAgent?.(agent);
+      });
+
+      marker.addTo(group);
+    });
+
+    // 3. Field Visits / Hotel Order pins
+    salesVisits.forEach((v) => {
+      if (!v.latitude || !v.longitude) return;
+      const pin = L.circleMarker([v.latitude, v.longitude], {
+        radius: 6,
+        color: '#991B1B',
+        fillColor: '#EA580C',
+        fillOpacity: 0.9,
+        weight: 2
+      });
+      pin.bindPopup(
+        `<div style="font-size:12px;line-height:1.4;">
+          <strong>🏨 ${v.hotelName}</strong><br/>
+          📦 ${v.orderDetails}<br/>
+          📞 ${v.mobileNumber}<br/>
+          🏠 ${v.address}<br/>
+          👤 By: ${v.salesmanName}
+        </div>`
+      );
+      pin.addTo(group);
+    });
+  }, [salesTeam, salesVisits, onSelectAgent]);
+
+  // Smoothly pan to focused salesman or visit
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusPoint) return;
+    map.flyTo([focusPoint.lat, focusPoint.lng], 13, { duration: 0.7 });
+  }, [focusPoint.lat, focusPoint.lng]);
+
+  const handleFitAllPins = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    const pts: L.LatLngExpression[] = [GODOWN_COORDS];
+    salesTeam.forEach(a => pts.push([a.latitude, a.longitude]));
+    salesVisits.forEach(v => {
+      if (v.latitude && v.longitude) pts.push([v.latitude, v.longitude]);
+    });
+    if (pts.length > 1) {
+      map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
+    }
+  };
+
+  return (
+    <div className="relative w-full h-full min-h-[350px]">
+      <div ref={containerRef} className="w-full h-full min-h-[350px] z-10" />
+      <button
+        type="button"
+        onClick={handleFitAllPins}
+        className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-xl bg-white/95 hover:bg-white text-slate-900 border border-slate-300 text-[11px] font-extrabold shadow-md cursor-pointer"
+        title="Zoom map to show all salesmen & hotel visits"
+      >
+        Fit All Pins ({salesTeam.length} Staff + {salesVisits.filter(v => v.latitude).length} Hotels)
+      </button>
+    </div>
+  );
+};

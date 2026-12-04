@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Maa Ashapura Sales</string>
+    <string name="title_activity_main">Maa Ashapura Sales</string>
+    <string name="package_name">com.wixfox.maaashapuralpg</string>
+    <string name="custom_url_scheme">com.wixfox.maaashapuralpg</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">Maa Ashapura Sales Live GPS</string>
+</resources>

@@ -97,6 +97,41 @@ CREATE TABLE IF NOT EXISTS drive_files (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS sales_team (
+    id VARCHAR(80) PRIMARY KEY,
+    organization_id UUID NOT NULL DEFAULT 'a0000000-0000-0000-0000-000000000001',
+    name VARCHAR(150) NOT NULL,
+    phone VARCHAR(30) NOT NULL,
+    role VARCHAR(80) DEFAULT 'Field Salesman',
+    vehicle_no VARCHAR(50),
+    status VARCHAR(40) DEFAULT 'Live Tracking',
+    latitude DOUBLE PRECISION NOT NULL DEFAULT 23.1128,
+    longitude DOUBLE PRECISION NOT NULL DEFAULT 70.0264,
+    accuracy_meters INT DEFAULT 15,
+    area_name TEXT,
+    battery_percent INT DEFAULT 100,
+    last_updated_at VARCHAR(50),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS sales_visits (
+    id VARCHAR(80) PRIMARY KEY,
+    organization_id UUID NOT NULL DEFAULT 'a0000000-0000-0000-0000-000000000001',
+    visit_number VARCHAR(60) NOT NULL,
+    salesman_id VARCHAR(80),
+    salesman_name VARCHAR(150),
+    hotel_name VARCHAR(255) NOT NULL,
+    address TEXT,
+    mobile_number VARCHAR(30),
+    location_text TEXT,
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    order_details TEXT,
+    visit_outcome VARCHAR(60) DEFAULT 'Order Confirmed',
+    visit_time VARCHAR(50),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Enable Row Level Security (RLS)
 ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lpg_crm_sync ENABLE ROW LEVEL SECURITY;
@@ -104,6 +139,8 @@ ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE drive_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales_team ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales_visits ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Allow all operations on organizations" ON organizations FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all operations on lpg_crm_sync" ON lpg_crm_sync FOR ALL USING (true) WITH CHECK (true);
@@ -111,3 +148,8 @@ CREATE POLICY "Allow all operations on customers" ON customers FOR ALL USING (tr
 CREATE POLICY "Allow all operations on products" ON products FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all operations on invoices" ON invoices FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all operations on drive_files" ON drive_files FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on sales_team" ON sales_team FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on sales_visits" ON sales_visits FOR ALL USING (true) WITH CHECK (true);
+
+-- Enable Realtime Live Broadcast for Boss GPS Tracker & Android Sales APK
+ALTER PUBLICATION supabase_realtime ADD TABLE lpg_crm_sync, sales_team, sales_visits;
