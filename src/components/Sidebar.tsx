@@ -50,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'dashboard' as NavTab, label: 'Dashboard', icon: LayoutDashboard },
         { id: 'billing' as NavTab, label: 'Quick GST Billing', icon: ReceiptText, badge: 'F2' },
         { id: 'invoices' as NavTab, label: 'Invoices & Sales', icon: FileSpreadsheet },
+        { id: 'tally' as NavTab, label: 'Tally Accounting Module', icon: Database, badge: 'XML' },
         { id: 'bookings' as NavTab, label: 'Bookings & Refills', icon: CalendarCheck },
         { id: 'deliveries' as NavTab, label: 'Delivery Runs', icon: Truck },
         { id: 'sales_tracking' as NavTab, label: 'Salesman GPS & Visits', icon: Navigation, badge: 'LIVE' },
@@ -68,7 +69,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'customers' as NavTab, label: 'Customers', icon: Users },
         { id: 'payments' as NavTab, label: 'Payments & Receipts', icon: CreditCard },
         { id: 'expenses' as NavTab, label: 'Expenses & Cashbook', icon: Package },
-        { id: 'tally' as NavTab, label: 'Tally Prime Center', icon: Database, badge: 'XML' },
       ]
     },
     {

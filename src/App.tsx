@@ -262,6 +262,7 @@ export const App: React.FC = () => {
             onSelectInvoice={setSelectedInvoice}
             onSendWhatsApp={handleSendWhatsApp}
             onNewBill={() => navigateTab('billing')}
+            onOpenTally={() => navigateTab('tally')}
           />
         );
       case 'inventory':

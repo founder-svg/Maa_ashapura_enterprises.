@@ -13,26 +13,29 @@ import {
   Eye,
   Pencil,
   Trash2,
+  Database,
   X
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { Invoice, InvoiceItem, InvoiceStatus } from '../types';
 import { formatINR, calculateLineGST, numberToWordsINR } from '../utils/gstCalculator';
-import { generateTallyCSV, downloadFile } from '../utils/tallyExporter';
+import { generateTallyCSV, generateTallyXML, downloadTallyExcel, downloadFile } from '../utils/tallyExporter';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 
 interface InvoicesListViewProps {
   onSelectInvoice: (inv: Invoice) => void;
   onSendWhatsApp: (inv: Invoice) => void;
   onNewBill: () => void;
+  onOpenTally?: () => void;
 }
 
 export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   onSelectInvoice,
   onSendWhatsApp,
-  onNewBill
+  onNewBill,
+  onOpenTally
 }) => {
-  const { invoices, updateInvoice, deleteInvoice } = useLPGStore();
+  const { invoices, updateInvoice, deleteInvoice, tallyMapping } = useLPGStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Paid' | 'Partially Paid' | 'Unpaid'>('All');
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
@@ -131,8 +134,40 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   });
 
   const handleExportCSV = () => {
-    const csv = generateTallyCSV(filteredInvoices);
-    downloadFile(csv, `Invoices_Export_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv');
+    const csv = '\uFEFF' + generateTallyCSV(filteredInvoices);
+    downloadFile(csv, `Invoices_Export_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8');
+  };
+
+  /* ---------- Tally Accounting Module (Dashboard-style strip on this page) ---------- */
+  const tallyGuard = () => {
+    if (filteredInvoices.length === 0) {
+      window.alert('No invoices match the current search/filter. Clear the filter or choose "All" to export Tally files.');
+      return false;
+    }
+    return true;
+  };
+
+  const handleExportTallyCSV = () => {
+    if (!tallyGuard()) return;
+    downloadFile(
+      '\uFEFF' + generateTallyCSV(filteredInvoices),
+      `Maa_Ashapura_Tally_CSV_${new Date().toISOString().split('T')[0]}.csv`,
+      'text/csv;charset=utf-8',
+    );
+  };
+
+  const handleExportTallyExcel = () => {
+    if (!tallyGuard()) return;
+    downloadTallyExcel(filteredInvoices, tallyMapping, 'Filtered Invoices');
+  };
+
+  const handleExportTallyXML = () => {
+    if (!tallyGuard()) return;
+    downloadFile(
+      generateTallyXML(filteredInvoices, tallyMapping),
+      `Maa_Ashapura_Tally_Vouchers_${new Date().toISOString().split('T')[0]}.xml`,
+      'application/xml;charset=utf-8',
+    );
   };
 
   return (
@@ -162,6 +197,61 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
           >
             <span>+ Create Invoice</span>
           </button>
+        </div>
+      </div>
+
+      {/* Tally Accounting Module — visible export strip for the filtered invoices above */}
+      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-[#3B0764] rounded-2xl p-4 sm:p-5 text-white shadow-lg border border-blue-400/30">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-orange-400 uppercase tracking-wider">Tally Prime Integration</p>
+            <h3 className="font-black text-base leading-tight mt-0.5 flex flex-wrap items-center gap-2">
+              <Database className="w-5 h-5 text-amber-300" />
+              Tally Accounting Module
+              <span className="text-[10px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 px-2 py-0.5 rounded-full">
+                {filteredInvoices.length} voucher{filteredInvoices.length === 1 ? '' : 's'} ready
+              </span>
+            </h3>
+            <p className="text-[11px] text-slate-300 mt-1">
+              Export the invoices shown above (respecting your search &amp; status filter) to Tally — CSV, professional
+              Excel sheet, or TallyPrime XML. For date-wise calendar tally, open the full Tally Center.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportTallyCSV}
+              className="flex items-center gap-1.5 bg-white hover:bg-slate-100 text-slate-900 px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Export Tally CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportTallyExcel}
+              className="flex items-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Export Tally Excel (.xlsx)</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportTallyXML}
+              className="flex items-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Export Tally XML</span>
+            </button>
+            {onOpenTally && (
+              <button
+                type="button"
+                onClick={onOpenTally}
+                className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-amber-100 px-3.5 py-2.5 rounded-xl text-xs font-bold border border-amber-300/30 transition-all active:scale-95 cursor-pointer"
+              >
+                <span>Open Tally Center (Calendar) →</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
