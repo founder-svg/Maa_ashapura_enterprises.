@@ -307,15 +307,20 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
               </div>
               <div>
                 <p className="text-[10px] uppercase tracking-[0.2em] font-extrabold text-amber-700">Wixfox Technologies</p>
-                <p className="text-[13px] sm:text-[16px] font-black text-slate-900 leading-tight">Billing CRM + WhatsApp Automation for Growing Businesses</p>
-                <p className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5">Get a custom system like this to manage billing, customers &amp; leads. <span className="font-semibold text-[#1e3a8a]">Visit www.wixfox.com</span></p>
+                <p className="text-[13px] sm:text-[16px] font-black text-slate-900 leading-tight">GST Billing + WhatsApp CRM Software That Wins More Customers &amp; Grows Sales Faster!</p>
+                <p className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5">Send GST bills on WhatsApp in 1 click, track dues, manage customers &amp; export to Tally. Get a smart system like this for YOUR business — <span className="font-semibold text-[#1e3a8a]">Book FREE Demo Today!</span></p>
+                <p className="text-[11px] sm:text-xs font-extrabold text-slate-900 mt-1">
+                  Call / WhatsApp to Book:{' '}
+                  <a href="tel:+918511083277" className="text-[#1e3a8a] underline underline-offset-2">+91 85110 83277</a>
+                  <span className="text-slate-500 font-semibold"> · www.wixfox.com</span>
+                </p>
               </div>
             </div>
-            <a href="https://www.wixfox.com" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1e3a8a] text-white text-[11px] font-bold shadow-sm hover:bg-[#172f6f] transition-colors whitespace-nowrap">
-              Get Free Demo <span className="text-amber-300">www.wixfox.com ↗</span>
+            <a href="https://wa.me/918511083277?text=Hi%20Wixfox%2C%20I%20want%20a%20FREE%20demo%20of%20your%20GST%20Billing%20%2B%20WhatsApp%20CRM%20system." target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1e3a8a] text-white text-[11px] font-bold shadow-sm hover:bg-[#172f6f] transition-colors whitespace-nowrap">
+              Book FREE Demo <span className="text-amber-300">+91 85110 83277</span>
             </a>
           </div>
-          <p className="mt-3 text-center text-[9px] text-slate-400">Secure online bill portal • Powered by Wixfox Technologies (www.wixfox.com)</p>
+          <p className="mt-3 text-center text-[9px] text-slate-400">Secure online bill portal • Powered by Wixfox Technologies (www.wixfox.com) • Call / WhatsApp: +91 85110 83277</p>
         </div>
       </div>
     </div>

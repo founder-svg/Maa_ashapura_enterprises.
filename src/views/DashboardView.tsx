@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { formatINR } from '../utils/gstCalculator';
-import { defaultTallyMapping, downloadTallyExcel } from '../utils/tallyExporter';
+import { generateTallyCSV, generateTallyXML, downloadTallyExcel, downloadFile } from '../utils/tallyExporter';
 import { Invoice } from '../types';
 import { NavTab } from '../components/Sidebar';
 import { AuthUser, canUserAccessTab } from '../types/auth';
@@ -39,7 +39,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSendWhatsApp,
   currentUser = null
 }) => {
-  const { invoices, products, customers, bookings, deliveries, deleteInvoice } = useLPGStore();
+  const { invoices, products, customers, bookings, deliveries, deleteInvoice, tallyMapping } = useLPGStore();
   const canOpen = (tab: NavTab) => canUserAccessTab(currentUser, tab);
 
   // Financial calculations
@@ -59,25 +59,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Tally module state + handlers
   const [tallyErr, setTallyErr] = useState('');
-  const [tallyShowMsg, setTallyShowMsg] = useState(false);
+  const [tallyMsg, setTallyMsg] = useState('');
 
   const grandTallyTotal = invoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
   const grandTallyCgst = invoices.reduce((acc, i) => acc + (Number(i.cgstTotal) || 0), 0);
   const grandTallySgst = invoices.reduce((acc, i) => acc + (Number(i.sgstTotal) || 0), 0);
 
-  const handleTallyExcelExport = () => {
+  const handleTallyExport = (kind: 'csv' | 'excel' | 'xml') => {
     if (invoices.length === 0) {
-      setTallyErr('No GST invoices available yet. Create a bill first, then export the Tally Excel sheet.');
-      setTallyShowMsg(false);
+      setTallyMsg('');
+      setTallyErr('No GST invoices available yet. Create a bill first, then export the Tally CSV / Excel sheet.');
       return;
     }
     try {
-      downloadTallyExcel(invoices, defaultTallyMapping, 'All Time');
+      const stamp = new Date().toISOString().split('T')[0];
+      if (kind === 'xml') {
+        downloadFile(
+          generateTallyXML(invoices, tallyMapping),
+          `Maa_Ashapura_Tally_Vouchers_${stamp}.xml`,
+          'application/xml;charset=utf-8',
+        );
+        setTallyMsg(`Tally XML downloaded — ${invoices.length} vouchers.`);
+      } else if (kind === 'excel') {
+        downloadTallyExcel(invoices, tallyMapping, 'All Time');
+        setTallyMsg(`Tally Excel (.xlsx) downloaded — ${invoices.length} vouchers with professional bordered sheet.`);
+      } else {
+        downloadFile(
+          '\uFEFF' + generateTallyCSV(invoices),
+          `Maa_Ashapura_Tally_Excel_${stamp}.csv`,
+          'text/csv;charset=utf-8',
+        );
+        setTallyMsg(`Tally CSV downloaded — ${invoices.length} vouchers.`);
+      }
       setTallyErr('');
-      setTallyShowMsg(true);
     } catch (e) {
-      setTallyErr(`Tally Excel export failed: ${e instanceof Error ? e.message : String(e)}`);
-      setTallyShowMsg(false);
+      setTallyMsg('');
+      setTallyErr(`Tally ${kind.toUpperCase()} export failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -206,6 +223,95 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>{totalInTransit} in transit on routes</span>
           </div>
         </div>
+      </div>
+
+      {/* Tally Accounting Module — Dashboard (direct CSV / Excel / XML export) */}
+      <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-[#3B0764] p-5 sm:p-6 rounded-2xl text-white shadow-lg space-y-4 border border-blue-400/30">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-orange-400 uppercase tracking-wider">Tally Prime Integration</p>
+            <h3 className="font-black text-lg leading-tight mt-0.5">Tally Accounting Module</h3>
+            <p className="text-xs text-slate-300 mt-1 max-w-xl">
+              Export Tally CSV &amp; professional Excel sheet directly from the Dashboard — or download Tally XML
+              for TallyPrime import. For date-wise tally, open the Tally Center calendar.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-2 text-[11px] font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-400/30 px-3 py-1.5 rounded-full shrink-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+            Sync Ready · {invoices.length} Vouchers
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div className="bg-white/5 rounded-xl p-3 border border-white/10">
+            <p className="text-[10px] uppercase font-bold text-slate-400">Vouchers Ready</p>
+            <p className="font-black text-white text-lg mt-0.5">{invoices.length}</p>
+          </div>
+          <div className="bg-white/5 rounded-xl p-3 border border-white/10">
+            <p className="text-[10px] uppercase font-bold text-slate-400">Today&apos;s Vouchers</p>
+            <p className="font-black text-white text-lg mt-0.5">{todayInvoices.length}</p>
+          </div>
+          <div className="bg-white/5 rounded-xl p-3 border border-white/10">
+            <p className="text-[10px] uppercase font-bold text-slate-400">CGST Payable</p>
+            <p className="font-bold text-amber-200 text-sm mt-1">{formatINR(grandTallyCgst)}</p>
+          </div>
+          <div className="bg-white/5 rounded-xl p-3 border border-white/10">
+            <p className="text-[10px] uppercase font-bold text-slate-400">SGST Payable</p>
+            <p className="font-bold text-amber-200 text-sm mt-1">{formatINR(grandTallySgst)}</p>
+          </div>
+          <div className="bg-white/5 rounded-xl p-3 border border-white/10 col-span-2 sm:col-span-1">
+            <p className="text-[10px] uppercase font-bold text-slate-400">Grand Tally Total</p>
+            <p className="font-black text-emerald-300 text-lg mt-0.5">{formatINR(grandTallyTotal)}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleTallyExport('csv')}
+            className="flex items-center gap-2 bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs px-4 py-2.5 rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+          >
+            <FileText className="w-4 h-4 text-emerald-700" />
+            <span>Export Tally CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTallyExport('excel')}
+            className="flex items-center gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Export Tally Excel (.xlsx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTallyExport('xml')}
+            className="flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+          >
+            <Database className="w-4 h-4" />
+            <span>Export Tally XML</span>
+          </button>
+          {canOpen('tally') && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('tally')}
+              className="flex items-center gap-2 bg-white/10 hover:bg-white/20 text-amber-100 font-bold text-xs px-4 py-2.5 rounded-xl border border-amber-300/30 transition-all active:scale-95 cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>Open Tally Center (Calendar)</span>
+            </button>
+          )}
+        </div>
+
+        {tallyErr && (
+          <div className="bg-rose-500/15 border border-rose-400/40 text-rose-100 px-3.5 py-2.5 rounded-xl text-xs font-semibold">
+            {tallyErr}
+          </div>
+        )}
+        {tallyMsg && !tallyErr && (
+          <div className="bg-emerald-500/15 border border-emerald-400/40 text-emerald-100 px-3.5 py-2.5 rounded-xl text-xs font-semibold">
+            {tallyMsg}
+          </div>
+        )}
       </div>
 
       {/* Main Grid: LPG Stock Breakdown & Recent Invoices with WhatsApp */}
@@ -413,70 +519,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               >
                 Manage All Bookings
               </button>
-            )}
-          </div>
-
-          {/* Tally Accounting Module */}
-          <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-[#3B0764] p-5 rounded-2xl text-white shadow-lg space-y-4 border border-blue-400/30">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-bold text-orange-400 uppercase tracking-wider">Tally Prime Integration</p>
-                <h4 className="font-black text-sm">Tally Accounting Module</h4>
-              </div>
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <p className="text-[10px] uppercase font-bold text-slate-400">Vouchers Ready</p>
-                <p className="font-black text-white text-base">{invoices.length}</p>
-              </div>
-              <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <p className="text-[10px] uppercase font-bold text-slate-400">Today&apos;s Vouchers</p>
-                <p className="font-black text-white text-base">{todayInvoices.length}</p>
-              </div>
-              <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <p className="text-[10px] uppercase font-bold text-slate-400">CGST Payable</p>
-                <p className="font-bold text-amber-200 text-xs mt-0.5">{formatINR(grandTallyCgst)}</p>
-              </div>
-              <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <p className="text-[10px] uppercase font-bold text-slate-400">SGST Payable</p>
-                <p className="font-bold text-amber-200 text-xs mt-0.5">{formatINR(grandTallySgst)}</p>
-              </div>
-              <div className="bg-white/5 rounded-xl p-2.5 border border-white/10 sm:col-span-2">
-                <p className="text-[10px] uppercase font-bold text-slate-400">Grand Tally Total</p>
-                <p className="font-black text-emerald-300 text-base mt-0.5">{formatINR(grandTallyTotal)}</p>
-              </div>
-            </div>
-
-            {tallyErr && (
-              <div className="bg-rose-500/15 border border-rose-400/40 text-rose-100 px-3 py-2 rounded-xl text-xs font-semibold">
-                {tallyErr}
-              </div>
-            )}
-            {tallyShowMsg && !tallyErr && (
-              <div className="bg-emerald-500/15 border border-emerald-400/40 text-emerald-100 px-3 py-2 rounded-xl text-xs font-semibold">
-                Tally Excel (.xlsx) downloaded — professional bordered sheet with voucher details.
-              </div>
-            )}
-
-            {canOpen('tally') && (
-              <div className="space-y-2">
-                <button
-                  onClick={handleTallyExcelExport}
-                  className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  Export Tally Excel (.xlsx)
-                </button>
-                <button
-                  onClick={() => onNavigateTab('tally')}
-                  className="w-full py-2 bg-white/10 hover:bg-white/20 text-amber-100 rounded-xl text-xs font-bold transition-all border border-amber-300/30 flex items-center justify-center gap-2"
-                >
-                  <FileDown className="w-4 h-4" />
-                  Open Tally Center (XML / Excel / Calendar)
-                </button>
-              </div>
             )}
           </div>
         </div>

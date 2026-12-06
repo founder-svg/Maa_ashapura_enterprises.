@@ -277,17 +277,17 @@ class LpgPdfGenerator {
     streamCommands.push(`0.12 0.23 0.54 rg`);
     streamCommands.push(`BT /F2 8.5 Tf 52 ${bottomY - 45} Td (Wixfox Technologies) Tj ET`);
     streamCommands.push(`0.10 0.10 0.10 rg`);
-    streamCommands.push(`BT /F1 7 Tf 145 ${bottomY - 45} Td (|  Billing and CRM Software for Growing Businesses) Tj ET`);
+    streamCommands.push(`BT /F1 7 Tf 145 ${bottomY - 45} Td (|  Get Paid Faster. Win More Customers. Grow Sales!) Tj ET`);
     streamCommands.push(`0.85 0.45 0.05 rg`);
     streamCommands.push(`BT /F2 8 Tf 400 ${bottomY - 45} Td (www.wixfox.com) Tj ET`);
     streamCommands.push(`0.35 0.35 0.35 rg`);
-    streamCommands.push(`BT /F1 6.5 Tf 52 ${bottomY - 56} Td (Want a custom billing/CRM system like this? Contact Wixfox to grow sales and leads.) Tj ET`);
+    streamCommands.push(`BT /F1 6.5 Tf 52 ${bottomY - 56} Td (Book FREE Demo: Call / WhatsApp +91 85110 83277  |  www.wixfox.com - Your Own Smart GST Billing System Like This!) Tj ET`);
 
     // Bottom Footer Strip
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`0 0 595.28 22 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F1 7.2 Tf 45 7 Td (Computer Generated GST Tax Invoice - ${this.escapePdfText(agencyName)} | Software by Wixfox Technologies  www.wixfox.com) Tj ET`);
+    streamCommands.push(`BT /F1 7.2 Tf 45 7 Td (Computer Generated GST Tax Invoice - ${this.escapePdfText(agencyName)} | Software by Wixfox Technologies  www.wixfox.com  Call +91 85110 83277) Tj ET`);
     const contentStream = streamCommands.join('\n');
     const { blob, sizeKB } = this.buildPdfBlob(contentStream);
     const cleanInvNo = (invoice.invoiceNumber || 'INV').replace(/[^a-zA-Z0-9-_]/g, '_');

@@ -77,7 +77,8 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'inventory',
     'customers',
     'add_customer',
-    'payments'
+    'payments',
+    'tally'
   ],
   godown: [
     'dashboard',
