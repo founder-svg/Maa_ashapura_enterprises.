@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
-import { generateTallyXML, generateTallyCSV, downloadFile } from '../utils/tallyExporter';
+import { generateTallyXML, generateTallyCSV, downloadTallyExcel, downloadFile } from '../utils/tallyExporter';
 import { formatINR } from '../utils/gstCalculator';
 import { Invoice, TallyMapping } from '../types';
 import wixfoxLogo from '../assets/wixfox-logo.png';
@@ -144,7 +144,7 @@ export const TallyCenterView: React.FC = () => {
     return preset === 'all' ? 'AllTime' : `${preset}_${todayStr().replace(/-/g, '')}`;
   };
 
-  const handleExport = (kind: 'xml' | 'csv') => {
+  const handleExport = (kind: 'xml' | 'csv' | 'excel') => {
     setExportError('');
     try {
       if (filteredInvoices.length === 0) {
@@ -156,6 +156,9 @@ export const TallyCenterView: React.FC = () => {
         const xml = generateTallyXML(filteredInvoices, tallyMapping);
         downloadFile(xml, `Maa_Ashapura_Tally_Vouchers_${rangeLabel()}.xml`, 'application/xml;charset=utf-8');
         setExportMsg(`Tally XML downloaded — ${filteredInvoices.length} vouchers (${rangeLabel()}).`);
+      } else if (kind === 'excel') {
+        downloadTallyExcel(filteredInvoices, tallyMapping, rangeLabel());
+        setExportMsg(`Tally Excel (.xlsx) downloaded — ${filteredInvoices.length} vouchers (${rangeLabel()}). Professional bordered layout applied.`);
       } else {
         const csv = '\uFEFF' + generateTallyCSV(filteredInvoices);
         downloadFile(csv, `Maa_Ashapura_Tally_Excel_${rangeLabel()}.csv`, 'text/csv;charset=utf-8');
@@ -253,6 +256,13 @@ export const TallyCenterView: React.FC = () => {
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
             <span>Excel / CSV</span>
+          </button>
+          <button
+            onClick={() => handleExport('excel')}
+            className="flex items-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-lg shadow-emerald-600/30 transition-all active:scale-95"
+          >
+            <Download className="w-4 h-4" />
+            <span>Tally Excel (.xlsx)</span>
           </button>
           <button
             onClick={() => handleExport('xml')}

@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import { Invoice, TallyMapping } from '../types';
 
 export const defaultTallyMapping: TallyMapping = {
@@ -236,12 +237,268 @@ export function generateTallyCSV(invoices: Invoice[]): string {
   return [headers.join(','), ...rows].join('\r\n');
 }
 
+/* ---------------- Professional Tally Excel (.xlsx) Export ---------------- */
+
+const EXCEL_NUM_FMT = '#,##0.00';
+const EXCEL_DATE_FMT = 'dd-mm-yyyy';
+
+const EXCEL_HEADER_STYLE = {
+  fill: { patternType: 'solid', fgColor: { rgb: 'FF1E3A8A' } },
+  font: { bold: true, color: { rgb: 'FFFFFFFF' }, sz: 11 },
+  alignment: { horizontal: 'center', vertical: 'center' },
+  border: {
+    top: { style: 'thin', color: { rgb: 'FF000000' } },
+    bottom: { style: 'thin', color: { rgb: 'FF000000' } },
+    left: { style: 'thin', color: { rgb: 'FF000000' } },
+    right: { style: 'thin', color: { rgb: 'FF000000' } },
+  },
+};
+
+const EXCEL_THIN_BORDER = {
+  top: { style: 'thin', color: { rgb: 'FF000000' } },
+  bottom: { style: 'thin', color: { rgb: 'FF000000' } },
+  left: { style: 'thin', color: { rgb: 'FF000000' } },
+  right: { style: 'thin', color: { rgb: 'FF000000' } },
+};
+
+const setCell = (ws: XLSX.WorkSheet, addr: string): XLSX.CellObject | undefined => {
+  const cell = ws[addr];
+  return cell;
+};
+
+const styleTitleCell = (ws: XLSX.WorkSheet, addr: string, bold = true, fontSize = 12, bg = '1E3A8A') => {
+  const cell = setCell(ws, addr);
+  if (!cell) return;
+  cell.s = {
+    ...EXCEL_HEADER_STYLE,
+    fill: { patternType: 'solid', fgColor: { rgb: bg } },
+    font: { bold, sz: fontSize, color: { rgb: 'FFFFFFFF' } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+    border: EXCEL_THIN_BORDER,
+  };
+};
+
+const styleHeaderRow = (ws: XLSX.WorkSheet, rowIdx: number, colCount: number) => {
+  for (let c = 0; c < colCount; c++) {
+    const cell = setCell(ws, XLSX.utils.encode_cell({ r: rowIdx, c }));
+    if (cell) cell.s = { ...EXCEL_HEADER_STYLE };
+  }
+};
+
+const styleDataRow = (
+  ws: XLSX.WorkSheet,
+  rowIdx: number,
+  colCount: number,
+  isHeader: boolean,
+  moneyCols: number[] = [],
+  dateCols: number[] = [],
+) => {
+  for (let c = 0; c < colCount; c++) {
+    const cell = setCell(ws, XLSX.utils.encode_cell({ r: rowIdx, c }));
+    if (!cell) continue;
+    const style: Record<string, unknown> = { border: EXCEL_THIN_BORDER };
+    if (isHeader) {
+      style.fill = EXCEL_HEADER_STYLE.fill;
+      style.font = EXCEL_HEADER_STYLE.font;
+      style.alignment = EXCEL_HEADER_STYLE.alignment;
+    } else if (moneyCols.includes(c)) {
+      style.alignment = { horizontal: 'right', vertical: 'center' };
+      cell.z = EXCEL_NUM_FMT;
+    } else if (dateCols.includes(c)) {
+      cell.z = EXCEL_DATE_FMT;
+      style.alignment = { horizontal: 'center', vertical: 'center' };
+    } else {
+      style.alignment = { horizontal: 'left', vertical: 'center' };
+    }
+    cell.s = style;
+  }
+};
+
+/**
+ * Generate a professional Tally Excel workbook (.xlsx) with:
+ *  - "Tally Summary" sheet (GST totals for the selected range)
+ *  - "Tally Vouchers" sheet (detailed voucher + item wise rows with borders)
+ */
+export function generateTallyExcel(
+  invoices: Invoice[],
+  mapping: TallyMapping = defaultTallyMapping,
+  rangeLabel = 'All Time',
+): XLSX.WorkBook {
+  const wb = XLSX.utils.book_new();
+  const list = invoices || [];
+
+  const totals = list.reduce(
+    (acc, i) => ({
+      taxable: acc.taxable + (Number(i.taxableTotal) || 0),
+      cgst: acc.cgst + (Number(i.cgstTotal) || 0),
+      sgst: acc.sgst + (Number(i.sgstTotal) || 0),
+      igst: acc.igst + (Number(i.igstTotal) || 0),
+      roundOff: acc.roundOff + (Number(i.roundOff) || 0),
+      grand: acc.grand + (Number(i.grandTotal) || 0),
+    }),
+    { taxable: 0, cgst: 0, sgst: 0, igst: 0, roundOff: 0, grand: 0 },
+  );
+
+  /* ---------------- Sheet 1: Tally Summary ---------------- */
+  const summaryRows: (string | number)[][] = [
+    ['Maa Ashapura Enterprise', 'Tally Summary'],
+    ['Tally Range', txt(rangeLabel, 'All Time')],
+    [],
+    ['Metric', 'Amount (INR)'],
+    ['Vouchers', list.length],
+    ['Taxable Total', totals.taxable],
+    ['CGST Payable', totals.cgst],
+    ['SGST Payable', totals.sgst],
+    ['IGST Payable', totals.igst],
+    ['Round Off', totals.roundOff],
+    ['Grand Total', totals.grand],
+  ];
+  const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+
+  const summaryLastRow = summaryRows.length - 1;
+  const summaryRef = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: summaryLastRow, c: 1 } });
+  summarySheet['!ref'] = summaryRef;
+  summarySheet['!cols'] = [{ wch: 34 }, { wch: 18 }];
+  summarySheet['!freezePane'] = 'A5';
+  summarySheet['!autofilter'] = { ref: summaryRef };
+
+  styleTitleCell(summarySheet, XLSX.utils.encode_cell({ r: 0, c: 0 }), true, 13);
+  styleTitleCell(summarySheet, XLSX.utils.encode_cell({ r: 0, c: 1 }), true, 13);
+  styleTitleCell(summarySheet, XLSX.utils.encode_cell({ r: 1, c: 0 }), false, 11);
+  styleTitleCell(summarySheet, XLSX.utils.encode_cell({ r: 1, c: 1 }), false, 11);
+  styleHeaderRow(summarySheet, 3, 2);
+  styleDataRow(summarySheet, 3, 2, true);
+
+  for (let r = 4; r <= summaryLastRow; r++) {
+    const row = summarySheet[XLSX.utils.encode_cell({ r, c: 0 })];
+    const rowAmt = summarySheet[XLSX.utils.encode_cell({ r, c: 1 })];
+    const metric = txt(row?.v);
+    const value = rowAmt?.v;
+    if (!metric) continue;
+    for (let c = 0; c < 2; c++) {
+      const cell = setCell(summarySheet, XLSX.utils.encode_cell({ r, c }));
+      if (!cell) break;
+      if (typeof value === 'number' && c === 1) {
+        cell.t = 'n';
+        cell.v = value;
+        cell.z = EXCEL_NUM_FMT;
+        cell.s = { border: EXCEL_THIN_BORDER, alignment: { horizontal: 'right', vertical: 'center' } };
+      } else {
+        cell.t = 's';
+        cell.v = String(row.v);
+        cell.s = { border: EXCEL_THIN_BORDER, alignment: { horizontal: 'left', vertical: 'center' } };
+      }
+    }
+  }
+
+  XLSX.utils.book_append_sheet(wb, summarySheet, 'Tally Summary');
+
+  /* ---------------- Sheet 2: Tally Voucher Details ---------------- */
+  const vHeaders = [
+    'Voucher No',
+    'Voucher Date',
+    'Party Name',
+    'Party GSTIN',
+    'Place Of Supply',
+    'Payment Mode',
+    'Item Name',
+    'HSN Code',
+    'Qty',
+    'Rate',
+    'Taxable',
+    'CGST',
+    'SGST',
+    'IGST',
+    'Round Off',
+    'Grand Total',
+    'Status',
+  ];
+
+  const vRows: (string | number)[][] = [];
+  list.forEach((inv) => {
+    const items = Array.isArray(inv.items) && inv.items.length > 0 ? inv.items : [null];
+    items.forEach((item, idx) => {
+      const line = item || ({} as Invoice['items'][number]);
+      vRows.push([
+        idx === 0 ? inv.invoiceNumber : `${inv.invoiceNumber} - Item ${idx + 1}`,
+        inv.date,
+        inv.customerName,
+        inv.customerGstin || 'URP',
+        inv.placeOfSupply,
+        inv.paymentMode,
+        item ? item.productName : 'LPG Cylinder',
+        item ? item.hsnCode || '27111900' : '27111900',
+        item ? Number(item.quantity) || 0 : 1,
+        item ? Number(item.rate) || 0 : 0,
+        item ? Number(item.taxableAmount) || 0 : Number(inv.taxableTotal) || 0,
+        item ? Number(item.cgstAmount) || 0 : Number(inv.cgstTotal) || 0,
+        item ? Number(item.sgstAmount) || 0 : Number(inv.sgstTotal) || 0,
+        item ? Number(item.igstAmount) || 0 : Number(inv.igstTotal) || 0,
+        idx === 0 ? Number(inv.roundOff) || 0 : 0,
+        idx === 0 ? Number(inv.grandTotal) || 0 : 0,
+        inv.status,
+      ]);
+    });
+  });
+
+  const voucherSheet = XLSX.utils.aoa_to_sheet([vHeaders, ...vRows]);
+  const lastRow = vRows.length; // data starts at row 1 (0-based) -> header at 0, data from 1
+  voucherSheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: vHeaders.length - 1 } });
+  voucherSheet['!cols'] = [
+    { wch: 18 }, { wch: 12 }, { wch: 26 }, { wch: 14 }, { wch: 14 }, { wch: 12 },
+    { wch: 20 }, { wch: 12 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 12 },
+    { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 10 },
+  ];
+  voucherSheet['!freezePane'] = 'A2';
+  voucherSheet['!autofilter'] = { ref: voucherSheet['!ref'] };
+
+  styleHeaderRow(voucherSheet, 0, vHeaders.length);
+  styleDataRow(voucherSheet, 0, vHeaders.length, true, [], [1]);
+
+  const moneyCols = [10, 11, 12, 13, 14, 15];
+  vRows.forEach((row, r) => {
+    const rowIdx = r + 1;
+    for (let c = 0; c < row.length; c++) {
+      const cell = setCell(voucherSheet, XLSX.utils.encode_cell({ r: rowIdx, c }));
+      if (!cell) continue;
+      if (typeof row[c] === 'number') {
+        cell.t = 'n';
+        cell.v = row[c];
+        if (moneyCols.includes(c) || c === 8 || c === 9) cell.z = EXCEL_NUM_FMT;
+      } else {
+        cell.t = 's';
+        cell.v = String(row[c]);
+      }
+    }
+    styleDataRow(voucherSheet, rowIdx, row.length, false, moneyCols, [1]);
+  });
+
+  XLSX.utils.book_append_sheet(wb, voucherSheet, 'Tally Vouchers');
+
+  return wb;
+}
+
+/**
+ * Download Tally Excel workbook as a professional .xlsx file.
+ */
+export function downloadTallyExcel(
+  invoices: Invoice[],
+  mapping: TallyMapping = defaultTallyMapping,
+  rangeLabel = 'All Time',
+): void {
+  const wb = generateTallyExcel(invoices, mapping, rangeLabel);
+  const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([excelBuffer as ArrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerBrowserDownload(blob, `Maa_Ashapura_Tally_Excel_${txt(rangeLabel, 'AllTime').replace(/[^a-zA-Z0-9]/g, '_')}.xlsx`);
+}
+
 /**
  * Download helper with a fallback so the Tally export buttons always produce a file.
  */
-export function downloadFile(content: string, fileName: string, mimeType: string = 'text/xml') {
+const triggerBrowserDownload = (blob: Blob, fileName: string) => {
   try {
-    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -254,6 +511,24 @@ export function downloadFile(content: string, fileName: string, mimeType: string
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch {
     /* Last-resort fallback for browsers that block blob downloads. */
+    const reader = new FileReader();
+    reader.readAsDataURL(blob);
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result === 'string') {
+        const dataUrl = result;
+        const win = window.open(dataUrl, '_blank');
+        if (!win) throw new Error('Browser blocked the download. Please enable downloads for this site.');
+      }
+    };
+  }
+};
+
+export function downloadFile(content: string, fileName: string, mimeType: string = 'text/xml') {
+  try {
+    const blob = new Blob([content], { type: mimeType });
+    triggerBrowserDownload(blob, fileName);
+  } catch {
     const dataUrl = `data:${mimeType},${encodeURIComponent(content)}`;
     const win = window.open(dataUrl, '_blank');
     if (!win) throw new Error('Browser blocked the download. Please enable downloads for this site.');
