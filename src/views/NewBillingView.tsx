@@ -422,8 +422,13 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     : (paymentMode === 'Credit' ? 0 : roundedGrandTotal);
   const amountDue = Math.max(0, roundedGrandTotal - amountPaidNumber);
 
-  // Generate new Invoice Number
-  const nextSeq = invoices.length + 143;
+  // Generate new Invoice Number: next after the highest existing sequence (fresh go-live starts at 00001)
+  const maxExistingSeq = invoices.reduce((max, inv) => {
+    const m = (inv.invoiceNumber || '').match(/(\d+)\s*$/);
+    const n = m ? parseInt(m[1], 10) : 0;
+    return Number.isFinite(n) ? Math.max(max, n) : max;
+  }, 0);
+  const nextSeq = maxExistingSeq > 0 ? maxExistingSeq + 1 : invoices.length + 1;
   const newInvoiceNumber = `MAE/2026-27/${String(nextSeq).padStart(5, '0')}`;
 
   const handleGenerateInvoice = () => {

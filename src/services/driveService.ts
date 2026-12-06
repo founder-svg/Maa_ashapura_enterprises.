@@ -1,6 +1,7 @@
 import { DriveFileRecord, DriveId, DriveTierConfig, Invoice, TallyMapping } from '../types';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 import { githubDbService } from './githubDbService';
+import { googleDriveService } from './googleDriveService';
 
 const DRIVE_CONFIG_KEY = 'mae_multi_drives_config';
 const DRIVE_CHAIN_STATE_KEY = 'mae_drive_chain_states';
@@ -317,7 +318,17 @@ export const driveService = {
     let commitSha: string | undefined;
     let provider: DriveFileRecord['drive_provider'] = 'local_drive';
 
-    if (githubDbService.isWriteEnabled()) {
+    // Preferred: real Google Drive (when the owner has connected it)
+    if (googleDriveService.isConfigured() && googleDriveService.isConnected()) {
+      const gdRes = await googleDriveService.uploadFile(fileName, blob, 'application/pdf');
+      if (gdRes.ok) {
+        provider = 'google_drive';
+        webLink = gdRes.webViewLink || webLink;
+        commitSha = gdRes.fileId;
+      }
+    }
+
+    if (provider !== 'google_drive' && githubDbService.isWriteEnabled()) {
       const ghRes = await githubDbService.archiveBlobToGitHub(
         `archive/invoices/${fileName}`,
         blob,

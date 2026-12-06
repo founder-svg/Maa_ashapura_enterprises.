@@ -72,6 +72,51 @@ function saveAndBroadcast<T>(key: string, value: T): void {
   } catch {}
 }
 
+/**
+ * PHASE 1 GO-LIVE FACTORY RESET (runs exactly once, on first load after deploy):
+ * clears all demo/test business data, keeps the agency profile, the product
+ * catalog (opening stock) and all cloud backend connection keys
+ * (GitHub DB / Supabase tokens), then writes a clean empty go-live state so
+ * the app starts fresh for the client (first invoice = MAE/2026-27/00001).
+ */
+const FACTORY_EPOCH_KEY = 'mae_factory_epoch';
+const FACTORY_EPOCH = 'phase1-golive-2026-12-06-v1';
+
+function applyPhase1FactoryResetIfNeeded(): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (localStorage.getItem(FACTORY_EPOCH_KEY) === FACTORY_EPOCH) return;
+
+    let preservedAgency: AgencyProfile | null = null;
+    try {
+      const rawAgency = localStorage.getItem(STORAGE_KEYS.AGENCY);
+      if (rawAgency) preservedAgency = JSON.parse(rawAgency) as AgencyProfile;
+    } catch {}
+
+    Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
+    const write = (key: string, value: unknown) => localStorage.setItem(key, JSON.stringify(value));
+
+    write(STORAGE_KEYS.AGENCY, preservedAgency || initialAgencyProfile);
+    write(STORAGE_KEYS.CUSTOMERS, []);
+    write(STORAGE_KEYS.PRODUCTS, initialProducts);
+    write(STORAGE_KEYS.INVOICES, []);
+    write(STORAGE_KEYS.BOOKINGS, []);
+    write(STORAGE_KEYS.DELIVERIES, []);
+    write(STORAGE_KEYS.MOVEMENTS, []);
+    write(STORAGE_KEYS.RECEIPTS, []);
+    write(STORAGE_KEYS.EXPENSES, []);
+    write(STORAGE_KEYS.SALES_TEAM, []);
+    write(STORAGE_KEYS.SALES_VISITS, []);
+    write(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping);
+    write(STORAGE_KEYS.DRIVE_FILES, []);
+    write(STORAGE_KEYS.AUDIT_LOGS, []);
+
+    localStorage.setItem(FACTORY_EPOCH_KEY, FACTORY_EPOCH);
+  } catch {}
+}
+
+applyPhase1FactoryResetIfNeeded();
+
 export function useLPGStore() {
   const [agency, setAgencyState] = useState<AgencyProfile>(() => getStored(STORAGE_KEYS.AGENCY, initialAgencyProfile));
   const [customers, setCustomers] = useState<Customer[]>(() => getStored(STORAGE_KEYS.CUSTOMERS, initialCustomers));

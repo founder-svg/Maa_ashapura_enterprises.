@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { driveService } from '../services/driveService';
+import { googleDriveService } from '../services/googleDriveService';
 import { disasterRecovery, MasterVaultPayload } from '../utils/disasterRecovery';
 import { DriveFileRecord, DriveId } from '../types';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
@@ -65,6 +66,10 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   const [searchTerm, setSearchTerm] = useState('');
   const [chainHierarchy, setChainHierarchy] = useState(() => driveService.getChainHierarchy());
   const [gasUrl, setGasUrlState] = useState(() => driveService.getGasEmailUrl());
+  const [gClientId, setGClientId] = useState(() => googleDriveService.getClientId());
+  const [gConnected, setGConnected] = useState(() => googleDriveService.isConnected());
+  const [gFolderId, setGFolderId] = useState(() => googleDriveService.getFolderId());
+  const [gBusy, setGBusy] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string>('');
   const [showAddDocModal, setShowAddDocModal] = useState(false);
   const [newDocTitle, setNewDocTitle] = useState('');
@@ -250,6 +255,87 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     setBannerMsg(`Downloaded Complete ZIP Disaster Recovery Archive (All CSVs + JSON): ${file}`);
   };
 
+  /* ---------- Real Google Drive (OAuth) ---------- */
+  const handleSaveGoogleClientId = () => {
+    googleDriveService.setClientId(gClientId);
+    setGConnected(false);
+    setBannerMsg('Google Drive Client ID saved. Now click "Connect Google Drive" and sign in with the agency Google account.');
+  };
+
+  const handleConnectGoogleDrive = async () => {
+    setGBusy(true);
+    try {
+      googleDriveService.setClientId(gClientId);
+      const token = await googleDriveService.requestAccessToken(true);
+      const folderId = await googleDriveService.ensureFolder(token);
+      setGConnected(true);
+      setGFolderId(folderId);
+      setBannerMsg(`Google Drive connected! Folder "${googleDriveService.getFolderName()}" is ready in your Google Drive.`);
+    } catch (e) {
+      setBannerMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGBusy(false);
+    }
+  };
+
+  const handleUploadBackupToGoogleDrive = async () => {
+    setGBusy(true);
+    try {
+      const payload = disasterRecovery.compileVault({
+        agency,
+        customers,
+        products,
+        invoices,
+        bookings,
+        deliveries,
+        movements,
+        receipts,
+        expenses,
+        salesTeam,
+        salesVisits,
+        auditLogs,
+        driveFiles,
+        tallyMapping
+      });
+      const res = await googleDriveService.uploadBackupJson(payload);
+      if (res.ok) {
+        setGConnected(true);
+        setGFolderId(googleDriveService.getFolderId());
+        if (res.fileId) {
+          addDriveFile({
+            id: `df-${Date.now()}`,
+            title: `Google Drive Backup (${new Date().toISOString().split('T')[0]})`,
+            file_name: res.fileName || 'MaaAshapura_Backup.json',
+            folder_category: 'Backups',
+            drive_id: chainHierarchy.primaryDriveId || 'drive_a',
+            drive_provider: 'google_drive',
+            file_size_kb: Math.max(1, Math.round(JSON.stringify(payload).length / 102.4) / 10),
+            uploaded_by: agency.proprietor || 'Bharatbhai Patel',
+            uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
+            is_deleted: false,
+            entity_type: 'backup',
+            entity_id: res.fileId,
+            web_view_link: res.webViewLink
+          });
+        }
+        setBannerMsg(`Full backup uploaded to Google Drive: ${res.fileName}${res.webViewLink ? ` — ${res.webViewLink}` : ''}`);
+      } else {
+        setBannerMsg(res.error || 'Google Drive backup upload failed.');
+      }
+    } catch (e) {
+      setBannerMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGBusy(false);
+    }
+  };
+
+  const handleDisconnectGoogleDrive = () => {
+    googleDriveService.disconnect();
+    setGConnected(false);
+    setGFolderId('');
+    setBannerMsg('Google Drive disconnected from this browser session. Your files in Google Drive are untouched.');
+  };
+
   const handleRestoreUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -335,6 +421,87 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
           </button>
         </div>
       )}
+
+      {/* Google Drive — real cloud storage (OAuth) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="font-black text-slate-900 text-sm flex items-center gap-2">
+              <HardDrive className="w-4 h-4 text-emerald-600" />
+              Google Drive Storage
+              <span
+                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                  gConnected
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : googleDriveService.isConfigured()
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {gConnected ? 'Connected' : googleDriveService.isConfigured() ? 'Client ID Saved' : 'Not Connected'}
+              </span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-1 max-w-2xl">
+              Real Google Drive backup for this agency. One-time setup: create a Google Cloud project → enable
+              Drive API → create OAuth Web Client ID with this site as authorized origin → paste it below →
+              Connect. Backups and invoice PDFs are uploaded to the folder{' '}
+              <strong className="text-slate-700">“{googleDriveService.getFolderName()}”</strong> in the agency Google account.
+              Until connected, data safely uses the GitHub DB + local drives.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col lg:flex-row gap-2.5">
+          <input
+            type="text"
+            value={gClientId}
+            onChange={e => setGClientId(e.target.value)}
+            placeholder="Google OAuth Client ID (e.g. 123456789012-abcdefghijklmnopqrstuvwxyz123456.apps.googleusercontent.com)"
+            className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSaveGoogleClientId}
+              className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            >
+              Save Client ID
+            </button>
+            <button
+              type="button"
+              disabled={gBusy}
+              onClick={handleConnectGoogleDrive}
+              className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            >
+              {gBusy ? 'Connecting…' : 'Connect Google Drive'}
+            </button>
+            <button
+              type="button"
+              disabled={gBusy}
+              onClick={handleUploadBackupToGoogleDrive}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>Backup Full Data to Google Drive</span>
+            </button>
+            {gConnected && (
+              <button
+                type="button"
+                onClick={handleDisconnectGoogleDrive}
+                className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+        </div>
+
+        {gFolderId && (
+          <p className="text-[11px] text-slate-500 font-mono">
+            Google Drive folder ID: <span className="text-slate-700 font-semibold">{gFolderId}</span>
+          </p>
+        )}
+      </div>
 
       {/* Critical All-Drives-Full Alarm */}
       {chainHierarchy.allDrivesFull && (
