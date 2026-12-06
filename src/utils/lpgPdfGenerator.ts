@@ -183,25 +183,40 @@ class LpgPdfGenerator {
     // Notes & Bank Details Block (Left)
     const summaryBoxY = Math.max(currentY - 15, 340);
     
-    // Left Box: Bank & Terms Details
+    // Left Box: Bank & Terms Details (optional per bill)
+    const showBank = invoice.showBankDetails !== false;
+    const bank = {
+      accountName: invoice.bankDetails?.accountName || agencyName,
+      bankName: invoice.bankDetails?.bankName || agency?.bankName || 'HDFC Bank Ltd., Anjar Branch',
+      accountNo: invoice.bankDetails?.accountNo || agency?.bankAccountNo || '50200084920145',
+      ifsc: invoice.bankDetails?.ifsc || agency?.bankIfsc || 'HDFC0001842',
+      upiId: invoice.bankDetails?.upiId || agency?.upiId || '7801921514@okbizaxis',
+    };
+
     streamCommands.push(`${lightBg} rg`);
     streamCommands.push(`40 ${summaryBoxY - 155} 270 155 re f`);
     streamCommands.push(`${borderColor} RG 0.8 w`);
     streamCommands.push(`40 ${summaryBoxY - 155} 270 155 re S`);
 
     streamCommands.push(`0 0 0 rg`);
-    streamCommands.push(`BT /F2 8 Tf 48 ${summaryBoxY - 18} Td (BANK & PAYMENT SETTLEMENT DETAILS:) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 34} Td (Bank: ${this.escapePdfText(agency?.bankName || 'HDFC Bank Ltd., Anjar Branch')}) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 48} Td (A/C Name: ${this.escapePdfText(agencyName)}) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 62} Td (A/C No: ${this.escapePdfText(agency?.bankAccountNo || '50200084920145')} | IFSC: ${this.escapePdfText(agency?.bankIfsc || 'HDFC0001842')}) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 76} Td (UPI Payment ID: ${this.escapePdfText(agency?.upiId || '7801921514@okbizaxis')}) Tj ET`);
+    if (showBank) {
+      streamCommands.push(`BT /F2 8 Tf 48 ${summaryBoxY - 18} Td (BANK & PAYMENT SETTLEMENT DETAILS:) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 34} Td (Bank: ${this.escapePdfText(bank.bankName)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 48} Td (A/C Name: ${this.escapePdfText(bank.accountName)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 62} Td (A/C No: ${this.escapePdfText(bank.accountNo)} | IFSC: ${this.escapePdfText(bank.ifsc)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 76} Td (UPI Payment ID: ${this.escapePdfText(bank.upiId)}) Tj ET`);
+    } else {
+      streamCommands.push(`BT /F2 8 Tf 48 ${summaryBoxY - 18} Td (PAYMENT NOTE:) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 36} Td (Bank details not shown on this bill as per billing selection.) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 50} Td (For payment details, please contact the agency directly.) Tj ET`);
+    }
 
     // Terms
-    streamCommands.push(`BT /F2 7.5 Tf 48 ${summaryBoxY - 102} Td (Terms & Conditions:) Tj ET`);
-    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - 116} Td (1. Check cylinder seal & weight at delivery.) Tj ET`);
-    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - 129} Td (2. Goods once sold will not be taken back without inspection.) Tj ET`);
-    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - 142} Td (3. Subject to Anjar / Gandhidham jurisdiction only.) Tj ET`);
-
+    const termsY = showBank ? 102 : 86;
+    streamCommands.push(`BT /F2 7.5 Tf 48 ${summaryBoxY - termsY} Td (Terms & Conditions:) Tj ET`);
+    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - termsY - 14} Td (1. Check cylinder seal & weight at delivery.) Tj ET`);
+    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - termsY - 27} Td (2. Goods once sold will not be taken back without inspection.) Tj ET`);
+    streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - termsY - 40} Td (3. Subject to Anjar / Gandhidham jurisdiction only.) Tj ET`);
     // Right Box: Tax Computation & Totals
     streamCommands.push(`1 1 1 rg`);
     streamCommands.push(`320 ${summaryBoxY - 155} 235 155 re f`);
@@ -247,19 +262,32 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F2 8.5 Tf 328 ${summaryBoxY - 144} Td (Balance Outstanding Due:) Tj ET`);
     streamCommands.push(`BT /F2 9.5 Tf 485 ${summaryBoxY - 144} Td (Rs. ${Number(invoice.amountDue).toFixed(2)}) Tj ET`);
 
-    // Signatures & Wixfox Branding
+    // Signatures
     const bottomY = summaryBoxY - 180;
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F1 7.5 Tf 45 ${bottomY} Td (Customer Signature / Acknowledgement) Tj ET`);
-    streamCommands.push(`BT /F2 8 Tf 380 ${bottomY} Td (For, MAA ASHAPURA ENTERPRISE) Tj ET`);
+    streamCommands.push(`BT /F2 8 Tf 380 ${bottomY} Td (For, ${this.escapePdfText(agencyName)}) Tj ET`);
     streamCommands.push(`BT /F1 7.5 Tf 410 ${bottomY - 25} Td (Authorised Signatory) Tj ET`);
+
+    // Wixfox Branding (prominent, sales-friendly)
+    streamCommands.push(`0.99 0.95 0.88 rg`);
+    streamCommands.push(`40 ${bottomY - 62} 515 28 re f`);
+    streamCommands.push(`0.85 0.55 0.10 RG 0.8 w`);
+    streamCommands.push(`40 ${bottomY - 62} 515 28 re S`);
+    streamCommands.push(`0.12 0.23 0.54 rg`);
+    streamCommands.push(`BT /F2 8.5 Tf 52 ${bottomY - 45} Td (Wixfox Technologies) Tj ET`);
+    streamCommands.push(`0.10 0.10 0.10 rg`);
+    streamCommands.push(`BT /F1 7 Tf 145 ${bottomY - 45} Td (|  Billing and CRM Software for Growing Businesses) Tj ET`);
+    streamCommands.push(`0.85 0.45 0.05 rg`);
+    streamCommands.push(`BT /F2 8 Tf 400 ${bottomY - 45} Td (www.wixfox.com) Tj ET`);
+    streamCommands.push(`0.35 0.35 0.35 rg`);
+    streamCommands.push(`BT /F1 6.5 Tf 52 ${bottomY - 56} Td (Want a custom billing/CRM system like this? Contact Wixfox to grow sales and leads.) Tj ET`);
 
     // Bottom Footer Strip
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`0 0 595.28 22 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F1 7.5 Tf 75 7 Td (This is a Computer Generated GST Tax Invoice - Maa Ashapura Enterprise (Authorized Go Gas Dealer, Anjar)) Tj ET`);
-
+    streamCommands.push(`BT /F1 7.2 Tf 45 7 Td (Computer Generated GST Tax Invoice - ${this.escapePdfText(agencyName)} | Software by Wixfox Technologies  www.wixfox.com) Tj ET`);
     const contentStream = streamCommands.join('\n');
     const { blob, sizeKB } = this.buildPdfBlob(contentStream);
     const cleanInvNo = (invoice.invoiceNumber || 'INV').replace(/[^a-zA-Z0-9-_]/g, '_');

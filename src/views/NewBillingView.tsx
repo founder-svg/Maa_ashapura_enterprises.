@@ -188,6 +188,31 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   // Payment amount
   const [amountPaidCustom, setAmountPaidCustom] = useState<string>('');
 
+  // Bank details on bill (optional) - default ON (saved details), user can hide or edit manually
+  const [showBankDetailsOnBill, setShowBankDetailsOnBill] = useState<boolean>(true);
+  const [bankMode, setBankMode] = useState<'saved' | 'manual'>('saved');
+  const [bankAccountName, setBankAccountName] = useState<string>('');
+  const [bankName, setBankName] = useState<string>('');
+  const [bankAccountNo, setBankAccountNo] = useState<string>('');
+  const [bankIfsc, setBankIfsc] = useState<string>('');
+  const [bankUpiId, setBankUpiId] = useState<string>('');
+
+  const applySavedBankDetails = () => {
+    setBankAccountName(agency.name || '');
+    setBankName(agency.bankName || '');
+    setBankAccountNo(agency.bankAccountNo || '');
+    setBankIfsc(agency.bankIfsc || '');
+    setBankUpiId(agency.upiId || '');
+    setBankMode('saved');
+  };
+
+  useEffect(() => {
+    if (showBankDetailsOnBill && !bankName && !bankAccountNo && !bankIfsc) {
+      applySavedBankDetails();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showBankDetailsOnBill]);
+
   // Helper to recalculate all rows cleanly when GST toggle or Supply Type changes
   const recalculateAllRows = (rows: InvoiceItem[], gstEnabled: boolean, interState: boolean): InvoiceItem[] =>
     rows.map(row => {
@@ -450,7 +475,15 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
       status: amountDue <= 0 ? 'Paid' : (amountPaidNumber > 0 ? 'Partially Paid' : 'Unpaid'),
       emptyReturnedTotal: emptyBottlesCollected,
       createdBy: 'Billing Operator (Harish)',
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      showBankDetails: showBankDetailsOnBill,
+      bankDetails: showBankDetailsOnBill ? {
+        accountName: (bankAccountName || agency.name || '').trim(),
+        bankName: bankName.trim(),
+        accountNo: bankAccountNo.trim(),
+        ifsc: bankIfsc.trim(),
+        upiId: bankUpiId.trim() || undefined,
+      } : undefined,
     };
 
     addInvoice(newInv);
@@ -917,6 +950,88 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
               <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200/70">
                 Tracked internally in CRM Ledger &amp; Receipts only (not shown on customer bill).
               </p>
+            </div>
+
+            {/* Bank Details Option (shown at bottom of bill) */}
+            <div className="pt-3 border-t border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700">Bank Details on Bill (Bottom Section)</label>
+                  <p className="text-[10px] text-slate-500">Choose whether to show bank/UPI payment details on the generated bill.</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => { setShowBankDetailsOnBill(true); if (!bankName && !bankAccountNo) applySavedBankDetails(); }}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${showBankDetailsOnBill ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBankDetailsOnBill(false)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${!showBankDetailsOnBill ? 'bg-slate-700 text-white border-slate-700' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+
+              {showBankDetailsOnBill && (
+                <div className="bg-blue-50/60 border border-blue-200 rounded-xl p-3 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-700">Bank details source:</span>
+                    <button
+                      type="button"
+                      onClick={applySavedBankDetails}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${bankMode === 'saved' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-blue-50'}`}
+                    >
+                      Use Saved Bank Details
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBankMode('manual')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${bankMode === 'manual' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'}`}
+                    >
+                      Manual Entry
+                    </button>
+                  </div>
+
+                  {bankMode === 'saved' && (
+                    <div className="text-[11px] text-slate-700 bg-white/80 border border-blue-100 rounded-lg p-2.5">
+                      <p className="font-bold text-blue-900 mb-1">Saved details (from Agency Settings):</p>
+                      <p><span className="text-slate-500">Bank:</span> <span className="font-semibold">{agency.bankName}</span></p>
+                      <p><span className="text-slate-500">A/C Name:</span> <span className="font-semibold">{agency.name}</span></p>
+                      <p><span className="text-slate-500">A/C No:</span> <span className="font-semibold font-mono">{agency.bankAccountNo}</span> &nbsp; <span className="text-slate-500">IFSC:</span> <span className="font-semibold font-mono">{agency.bankIfsc}</span></p>
+                      <p><span className="text-slate-500">UPI:</span> <span className="font-semibold font-mono">{agency.upiId}</span></p>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Account Name</label>
+                      <input type="text" value={bankAccountName} onChange={e => { setBankAccountName(e.target.value); setBankMode('manual'); }} placeholder="Account holder name" className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-900 outline-none focus:border-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Bank Name</label>
+                      <input type="text" value={bankName} onChange={e => { setBankName(e.target.value); setBankMode('manual'); }} placeholder="Bank name" className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-900 outline-none focus:border-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Account Number</label>
+                      <input type="text" value={bankAccountNo} onChange={e => { setBankAccountNo(e.target.value); setBankMode('manual'); }} placeholder="Account number" className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-900 font-mono outline-none focus:border-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">IFSC Code</label>
+                      <input type="text" value={bankIfsc} onChange={e => { setBankIfsc(e.target.value); setBankMode('manual'); }} placeholder="IFSC" className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-900 font-mono uppercase outline-none focus:border-blue-500" />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold text-slate-600 mb-1">UPI ID (optional)</label>
+                      <input type="text" value={bankUpiId} onChange={e => { setBankUpiId(e.target.value); setBankMode('manual'); }} placeholder="e.g. business@upi" className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-900 font-mono outline-none focus:border-blue-500" />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-500">These details will appear at the bottom of the invoice/PDF. You can edit them manually for this bill.</p>
+                </div>
+              )}
             </div>
           </div>
         </div>

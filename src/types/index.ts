@@ -75,6 +75,14 @@ export interface InvoiceItem {
 export type InvoiceStatus = 'Draft' | 'Paid' | 'Partially Paid' | 'Unpaid' | 'Cancelled';
 export type InvoiceType = 'GST Tax Invoice' | 'Cash Memo' | 'Delivery Challan' | 'Credit Note';
 
+export interface InvoiceBankDetails {
+  accountName: string;
+  bankName: string;
+  accountNo: string;
+  ifsc: string;
+  upiId?: string;
+}
+
 export interface Invoice {
   id: string;
   invoiceNumber: string; // e.g. MAE/2026-27/00142
@@ -108,6 +116,8 @@ export interface Invoice {
   emptyReturnedTotal: number;
   createdBy: string;
   createdAt: string;
+  showBankDetails?: boolean;
+  bankDetails?: InvoiceBankDetails;
 }
 
 export interface Booking {

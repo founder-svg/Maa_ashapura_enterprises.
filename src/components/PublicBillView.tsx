@@ -13,6 +13,7 @@ import { Invoice, AgencyProfile } from '../types';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 import { formatINR } from '../utils/gstCalculator';
 import logoCylinders from '../assets/logo-cylinders.png';
+import wixfoxLogo from '../assets/wixfox-logo.png';
 
 interface PublicBillViewProps {
   invoice: Invoice;
@@ -227,12 +228,14 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
               <p className="font-bold text-slate-900 italic mt-0.5">{invoice.amountInWords}</p>
             </div>
 
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1">
-              <p className="font-bold text-slate-700">Bank Settlement Details:</p>
-              <p>Bank: <strong>{agency.bankName}</strong> | City: <strong>{agency.city}</strong></p>
-              <p>Account No: <strong className="font-mono">{agency.bankAccountNo}</strong> | IFSC: <strong className="font-mono">{agency.bankIfsc}</strong></p>
-              <p>UPI ID: <strong className="font-mono text-blue-800">{agency.upiId}</strong></p>
-            </div>
+            {(invoice.showBankDetails !== false) && (
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1">
+                <p className="font-bold text-slate-700">Bank Settlement Details:</p>
+                <p>Bank: <strong>{invoice.bankDetails?.bankName || agency.bankName}</strong> | A/C Name: <strong>{invoice.bankDetails?.accountName || agency.name}</strong></p>
+                <p>Account No: <strong className="font-mono">{invoice.bankDetails?.accountNo || agency.bankAccountNo}</strong> | IFSC: <strong className="font-mono">{invoice.bankDetails?.ifsc || agency.bankIfsc}</strong></p>
+                <p>UPI ID: <strong className="font-mono text-blue-800">{invoice.bankDetails?.upiId || agency.upiId}</strong></p>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5 text-xs">
@@ -293,6 +296,26 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
             <div className="h-10"></div>
             <p className="border-t border-slate-300 pt-1 font-semibold">Authorized Signatory</p>
           </div>
+        </div>
+
+        {/* Wixfox Branding */}
+        <div className="mt-5 pt-3 border-t-2 border-amber-200">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-gradient-to-r from-[#fff8ee] via-[#fffaf3] to-[#f3f8ff] border border-amber-200 rounded-xl px-4 py-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white border border-amber-200 shadow-sm flex items-center justify-center shrink-0">
+                <img src={wixfoxLogo} alt="Wixfox Technologies" className="w-7 h-7 object-contain" />
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.18em] font-bold text-amber-700">Software &amp; Digital Growth Partner</p>
+                <p className="text-sm sm:text-[15px] font-extrabold text-slate-900 leading-tight">Built by <span className="text-[#d97706]">Wixfox</span> <span className="text-[#1e3a8a]">Technologies</span></p>
+                <p className="text-[10px] sm:text-[11px] text-slate-600 mt-0.5">Need a custom billing/CRM system like this? Grow your business with Wixfox.</p>
+              </div>
+            </div>
+            <a href="https://www.wixfox.com" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1e3a8a] text-white text-[11px] font-bold shadow-sm hover:bg-[#172f6f] transition-colors whitespace-nowrap">
+              www.wixfox.com <span className="text-amber-300">↗</span>
+            </a>
+          </div>
+          <p className="mt-3 text-center text-[9px] text-slate-400">Secure online bill portal • Powered by Wixfox</p>
         </div>
       </div>
     </div>

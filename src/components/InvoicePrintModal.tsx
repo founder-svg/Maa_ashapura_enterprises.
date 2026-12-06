@@ -306,16 +306,15 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
             {/* Bank details & Terms footer */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 pt-4 border-t border-slate-200 text-[10px] text-slate-600">
               <div>
-                <p className="font-bold text-slate-800 uppercase mb-0.5">Bank & UPI Settlement:</p>
-                <p>Bank: {agency.bankName}</p>
-                <p>A/C No: <strong className="text-slate-900 font-mono">{agency.bankAccountNo}</strong></p>
-                <p>IFSC: <strong className="text-slate-900 font-mono">{agency.bankIfsc}</strong></p>
-                <p>UPI ID: <strong className="text-blue-900 font-mono">{agency.upiId}</strong></p>
-                
-                <div className="mt-3 flex items-center gap-1.5 text-[9px] text-slate-400">
-                  <img src={wixfoxLogo} alt="Wixfox" className="w-3.5 h-3.5 object-contain" />
-                  <span>Software Engineered by <a href="https://www.wixfox.com" target="_blank" rel="noreferrer" className="underline hover:text-slate-600">Wixfox Technologies</a></span>
-                </div>
+                {(invoice.showBankDetails !== false) && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+                    <p className="font-bold text-slate-800 uppercase mb-1">Bank & UPI Settlement:</p>
+                    <p>Bank: <span className="font-semibold text-slate-900">{invoice.bankDetails?.bankName || agency.bankName}</span></p>
+                    <p>A/C Name: <span className="font-semibold text-slate-900">{invoice.bankDetails?.accountName || agency.name}</span></p>
+                    <p>A/C No: <strong className="text-slate-900 font-mono">{invoice.bankDetails?.accountNo || agency.bankAccountNo}</strong> &nbsp; IFSC: <strong className="text-slate-900 font-mono">{invoice.bankDetails?.ifsc || agency.bankIfsc}</strong></p>
+                    <p>UPI ID: <strong className="text-blue-900 font-mono">{invoice.bankDetails?.upiId || agency.upiId}</strong></p>
+                  </div>
+                )}
               </div>
 
               <div className="sm:text-right flex flex-col justify-between">
@@ -328,6 +327,26 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   <p className="font-bold text-slate-900">For, {agency.name}</p>
                   <p className="text-slate-500 mt-5">Authorized Signatory</p>
                 </div>
+              </div>
+            </div>
+
+            {/* Wixfox Branding - prominent & sales-friendly */}
+            <div className="mt-4 pt-3 border-t-2 border-amber-200">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-gradient-to-r from-[#fff8ee] via-[#fffaf3] to-[#f3f8ff] border border-amber-200 rounded-xl px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white border border-amber-200 shadow-sm flex items-center justify-center shrink-0">
+                    <img src={wixfoxLogo} alt="Wixfox Technologies" className="w-7 h-7 object-contain" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.18em] font-bold text-amber-700">Software &amp; Digital Growth Partner</p>
+                    <p className="text-sm sm:text-[15px] font-extrabold text-slate-900 leading-tight">Built by <span className="text-[#d97706]">Wixfox</span> <span className="text-[#1e3a8a]">Technologies</span></p>
+                    <p className="text-[10px] sm:text-[11px] text-slate-600 mt-0.5">Want a custom billing/CRM system like this for your business? Let&apos;s grow your sales.</p>
+                  </div>
+                </div>
+                <a href="https://www.wixfox.com" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1e3a8a] text-white text-[11px] font-bold shadow-sm hover:bg-[#172f6f] transition-colors whitespace-nowrap">
+                  www.wixfox.com
+                  <span className="text-amber-300">↗</span>
+                </a>
               </div>
             </div>
           </div>
