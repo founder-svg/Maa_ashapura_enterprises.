@@ -17,7 +17,8 @@ import {
   ExternalLink,
   HardDrive,
   Navigation,
-  LogOut
+  LogOut,
+  UserPlus
 } from 'lucide-react';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
@@ -63,7 +64,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       title: 'CRM & FINANCIALS',
       items: [
-        { id: 'customers' as NavTab, label: 'Customers CRM', icon: Users },
+        { id: 'add_customer' as NavTab, label: 'Add New Customer', icon: UserPlus, badge: 'NEW' },
+        { id: 'customers' as NavTab, label: 'Customers', icon: Users },
         { id: 'payments' as NavTab, label: 'Payments & Receipts', icon: CreditCard },
         { id: 'expenses' as NavTab, label: 'Expenses & Cashbook', icon: Package },
         { id: 'tally' as NavTab, label: 'Tally Prime Center', icon: Database, badge: 'XML' },

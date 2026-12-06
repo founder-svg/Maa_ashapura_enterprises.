@@ -11,6 +11,7 @@ export type NavTab =
   | 'sales_tracking'
   | 'inventory'
   | 'customers'
+  | 'add_customer'
   | 'payments'
   | 'expenses'
   | 'tally'
@@ -58,6 +59,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'sales_tracking',
     'inventory',
     'customers',
+    'add_customer',
     'payments',
     'expenses',
     'tally',
@@ -74,6 +76,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'sales_tracking',
     'inventory',
     'customers',
+    'add_customer',
     'payments'
   ],
   godown: [
@@ -82,12 +85,14 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'deliveries',
     'inventory',
     'sales_tracking',
-    'customers'
+    'customers',
+    'add_customer'
   ],
   salesman: [
     'sales_tracking',
     'bookings',
     'customers',
+    'add_customer',
     'deliveries'
   ],
   accountant: [
@@ -97,7 +102,8 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'expenses',
     'tally',
     'reports',
-    'customers'
+    'customers',
+    'add_customer'
   ]
 };
 

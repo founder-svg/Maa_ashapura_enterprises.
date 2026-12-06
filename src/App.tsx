@@ -12,6 +12,7 @@ import { BookingsView } from './views/BookingsView';
 import { DeliveriesView } from './views/DeliveriesView';
 import { SalesTrackingView } from './views/SalesTrackingView';
 import { CustomersView } from './views/CustomersView';
+import { AddCustomerView } from './views/AddCustomerView';
 import { PaymentsView } from './views/PaymentsView';
 import { ExpensesView } from './views/ExpensesView';
 import { TallyCenterView } from './views/TallyCenterView';
@@ -267,7 +268,21 @@ export const App: React.FC = () => {
           />
         );
       case 'customers':
-        return renderProtectedTab('customers', <CustomersView onShareStatement={handleShareCustomerStatement} />);
+        return renderProtectedTab(
+          'customers',
+          <CustomersView
+            onShareStatement={handleShareCustomerStatement}
+            onAddNewCustomer={() => navigateTab('add_customer')}
+          />
+        );
+      case 'add_customer':
+        return renderProtectedTab(
+          'add_customer',
+          <AddCustomerView
+            onViewCustomers={() => navigateTab('customers')}
+            onSaved={() => { /* stay on form; user can add more */ }}
+          />
+        );
       case 'payments':
         return renderProtectedTab('payments', <PaymentsView />);
       case 'expenses':

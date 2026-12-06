@@ -33,6 +33,7 @@ import { defaultTallyMapping } from '../utils/tallyExporter';
 import { driveService, initialDriveFiles } from '../services/driveService';
 import { apiClient } from '../services/apiClient';
 import { supabaseRestService } from '../services/supabaseClient';
+import { githubDbService } from '../services/githubDbService';
 import { MasterVaultPayload } from '../utils/disasterRecovery';
 
 const STORAGE_KEYS = {
@@ -351,6 +352,29 @@ export function useLPGStore() {
       return next;
     });
     recordAudit('Customers', 'CUSTOMER_ADDED', customer.name, `Registered ${customer.category} customer`);
+
+    // Also archive a customer record into Drive memory (system + cloud/drive)
+    const driveRecord: DriveFileRecord = {
+      id: `df-cust-${Date.now()}`,
+      title: `Customer Master - ${customer.name}`,
+      file_name: `Customer_${customer.code || customer.id}_${customer.name.replace(/[^a-zA-Z0-9_-]+/g, '_')}.json`,
+      folder_category: 'Customer Records',
+      drive_id: 'drive_a',
+      drive_provider: githubDbService.isWriteEnabled() ? 'github_drive' : 'local_drive',
+      file_size_kb: 2,
+      uploaded_by: agency.proprietor || 'CRM Operator',
+      uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      is_deleted: false,
+      entity_type: 'customer',
+      entity_id: customer.id,
+      web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/database/data'
+    };
+    addDriveFile(driveRecord);
+
+    // Persist the single customer profile as a JSON record in the GitHub drive/archive when configured
+    if (githubDbService.isWriteEnabled()) {
+      githubDbService.writeCollection(`customers/${customer.id}`, customer, `Add customer profile ${customer.name}`).catch(() => {});
+    }
   };
 
   const updateCustomer = (updated: Customer) => {

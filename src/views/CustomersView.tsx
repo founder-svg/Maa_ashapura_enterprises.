@@ -18,9 +18,10 @@ import { Eye as ViewCustomerIcon, Pencil as EditCustomerIcon, Trash2 as DeleteCu
 
 interface CustomersViewProps {
   onShareStatement?: (customer: Customer) => void;
+  onAddNewCustomer?: () => void;
 }
 
-export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement }) => {
+export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, onAddNewCustomer }) => {
   const { customers, invoices, addCustomer, updateCustomer, deleteCustomer } = useLPGStore();
   const [viewingCustomer, setViewingCustomer] = useState<Customer | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -167,8 +168,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement }
         </div>
 
         <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-sm shadow-blue-600/30 transition-all"
+          onClick={() => (onAddNewCustomer ? onAddNewCustomer() : setShowAddModal(true))}
+          className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-sm shadow-blue-600/30 transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Add New Customer</span>
