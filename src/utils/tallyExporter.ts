@@ -305,13 +305,27 @@ const styleDataRow = (
       style.alignment = { horizontal: 'right', vertical: 'center' };
       cell.z = EXCEL_NUM_FMT;
     } else if (dateCols.includes(c)) {
-      cell.z = EXCEL_DATE_FMT;
+      /* Dates are stored as TEXT (dd-mm-yyyy) so Excel never shows ###. */
       style.alignment = { horizontal: 'center', vertical: 'center' };
     } else {
       style.alignment = { horizontal: 'left', vertical: 'center' };
     }
     cell.s = style;
   }
+};
+
+/** Format an ISO date (yyyy-mm-dd) as display text (dd-mm-yyyy) for Excel cells. */
+const excelDateText = (dStr: unknown): string => {
+  const s = txt(dStr);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) {
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    return `${dd}-${mm}-${d.getFullYear()}`;
+  }
+  return s;
 };
 
 /**
@@ -358,7 +372,7 @@ export function generateTallyExcel(
   const summaryLastRow = summaryRows.length - 1;
   const summaryRef = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: summaryLastRow, c: 1 } });
   summarySheet['!ref'] = summaryRef;
-  summarySheet['!cols'] = [{ wch: 34 }, { wch: 18 }];
+  summarySheet['!cols'] = [{ wch: 38 }, { wch: 22 }];
   summarySheet['!freezePane'] = 'A5';
   summarySheet['!autofilter'] = { ref: summaryRef };
 
@@ -421,7 +435,7 @@ export function generateTallyExcel(
       const line = item || ({} as Invoice['items'][number]);
       vRows.push([
         idx === 0 ? inv.invoiceNumber : `${inv.invoiceNumber} - Item ${idx + 1}`,
-        inv.date,
+        excelDateText(inv.date),
         inv.customerName,
         inv.customerGstin || 'URP',
         inv.placeOfSupply,
@@ -444,18 +458,35 @@ export function generateTallyExcel(
   const voucherSheet = XLSX.utils.aoa_to_sheet([vHeaders, ...vRows]);
   const lastRow = vRows.length; // data starts at row 1 (0-based) -> header at 0, data from 1
   voucherSheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: vHeaders.length - 1 } });
-  voucherSheet['!cols'] = [
-    { wch: 18 }, { wch: 12 }, { wch: 26 }, { wch: 14 }, { wch: 14 }, { wch: 12 },
-    { wch: 20 }, { wch: 12 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 12 },
-    { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 10 },
-  ];
+
+  /* Auto-fit column widths to the longest cell in each column (+ padding),
+     with professional minimum widths — prevents Excel "###" overflow. */
+  const moneyCols = [10, 11, 12, 13, 14, 15];
+  const minWidths = [22, 16, 28, 16, 16, 14, 22, 13, 10, 14, 16, 14, 14, 14, 13, 16, 13];
+  const formattedLen = (value: string | number, col: number): number => {
+    if (typeof value === 'number') {
+      if (moneyCols.includes(col) || col === 9) {
+        return value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).length;
+      }
+      return String(value).length;
+    }
+    return String(value ?? '').length;
+  };
+  voucherSheet['!cols'] = vHeaders.map((header, c) => {
+    let max = header.length;
+    vRows.forEach((row) => {
+      max = Math.max(max, formattedLen(row[c], c));
+    });
+    const wch = Math.min(Math.max(max + 3, minWidths[c] || 12), 44);
+    return { wch };
+  });
+  voucherSheet['!rows'] = [{ hpt: 34 }];
   voucherSheet['!freezePane'] = 'A2';
   voucherSheet['!autofilter'] = { ref: voucherSheet['!ref'] };
 
   styleHeaderRow(voucherSheet, 0, vHeaders.length);
   styleDataRow(voucherSheet, 0, vHeaders.length, true, [], [1]);
 
-  const moneyCols = [10, 11, 12, 13, 14, 15];
   vRows.forEach((row, r) => {
     const rowIdx = r + 1;
     for (let c = 0; c < row.length; c++) {
@@ -468,6 +499,7 @@ export function generateTallyExcel(
       } else {
         cell.t = 's';
         cell.v = String(row[c]);
+        if (c === 1) delete cell.z; /* date text: never a formatted numeric date */
       }
     }
     styleDataRow(voucherSheet, rowIdx, row.length, false, moneyCols, [1]);
