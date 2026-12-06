@@ -23,7 +23,8 @@
    - All demo/test transactions removed — browser data AND repo GitHub DB (`database/data/*.json`)
    - Kept safely: agency profile (name, GSTIN, bank), product catalog with opening stock, cloud connection keys
    - First new invoice will be **MAE/2026-27/00001**
-   - The reset runs automatically once on first load after this deploy (epoch key `phase1-golive-2026-12-06-v1`)
+   - The reset runs automatically once on first load after this deploy (epoch key `phase1-golive-2026-12-06-v2`)
+   - Demo seed code removed from the app bundle (2026-12-06 deep clean): invoices/customers/bookings/deliveries/movements/receipts/expenses/sales/demo drive files all start EMPTY; product stock starts at 0 for the client to enter opening stock
 
 ## Data storage — where everything is saved
 

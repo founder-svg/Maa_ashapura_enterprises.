@@ -465,7 +465,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     required
                     value={hotelName}
                     onChange={(e) => setHotelName(e.target.value)}
-                    placeholder="e.g. Hotel Prince Palace"
+                    placeholder="e.g. Hotel / Party Name"
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900 outline-none"
                   />
                 </div>

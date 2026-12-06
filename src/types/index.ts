@@ -85,7 +85,7 @@ export interface InvoiceBankDetails {
 
 export interface Invoice {
   id: string;
-  invoiceNumber: string; // e.g. MAE/2026-27/00142
+  invoiceNumber: string; // e.g. MAE/2026-27/00001
   date: string;
   dueDate: string;
   type: InvoiceType;

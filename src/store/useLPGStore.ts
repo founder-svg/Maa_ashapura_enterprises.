@@ -80,7 +80,7 @@ function saveAndBroadcast<T>(key: string, value: T): void {
  * the app starts fresh for the client (first invoice = MAE/2026-27/00001).
  */
 const FACTORY_EPOCH_KEY = 'mae_factory_epoch';
-const FACTORY_EPOCH = 'phase1-golive-2026-12-06-v1';
+const FACTORY_EPOCH = 'phase1-golive-2026-12-06-v2';
 
 function applyPhase1FactoryResetIfNeeded(): void {
   try {
