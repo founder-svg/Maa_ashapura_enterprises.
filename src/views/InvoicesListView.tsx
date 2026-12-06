@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { 
   FileSpreadsheet, 
   Search, 
@@ -384,7 +384,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Amount Paid (₹ CRM)</label>
+                  <label className="block font-bold text-slate-700 mb-1">Amount Paid (â‚¹ CRM)</label>
                   <input
                     type="number"
                     min="0"
@@ -402,8 +402,8 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                     <tr>
                       <th className="py-2 px-3">Item Description</th>
                       <th className="py-2 px-2 w-20">Qty</th>
-                      <th className="py-2 px-2 w-24">Rate (₹)</th>
-                      <th className="py-2 px-2 w-24">Disc (₹)</th>
+                      <th className="py-2 px-2 w-24">Rate (â‚¹)</th>
+                      <th className="py-2 px-2 w-24">Disc (â‚¹)</th>
                       <th className="py-2 px-2 w-20">GST %</th>
                       <th className="py-2 px-3 text-right">Line Total</th>
                     </tr>
@@ -442,17 +442,16 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                           />
                         </td>
                         <td className="py-2 px-2">
-                          <select
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.01"
                             value={item.gstRate}
                             onChange={e => handleEditItemChange(idx, 'gstRate', Number(e.target.value))}
-                            className="w-full px-1.5 py-1 border border-slate-300 rounded-lg font-semibold"
-                          >
-                            <option value={0}>0%</option>
-                            <option value={5}>5%</option>
-                            <option value={12}>12%</option>
-                            <option value={18}>18%</option>
-                            <option value={28}>28%</option>
-                          </select>
+                            className="w-full px-2 py-1 border border-slate-300 rounded-lg font-semibold text-center"
+                            title="Enter GST % (e.g. 0, 5, 12, 18, 28)"
+                          />
                         </td>
                         <td className="py-2 px-3 text-right font-black text-slate-900">
                           {formatINR(item.lineTotal)}
@@ -515,3 +514,4 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
     </div>
   );
 };
+

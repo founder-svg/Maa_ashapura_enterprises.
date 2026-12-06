@@ -144,6 +144,24 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   const [totalDrafts, setTotalDrafts] = useState<Record<string, string>>({});
   const [activeGstRowId, setActiveGstRowId] = useState<string | null>(null);
   const [savedGstBackup, setSavedGstBackup] = useState<Record<string, number>>({});
+  const [defaultGstRate, setDefaultGstRate] = useState<string>('18');
+
+  // Apply one GST % to every line item (handy when client says "make it 5%" / "make it 18%")
+  const applyGstToAllItems = (rawVal: string) => {
+    setDefaultGstRate(rawVal);
+    if (rawVal === '' || !isGstBill) return;
+    const num = Math.min(100, Math.max(0, Number(rawVal)));
+    if (isNaN(num)) return;
+    const next = recalculateAllRows(
+      items.map(it => ({ ...it, gstRate: num })),
+      true,
+      isInterState
+    );
+    setItems(next);
+    setGstDrafts({});
+    setTotalDrafts({});
+    setGstRateMemory(prev => saveGstRateToMemory(num, prev));
+  };
 
   // Line items
   const [items, setItems] = useState<InvoiceItem[]>([
@@ -526,6 +544,40 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
               </>
             )}
           </div>
+
+          {isGstBill && (
+            <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2">
+              <span className="font-bold text-slate-700 whitespace-nowrap">Default GST % (all items):</span>
+              <div className="relative flex items-center">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={defaultGstRate}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v !== '' && !/^\d{0,2}(\.\d{0,2})?$|^100$/.test(v)) return;
+                    applyGstToAllItems(v);
+                  }}
+                  className="w-16 text-center font-bold bg-white border border-blue-300 rounded-lg py-1 pl-2 pr-5 text-slate-900 focus:border-blue-500 outline-none"
+                  title="Type a GST % to apply to all line items at once"
+                />
+                <span className="absolute right-2 text-[11px] font-bold text-slate-400 pointer-events-none">%</span>
+              </div>
+              <div className="hidden sm:flex items-center gap-1">
+                {['0','5','12','18','28'].map(r => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => applyGstToAllItems(r)}
+                    className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors cursor-pointer ${defaultGstRate === r ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-100'}`}
+                    title={`Set all items to ${r}% GST`}
+                  >
+                    {r}%
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center gap-2">
             <span className="font-bold text-slate-500">Invoice No:</span>
