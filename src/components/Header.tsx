@@ -58,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
         i => i.invoiceNumber.toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q)
       ).slice(0, 4),
       customers: customers.filter(
-        c => c.name.toLowerCase().includes(q) || c.phone.includes(q)
+        c => (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q)
       ).slice(0, 3),
       products: products.filter(
         p => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)

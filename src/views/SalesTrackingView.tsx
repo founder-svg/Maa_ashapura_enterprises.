@@ -64,7 +64,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
         (a) =>
           (currentUser.salesAgentId && a.id === currentUser.salesAgentId) ||
           a.name.toLowerCase().includes((currentUser.firstName || '').toLowerCase()) ||
-          (currentUser.phone && a.phone.replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
+          (currentUser.phone && (a.phone || '').replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
       )
     : undefined;
 

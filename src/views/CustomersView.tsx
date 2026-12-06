@@ -109,9 +109,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
   const [creditLimit, setCreditLimit] = useState(30000);
 
   const filteredCustomers = customers.filter(c => {
-    const matchesSearch = 
-      c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.phone.includes(searchQuery) ||
+    const matchesSearch =
+      (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (c.phone || '').includes(searchQuery) ||
       (c.gstin && c.gstin.toLowerCase().includes(searchQuery.toLowerCase()));
 
     const matchesCategory = categoryFilter === 'All' || c.category === categoryFilter;

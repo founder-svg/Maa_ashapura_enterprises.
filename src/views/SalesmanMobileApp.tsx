@@ -73,7 +73,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
         (currentUser.salesAgentId && a.id === currentUser.salesAgentId) ||
         a.name.toLowerCase().includes((currentUser.firstName || '').toLowerCase()) ||
         (currentUser.phone &&
-          a.phone.replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
+          (a.phone || '').replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
     ) || {
       id: currentUser.salesAgentId || `sa-${currentUser.id}`,
       name: currentUser.name || `${currentUser.firstName} ${currentUser.lastName}`.trim(),

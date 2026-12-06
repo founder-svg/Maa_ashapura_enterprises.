@@ -88,8 +88,15 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   const { customers, products, agency, addInvoice, invoices } = useLPGStore();
 
   // Selected customer state
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('cust-01');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const selectedCustomer = customers.find(c => c.id === selectedCustomerId) || customers[0];
+
+  // Keep selection valid when customers load/change (e.g. after factory reset)
+  useEffect(() => {
+    if (customers.length > 0 && !customers.some(c => c.id === selectedCustomerId)) {
+      setSelectedCustomerId(customers[0].id);
+    }
+  }, [customers, selectedCustomerId]);
 
   // Invoice meta
   const todayStr = new Date().toISOString().split('T')[0];
@@ -432,6 +439,10 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   const newInvoiceNumber = `MAE/2026-27/${String(nextSeq).padStart(5, '0')}`;
 
   const handleGenerateInvoice = () => {
+    if (!selectedCustomer) {
+      alert('Please add a customer first (left menu: Add New Customer), then create the bill.');
+      return;
+    }
     if (items.length === 0) {
       alert('Please add at least one line item.');
       return;
@@ -648,10 +659,18 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
                   {c.name} ({c.category}) - Outstanding: ₹{c.outstandingBalance}
                 </option>
               ))}
+              {customers.length === 0 && (
+                <option value="">No customers yet — add a customer first</option>
+              )}
             </select>
+            {customers.length === 0 && (
+              <p className="mt-2 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                No customers yet. Please add your first customer from the left menu (Add New Customer), then create the bill.
+              </p>
+            )}
             <div className="flex justify-between items-center mt-1 text-[11px] text-slate-500">
-              <span><strong>Phone:</strong> {selectedCustomer.phone}</span>
-              {selectedCustomer.gstin && (
+              <span><strong>Phone:</strong> {selectedCustomer ? selectedCustomer.phone || '-' : '—'}</span>
+              {selectedCustomer?.gstin && (
                 <span className="text-blue-900 font-semibold">GSTIN: {selectedCustomer.gstin}</span>
               )}
             </div>
