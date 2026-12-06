@@ -17,7 +17,7 @@ interface SettingsViewProps {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }) => {
-  const { agency, setAgency, resetDemoData } = useLPGStore();
+  const { agency, setAgency, resetDemoData, factoryResetAllData } = useLPGStore();
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>(() => authService.getRegisteredUsers());
   const [copiedLink, setCopiedLink] = useState(false);
   const [staffStatus, setStaffStatus] = useState('');
@@ -298,6 +298,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
         >
           <RotateCcw className="w-4 h-4" />
           <span>Reset All Demo Data</span>
+        </button>
+      </div>
+
+      {/* Factory Reset (Go-Live) */}
+      <div className="bg-rose-50 p-6 rounded-2xl border border-rose-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <h4 className="font-bold text-rose-900 text-sm">Factory Reset (Go-Live) - Clear All Business Data</h4>
+          <p className="text-xs text-rose-700 mt-0.5">
+            Clears customers, invoices, bookings, deliveries, payments, expenses, sales visits, drive files and logs so the client can start fresh. Keeps agency profile, product catalog, and cloud/backend connection settings.
+          </p>
+        </div>
+        <button
+          onClick={() => {
+            if (confirm('FACTORY RESET: This will clear ALL business data (customers, invoices, bookings, payments, expenses, logs). Continue?')) {
+              if (confirm('Final confirmation: clear all data for go-live now?')) {
+                factoryResetAllData();
+                alert('Factory reset complete. The app is ready for fresh live data.');
+              }
+            }
+          }}
+          className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-xs transition-colors shrink-0"
+        >
+          <Trash2 className="w-4 h-4" />
+          <span>Factory Reset All Data</span>
         </button>
       </div>
     </div>

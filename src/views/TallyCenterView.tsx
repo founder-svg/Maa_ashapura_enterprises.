@@ -16,7 +16,6 @@ import { formatINR } from '../utils/gstCalculator';
 export const TallyCenterView: React.FC = () => {
   const { invoices, tallyMapping, setTallyMapping } = useLPGStore();
   const [showMappingModal, setShowMappingModal] = useState(false);
-  const [copiedNotification, setCopiedNotification] = useState(false);
 
   const totalTaxable = invoices.reduce((a, i) => a + i.taxableTotal, 0);
   const totalCgst = invoices.reduce((a, i) => a + i.cgstTotal, 0);
@@ -24,14 +23,26 @@ export const TallyCenterView: React.FC = () => {
   const totalIgst = invoices.reduce((a, i) => a + i.igstTotal, 0);
   const totalGrand = invoices.reduce((a, i) => a + i.grandTotal, 0);
 
+  const [exportMsg, setExportMsg] = useState('');
+
   const handleDownloadXML = () => {
+    if (invoices.length === 0) {
+      setExportMsg('No invoices available to export. Create an invoice first.');
+      return;
+    }
     const xml = generateTallyXML(invoices, tallyMapping);
     downloadFile(xml, `Maa_Ashapura_Tally_Sales_Vouchers_${new Date().toISOString().split('T')[0]}.xml`, 'application/xml');
+    setExportMsg(`Tally XML downloaded (${invoices.length} vouchers).`);
   };
 
   const handleDownloadCSV = () => {
+    if (invoices.length === 0) {
+      setExportMsg('No invoices available to export. Create an invoice first.');
+      return;
+    }
     const csv = generateTallyCSV(invoices);
     downloadFile(csv, `Maa_Ashapura_Tally_Excel_Import_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv');
+    setExportMsg(`Excel/CSV downloaded (${invoices.length} vouchers).`);
   };
 
   return (
@@ -79,6 +90,13 @@ export const TallyCenterView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {exportMsg && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm font-semibold flex items-center justify-between gap-3">
+          <span>{exportMsg}</span>
+          <button onClick={() => setExportMsg('')} className="text-emerald-700 hover:text-emerald-900 text-xs font-bold">Dismiss</button>
+        </div>
+      )}
 
       {/* Validation & Accounting Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

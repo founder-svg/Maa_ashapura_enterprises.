@@ -958,6 +958,40 @@ export function useLPGStore() {
     saveAndBroadcast(STORAGE_KEYS.INVOICES, initialInvoices);
   };
 
+  // Factory reset for go-live: clears ALL business data (keeps cloud/backend connection keys + product catalog)
+  const factoryResetAllData = () => {
+    Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
+    const emptyAgency = { ...initialAgencyProfile, name: agency.name || initialAgencyProfile.name };
+    setAgencyState(emptyAgency);
+    setCustomers([]);
+    setProducts(initialProducts);
+    setInvoices([]);
+    setBookings([]);
+    setDeliveries([]);
+    setMovements([]);
+    setReceipts([]);
+    setExpenses([]);
+    setSalesTeam([]);
+    setSalesVisits([]);
+    setTallyMappingState(defaultTallyMapping);
+    setDriveFiles([]);
+    setAuditLogs([]);
+    saveAndBroadcast(STORAGE_KEYS.AGENCY, emptyAgency);
+    saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, []);
+    saveAndBroadcast(STORAGE_KEYS.PRODUCTS, initialProducts);
+    saveAndBroadcast(STORAGE_KEYS.INVOICES, []);
+    saveAndBroadcast(STORAGE_KEYS.BOOKINGS, []);
+    saveAndBroadcast(STORAGE_KEYS.DELIVERIES, []);
+    saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, []);
+    saveAndBroadcast(STORAGE_KEYS.RECEIPTS, []);
+    saveAndBroadcast(STORAGE_KEYS.EXPENSES, []);
+    saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, []);
+    saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, []);
+    saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping);
+    saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, []);
+    saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
+  };
+
   return {
     agency,
     setAgency,
@@ -1018,6 +1052,7 @@ export function useLPGStore() {
     syncPullFromCloud,
     syncPushAllToCloud,
     restoreFromVault,
-    resetDemoData
+    resetDemoData,
+    factoryResetAllData
   };
 }
