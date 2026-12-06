@@ -30,6 +30,14 @@ import { nativeGpsService } from './services/nativeGpsService';
 import { Invoice, Booking, Customer } from './types';
 import { AuthUser, canUserAccessTab, getDefaultLandingTab } from './types/auth';
 
+const TAB_LABELS: Partial<Record<NavTab, string>> = {
+  dashboard: 'Dashboard', billing: 'New Billing', invoices: 'Invoices', bookings: 'Bookings',
+  deliveries: 'Deliveries', sales_tracking: 'Sales Tracking', inventory: 'Inventory',
+  customers: 'Customers', add_customer: 'Add New Customer', payments: 'Payments',
+  expenses: 'Expenses', tally: 'Tally Center', drives: 'Cloud Drive', reports: 'Reports',
+  settings: 'Settings'
+};
+
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => authService.getActiveUser());
   const [currentTab, setCurrentTab] = useState<NavTab>(() => getDefaultLandingTab(authService.getActiveUser()));
@@ -37,6 +45,7 @@ export const App: React.FC = () => {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [isMobileDeviceView, setIsMobileDeviceView] = useState(false);
   const [showBackendModal, setShowBackendModal] = useState(false);
+  const [accessNotice, setAccessNotice] = useState('');
   const [backendInfo, setBackendInfo] = useState(() => apiClient.getConnectionInfo());
   
   // WhatsApp Share Modal State
@@ -131,8 +140,11 @@ export const App: React.FC = () => {
     if (!currentUser) return;
     if (canUserAccessTab(currentUser, tab)) {
       setCurrentTab(tab);
+      setAccessNotice('');
     } else {
-      setCurrentTab(getDefaultLandingTab(currentUser));
+      setAccessNotice(
+        `Your role (${currentUser.role || 'Staff'}) does not have access to ${TAB_LABELS[tab] || tab}. Contact the proprietor if you need this module.`
+      );
     }
   };
 
@@ -231,6 +243,7 @@ export const App: React.FC = () => {
             onNavigateTab={navigateTab}
             onSelectInvoice={setSelectedInvoice}
             onSendWhatsApp={handleSendWhatsApp}
+            currentUser={currentUser}
           />
         );
       case 'billing':
@@ -302,6 +315,7 @@ export const App: React.FC = () => {
             onNavigateTab={navigateTab}
             onSelectInvoice={setSelectedInvoice}
             onSendWhatsApp={handleSendWhatsApp}
+            currentUser={currentUser}
           />
         );
     }
@@ -346,6 +360,12 @@ export const App: React.FC = () => {
         <main className={`flex-1 p-4 sm:p-6 lg:p-8 transition-all ${
           isMobileDeviceView ? 'flex justify-center bg-slate-800/80 py-6' : ''
         }`}>
+          {accessNotice && (
+            <div className="max-w-4xl mx-auto mb-4 bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-3">
+              <span>{accessNotice}</span>
+              <button onClick={() => setAccessNotice('')} className="text-amber-800 font-bold underline shrink-0">Dismiss</button>
+            </div>
+          )}
           {isMobileDeviceView ? (
             /* Android Mockup Frame for Client Demo */
             <div className="w-[390px] h-[780px] bg-slate-100 rounded-[40px] shadow-2xl border-[10px] border-slate-900 overflow-hidden flex flex-col relative">

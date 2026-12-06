@@ -19,6 +19,7 @@ import { useLPGStore } from '../store/useLPGStore';
 import { formatINR } from '../utils/gstCalculator';
 import { Invoice } from '../types';
 import { NavTab } from '../components/Sidebar';
+import { AuthUser, canUserAccessTab } from '../types/auth';
 import { createWhatsAppInvoiceLink } from '../utils/whatsappHelper';
 import logoGoddess from '../assets/logo-cylinders.png';
 
@@ -26,14 +27,17 @@ interface DashboardViewProps {
   onNavigateTab: (tab: NavTab) => void;
   onSelectInvoice: (inv: Invoice) => void;
   onSendWhatsApp: (inv: Invoice) => void;
+  currentUser?: AuthUser | null;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigateTab,
   onSelectInvoice,
-  onSendWhatsApp
+  onSendWhatsApp,
+  currentUser = null
 }) => {
   const { invoices, products, customers, bookings, deliveries, deleteInvoice } = useLPGStore();
+  const canOpen = (tab: NavTab) => canUserAccessTab(currentUser, tab);
 
   // Financial calculations
   const todayDateStr = new Date().toISOString().split('T')[0];
@@ -87,20 +91,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-2.5 shrink-0">
-            <button
-              onClick={() => onNavigateTab('billing')}
-              className="flex items-center gap-2 bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-orange-600/35 border border-amber-300/40 transition-all active:scale-95 cursor-pointer"
-            >
-              <PlusCircle className="w-4 h-4 text-amber-200" />
-              <span>Create GST Bill (F2)</span>
-            </button>
-            <button
-              onClick={() => onNavigateTab('tally')}
-              className="flex items-center gap-2 bg-white/10 hover:bg-white/20 text-amber-100 font-bold text-xs px-4 py-2.5 rounded-xl border border-amber-300/30 transition-all cursor-pointer"
-            >
-              <Database className="w-4 h-4 text-amber-300" />
-              <span>Tally Export</span>
-            </button>
+            {canOpen('billing') && (
+              <button
+                onClick={() => onNavigateTab('billing')}
+                className="flex items-center gap-2 bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-orange-600/35 border border-amber-300/40 transition-all active:scale-95 cursor-pointer"
+              >
+                <PlusCircle className="w-4 h-4 text-amber-200" />
+                <span>Create GST Bill (F2)</span>
+              </button>
+            )}
+            {canOpen('tally') && (
+              <button
+                onClick={() => onNavigateTab('tally')}
+                className="flex items-center gap-2 bg-white/10 hover:bg-white/20 text-amber-100 font-bold text-xs px-4 py-2.5 rounded-xl border border-amber-300/30 transition-all cursor-pointer"
+              >
+                <Database className="w-4 h-4 text-amber-300" />
+                <span>Tally Export</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -188,13 +196,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Live breakdown of filled stock vs empty returns collected from customers
                 </p>
               </div>
-              <button
-                onClick={() => onNavigateTab('inventory')}
-                className="text-xs font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1"
-              >
-                <span>Full Inventory</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              {canOpen('inventory') && (
+                <button
+                  onClick={() => onNavigateTab('inventory')}
+                  className="text-xs font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1"
+                >
+                  <span>Full Inventory</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -236,13 +246,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <h3 className="font-bold text-slate-900 text-sm">Recent GST Invoices</h3>
                 <p className="text-xs text-slate-500">Live invoices with WhatsApp bill dispatch</p>
               </div>
-              <button
-                onClick={() => onNavigateTab('invoices')}
-                className="text-xs font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1"
-              >
-                <span>View All Invoices</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              {canOpen('invoices') && (
+                <button
+                  onClick={() => onNavigateTab('invoices')}
+                  className="text-xs font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1"
+                >
+                  <span>View All Invoices</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -367,12 +379,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ))}
             </div>
 
-            <button
-              onClick={() => onNavigateTab('bookings')}
-              className="w-full mt-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
-            >
-              Manage All Bookings
-            </button>
+            {canOpen('bookings') && (
+              <button
+                onClick={() => onNavigateTab('bookings')}
+                className="w-full mt-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
+              >
+                Manage All Bookings
+              </button>
+            )}
           </div>
 
           {/* Tally & Tax Summary Box */}
@@ -400,12 +414,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            <button
-              onClick={() => onNavigateTab('tally')}
-              className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95"
-            >
-              Export Tally XML / Excel
-            </button>
+            {canOpen('tally') && (
+              <button
+                onClick={() => onNavigateTab('tally')}
+                className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95"
+              >
+                Export Tally XML / Excel
+              </button>
+            )}
           </div>
         </div>
       </div>

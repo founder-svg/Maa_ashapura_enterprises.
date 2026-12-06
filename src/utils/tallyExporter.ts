@@ -12,18 +12,41 @@ export const defaultTallyMapping: TallyMapping = {
   purchaseLedger: 'LPG Purchase Account'
 };
 
+/* Defensive helpers: old/localStorage invoices can be missing fields. */
+const txt = (value: unknown, fallback = ''): string => {
+  if (value === null || value === undefined || value === '') return fallback;
+  return String(value);
+};
+
+const num = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const fix2 = (value: unknown): string => num(value).toFixed(2);
+
+const esc = (value: unknown, fallback = ''): string =>
+  txt(value, fallback)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+
+const csvCell = (value: unknown): string => `"${txt(value).replace(/"/g, '""')}"`;
+
 /**
  * Generate standard TallyPrime / Tally ERP 9 compatible XML string for Sales Vouchers
  */
 export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = defaultTallyMapping): string {
-  // Format date to YYYYMMDD for Tally
   const formatTallyDate = (dStr: string) => {
     try {
-      const parts = dStr.split('-');
+      const parts = txt(dStr).split('-');
       if (parts.length === 3) {
         return `${parts[0]}${parts[1]}${parts[2]}`;
       }
       const d = new Date(dStr);
+      if (Number.isNaN(d.getTime())) return '20260401';
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
       const day = String(d.getDate()).padStart(2, '0');
@@ -33,84 +56,96 @@ export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = de
     }
   };
 
-  const vouchersXML = invoices.map(inv => {
-    const tallyDate = formatTallyDate(inv.date);
-    const partyName = inv.customerName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const isCredit = inv.paymentMode === 'Credit';
-    const primaryPartyLedger = isCredit ? partyName : (inv.paymentMode === 'Cash' ? mapping.cashLedger : mapping.bankLedger);
+  const safeMapping = {
+    salesLedger: txt(mapping.salesLedger, defaultTallyMapping.salesLedger),
+    cgstLedger: txt(mapping.cgstLedger, defaultTallyMapping.cgstLedger),
+    sgstLedger: txt(mapping.sgstLedger, defaultTallyMapping.sgstLedger),
+    igstLedger: txt(mapping.igstLedger, defaultTallyMapping.igstLedger),
+    cashLedger: txt(mapping.cashLedger, defaultTallyMapping.cashLedger),
+    bankLedger: txt(mapping.bankLedger, defaultTallyMapping.bankLedger),
+    roundOffLedger: txt(mapping.roundOffLedger, defaultTallyMapping.roundOffLedger),
+  };
 
-    const inventoryEntriesXML = inv.items.map(item => `
+  const vouchersXML = (invoices || []).map((inv) => {
+    const tallyDate = formatTallyDate(inv.date);
+    const partyName = txt(inv.customerName, 'Sundry Customer');
+    const isCredit = inv.paymentMode === 'Credit';
+    const primaryPartyLedger = isCredit
+      ? partyName
+      : inv.paymentMode === 'Cash'
+        ? safeMapping.cashLedger
+        : safeMapping.bankLedger;
+
+    const items = Array.isArray(inv.items) ? inv.items : [];
+    const inventoryEntriesXML = items
+      .map(
+        (item) => `
         <ALLINVENTORYENTRIES.LIST>
-          <STOCKITEMNAME>${item.productName.replace(/&/g, '&amp;')}</STOCKITEMNAME>
+          <STOCKITEMNAME>${esc(item.productName, 'LPG Cylinder')}</STOCKITEMNAME>
           <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-          <RATE>${item.rate}/Nos</RATE>
-          <AMOUNT>${item.taxableAmount.toFixed(2)}</AMOUNT>
-          <ACTUALQTY>${item.quantity} Nos</ACTUALQTY>
-          <BILLEDQTY>${item.quantity} Nos</BILLEDQTY>
+          <RATE>${fix2(item.rate)}/Nos</RATE>
+          <AMOUNT>${fix2(item.taxableAmount)}</AMOUNT>
+          <ACTUALQTY>${num(item.quantity)} Nos</ACTUALQTY>
+          <BILLEDQTY>${num(item.quantity)} Nos</BILLEDQTY>
           <ACCOUNTINGALLOCATIONS.LIST>
-            <LEDGERNAME>${mapping.salesLedger}</LEDGERNAME>
+            <LEDGERNAME>${esc(safeMapping.salesLedger)}</LEDGERNAME>
             <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-            <AMOUNT>${item.taxableAmount.toFixed(2)}</AMOUNT>
+            <AMOUNT>${fix2(item.taxableAmount)}</AMOUNT>
           </ACCOUNTINGALLOCATIONS.LIST>
-        </ALLINVENTORYENTRIES.LIST>`
-    ).join('');
+        </ALLINVENTORYENTRIES.LIST>`,
+      )
+      .join('');
 
     return `
       <VOUCHER VCHTYPE="Sales" ACTION="Create" OBJVIEW="Invoice Voucher View">
         <DATE>${tallyDate}</DATE>
         <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
-        <VOUCHERNUMBER>${inv.invoiceNumber}</VOUCHERNUMBER>
-        <REFERENCE>${inv.invoiceNumber}</REFERENCE>
-        <PARTYLEDGERNAME>${primaryPartyLedger}</PARTYLEDGERNAME>
-        <BASICBUYERNAME>${partyName}</BASICBUYERNAME>
-        <BASICBASEPARTYNAME>${partyName}</BASICBASEPARTYNAME>
+        <VOUCHERNUMBER>${esc(inv.invoiceNumber, txt(inv.id))}</VOUCHERNUMBER>
+        <REFERENCE>${esc(inv.invoiceNumber, txt(inv.id))}</REFERENCE>
+        <PARTYLEDGERNAME>${esc(primaryPartyLedger)}</PARTYLEDGERNAME>
+        <BASICBUYERNAME>${esc(partyName)}</BASICBUYERNAME>
+        <BASICBASEPARTYNAME>${esc(partyName)}</BASICBASEPARTYNAME>
         <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>
-        <PLACEOFSUPPLY>${inv.placeOfSupply}</PLACEOFSUPPLY>
-        
-        <!-- Party Debit Entry -->
+        <PLACEOFSUPPLY>${esc(inv.placeOfSupply, '24-Gujarat')}</PLACEOFSUPPLY>
+
         <ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${primaryPartyLedger}</LEDGERNAME>
+          <LEDGERNAME>${esc(primaryPartyLedger)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
-          <AMOUNT>-${inv.grandTotal.toFixed(2)}</AMOUNT>
+          <AMOUNT>-${fix2(inv.grandTotal)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>
-        
-        <!-- Sales Credit Entry -->
+
         <ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${mapping.salesLedger}</LEDGERNAME>
+          <LEDGERNAME>${esc(safeMapping.salesLedger)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-          <AMOUNT>${inv.taxableTotal.toFixed(2)}</AMOUNT>
+          <AMOUNT>${fix2(inv.taxableTotal)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>
-        
-        ${inv.cgstTotal > 0 ? `
-        <!-- CGST Credit -->
+
+        ${num(inv.cgstTotal) > 0 ? `
         <ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${mapping.cgstLedger}</LEDGERNAME>
+          <LEDGERNAME>${esc(safeMapping.cgstLedger)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-          <AMOUNT>${inv.cgstTotal.toFixed(2)}</AMOUNT>
+          <AMOUNT>${fix2(inv.cgstTotal)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>` : ''}
-        
-        ${inv.sgstTotal > 0 ? `
-        <!-- SGST Credit -->
+
+        ${num(inv.sgstTotal) > 0 ? `
         <ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${mapping.sgstLedger}</LEDGERNAME>
+          <LEDGERNAME>${esc(safeMapping.sgstLedger)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-          <AMOUNT>${inv.sgstTotal.toFixed(2)}</AMOUNT>
+          <AMOUNT>${fix2(inv.sgstTotal)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>` : ''}
-        
-        ${inv.igstTotal > 0 ? `
-        <!-- IGST Credit -->
+
+        ${num(inv.igstTotal) > 0 ? `
         <ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${mapping.igstLedger}</LEDGERNAME>
+          <LEDGERNAME>${esc(safeMapping.igstLedger)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-          <AMOUNT>${inv.igstTotal.toFixed(2)}</AMOUNT>
+          <AMOUNT>${fix2(inv.igstTotal)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>` : ''}
-        
-        ${inv.roundOff !== 0 ? `
-        <!-- Round Off -->
+
+        ${num(inv.roundOff) !== 0 ? `
         <ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${mapping.roundOffLedger}</LEDGERNAME>
-          <ISDEEMEDPOSITIVE>${inv.roundOff > 0 ? 'No' : 'Yes'}</ISDEEMEDPOSITIVE>
-          <AMOUNT>${Math.abs(inv.roundOff).toFixed(2)}</AMOUNT>
+          <LEDGERNAME>${esc(safeMapping.roundOffLedger)}</LEDGERNAME>
+          <ISDEEMEDPOSITIVE>${num(inv.roundOff) > 0 ? 'No' : 'Yes'}</ISDEEMEDPOSITIVE>
+          <AMOUNT>${Math.abs(num(inv.roundOff)).toFixed(2)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>` : ''}
 
         ${inventoryEntriesXML}
@@ -168,43 +203,59 @@ export function generateTallyCSV(invoices: Invoice[]): string {
 
   const rows: string[] = [];
 
-  invoices.forEach(inv => {
-    inv.items.forEach((item, idx) => {
+  (invoices || []).forEach((inv) => {
+    const items = Array.isArray(inv.items) && inv.items.length > 0
+      ? inv.items
+      : [{ productName: 'LPG Cylinder', hsnCode: '27111900', quantity: 0, rate: 0, discount: 0, taxableAmount: num(inv.taxableTotal), gstRate: 0, cgstAmount: num(inv.cgstTotal), sgstAmount: num(inv.sgstTotal), igstAmount: num(inv.igstTotal) } as unknown as Invoice['items'][number]];
+
+    items.forEach((item, idx) => {
       rows.push([
-        `"${inv.invoiceNumber}"`,
-        `"${inv.date}"`,
-        `"${inv.customerName}"`,
-        `"${inv.customerGstin || 'URP'}"`,
-        `"${inv.placeOfSupply}"`,
-        `"${item.productName}"`,
-        `"${item.hsnCode}"`,
-        item.quantity,
-        item.rate.toFixed(2),
-        item.discount.toFixed(2),
-        item.taxableAmount.toFixed(2),
-        item.gstRate,
-        item.cgstAmount.toFixed(2),
-        item.sgstAmount.toFixed(2),
-        item.igstAmount.toFixed(2),
-        idx === 0 ? inv.roundOff.toFixed(2) : '0.00',
-        idx === 0 ? inv.grandTotal.toFixed(2) : '0.00',
-        `"${inv.paymentMode}"`,
-        `"${inv.status}"`
+        csvCell(inv.invoiceNumber),
+        csvCell(inv.date),
+        csvCell(inv.customerName),
+        csvCell(inv.customerGstin || 'URP'),
+        csvCell(inv.placeOfSupply),
+        csvCell(item.productName),
+        csvCell(item.hsnCode || '27111900'),
+        num(item.quantity),
+        fix2(item.rate),
+        fix2(item.discount),
+        fix2(item.taxableAmount),
+        num(item.gstRate),
+        fix2(item.cgstAmount),
+        fix2(item.sgstAmount),
+        fix2(item.igstAmount),
+        idx === 0 ? fix2(inv.roundOff) : '0.00',
+        idx === 0 ? fix2(inv.grandTotal) : '0.00',
+        csvCell(inv.paymentMode),
+        csvCell(inv.status)
       ].join(','));
     });
   });
 
-  return [headers.join(','), ...rows].join('\n');
+  return [headers.join(','), ...rows].join('\r\n');
 }
 
+/**
+ * Download helper with a fallback so the Tally export buttons always produce a file.
+ */
 export function downloadFile(content: string, fileName: string, mimeType: string = 'text/xml') {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  try {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.style.display = 'none';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch {
+    /* Last-resort fallback for browsers that block blob downloads. */
+    const dataUrl = `data:${mimeType},${encodeURIComponent(content)}`;
+    const win = window.open(dataUrl, '_blank');
+    if (!win) throw new Error('Browser blocked the download. Please enable downloads for this site.');
+  }
 }
