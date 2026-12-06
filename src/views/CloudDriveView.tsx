@@ -46,6 +46,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     movements,
     receipts,
     expenses,
+    salesTeam,
+    salesVisits,
     tallyMapping,
     driveFiles,
     auditLogs,
@@ -219,6 +221,9 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       movements,
       receipts,
       expenses,
+      salesTeam,
+      salesVisits,
+      auditLogs,
       driveFiles,
       tallyMapping
     });
@@ -236,6 +241,9 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       movements,
       receipts,
       expenses,
+      salesTeam,
+      salesVisits,
+      auditLogs,
       driveFiles,
       tallyMapping
     });

@@ -60,7 +60,7 @@ exports.pushFullBackup = async (req, res, next) => {
     const collections = [
       'agency', 'customers', 'products', 'invoices',
       'bookings', 'deliveries', 'movements', 'receipts',
-      'expenses', 'drive_files', 'tally_mapping', 'audit_logs'
+      'expenses', 'sales_team', 'sales_visits', 'drive_files', 'tally_mapping', 'audit_logs'
     ];
     const results = {};
     for (const col of collections) {

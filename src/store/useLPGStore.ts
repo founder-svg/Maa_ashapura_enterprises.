@@ -369,12 +369,13 @@ export function useLPGStore() {
       entity_id: customer.id,
       web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/database/data'
     };
-    addDriveFile(driveRecord);
-
-    // Persist the single customer profile as a JSON record in the GitHub drive/archive when configured
-    if (githubDbService.isWriteEnabled()) {
-      githubDbService.writeCollection(`customers/${customer.id}`, customer, `Add customer profile ${customer.name}`).catch(() => {});
-    }
+    // Save to drive index (and sync drive_files to cloud/GitHub DB)
+    setDriveFiles(prev => {
+      const next = [driveRecord, ...prev];
+      saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
+      apiClient.syncCollection('drive_files', next, `Add drive document ${driveRecord.file_name}`).catch(() => {});
+      return next;
+    });
   };
 
   const updateCustomer = (updated: Customer) => {
@@ -929,8 +930,11 @@ export function useLPGStore() {
     if (vault.movements) { setMovements(vault.movements); saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, vault.movements); }
     if (vault.receipts) { setReceipts(vault.receipts); saveAndBroadcast(STORAGE_KEYS.RECEIPTS, vault.receipts); }
     if (vault.expenses) { setExpenses(vault.expenses); saveAndBroadcast(STORAGE_KEYS.EXPENSES, vault.expenses); }
+    if ((vault as any).salesTeam) { setSalesTeam((vault as any).salesTeam); saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, (vault as any).salesTeam); }
+    if ((vault as any).salesVisits) { setSalesVisits((vault as any).salesVisits); saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, (vault as any).salesVisits); }
     if (vault.tallyMapping) { setTallyMappingState(vault.tallyMapping); saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, vault.tallyMapping); }
     if (vault.driveFiles) { setDriveFiles(vault.driveFiles); saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, vault.driveFiles); }
+    if ((vault as any).auditLogs) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
     recordAudit('Disaster Recovery', 'VAULT_RESTORED', 'Master Database Backup', `Restored ${vault.invoices?.length || 0} invoices & ${vault.customers?.length || 0} customers`);
   };
 

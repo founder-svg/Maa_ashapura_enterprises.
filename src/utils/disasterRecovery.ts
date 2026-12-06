@@ -1,5 +1,6 @@
 import {
   AgencyProfile,
+  AuditLogEntry,
   Booking,
   Customer,
   Delivery,
@@ -9,6 +10,8 @@ import {
   Invoice,
   PaymentReceipt,
   Product,
+  SalesAgentLocation,
+  SalesVisitOrder,
   TallyMapping
 } from '../types';
 
@@ -31,9 +34,14 @@ export interface MasterVaultPayload {
   movements: InventoryMovement[];
   receipts: PaymentReceipt[];
   expenses: Expense[];
+  salesTeam?: SalesAgentLocation[];
+  salesVisits?: SalesVisitOrder[];
+  auditLogs?: AuditLogEntry[];
   driveFiles: DriveFileRecord[];
   tallyMapping: TallyMapping;
 }
+
+export type MasterVaultState = Omit<MasterVaultPayload, 'meta'>;
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -162,7 +170,7 @@ function buildZipBlob(files: Array<{ name: string; content: string }>): Blob {
 }
 
 export const disasterRecovery = {
-  compileVault(state: Omit<MasterVaultPayload, 'meta'>): MasterVaultPayload {
+  compileVault(state: MasterVaultState): MasterVaultPayload {
     const count =
       state.customers.length +
       state.products.length +
@@ -172,6 +180,9 @@ export const disasterRecovery = {
       state.movements.length +
       state.receipts.length +
       state.expenses.length +
+      (state.salesTeam?.length || 0) +
+      (state.salesVisits?.length || 0) +
+      (state.auditLogs?.length || 0) +
       state.driveFiles.length;
 
     const rawBody = JSON.stringify(state);
@@ -189,7 +200,7 @@ export const disasterRecovery = {
     };
   },
 
-  downloadMasterJson(state: Omit<MasterVaultPayload, 'meta'>): string {
+  downloadMasterJson(state: MasterVaultState): string {
     const vault = this.compileVault(state);
     const today = new Date().toISOString().split('T')[0];
     const fileName = `MaaAshapura_LPG_Vault_${today}.json`;
@@ -198,7 +209,7 @@ export const disasterRecovery = {
     return fileName;
   },
 
-  downloadFullZipArchive(state: Omit<MasterVaultPayload, 'meta'>): string {
+  downloadFullZipArchive(state: MasterVaultState): string {
     const vault = this.compileVault(state);
     const today = new Date().toISOString().split('T')[0];
     const fileName = `MaaAshapura_Disaster_Recovery_${today}.zip`;
@@ -213,6 +224,9 @@ export const disasterRecovery = {
       { name: 'csv/cylinder_movements.csv', content: convertToCSV(state.movements) },
       { name: 'csv/payment_receipts.csv', content: convertToCSV(state.receipts) },
       { name: 'csv/expenses.csv', content: convertToCSV(state.expenses) },
+      { name: 'csv/sales_team.csv', content: convertToCSV(state.salesTeam || []) },
+      { name: 'csv/sales_visits.csv', content: convertToCSV(state.salesVisits || []) },
+      { name: 'csv/audit_logs.csv', content: convertToCSV(state.auditLogs || []) },
       { name: 'csv/cloud_drive_files.csv', content: convertToCSV(state.driveFiles) },
       {
         name: 'README_RESTORE.txt',
