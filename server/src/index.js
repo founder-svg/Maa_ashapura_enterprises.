@@ -16,6 +16,7 @@ try {
 const authRoutes = require('./routes/auth.routes');
 const crmRoutes = require('./routes/crm.routes');
 const driveRoutes = require('./routes/drive.routes');
+const cloudinaryRoutes = require('./routes/cloudinary.routes');
 
 const { requireAuth } = require('./middleware/auth');
 
@@ -71,6 +72,7 @@ app.get('/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/crm', crmRoutes);
 app.use('/api/drive', driveRoutes);
+app.use('/api/cloudinary', cloudinaryRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: `Endpoint not found: ${req.method} ${req.url}` });

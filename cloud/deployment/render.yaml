@@ -40,3 +40,10 @@ services:
         sync: false
       - key: AUTH_DRIVER_PIN_HASH
         sync: false
+      # Cloudinary storage proxy (Phase 1) — secret is server-only
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

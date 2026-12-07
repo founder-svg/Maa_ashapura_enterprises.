@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   AgencyProfile,
   AuditLogEntry,
@@ -32,7 +32,8 @@ import {
 import { defaultTallyMapping } from '../utils/tallyExporter';
 import { driveService, initialDriveFiles } from '../services/driveService';
 import { apiClient } from '../services/apiClient';
-import { supabaseRestService } from '../services/supabaseClient';
+import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClient';
+import { uploadMicroJson } from '../services/cloudinaryService';
 import { githubDbService } from '../services/githubDbService';
 import { MasterVaultPayload, verifyVaultChecksum } from '../utils/disasterRecovery';
 import { nextSequentialCode } from '../utils/numbering';
@@ -161,6 +162,10 @@ export function useLPGStore() {
   const [driveFiles, setDriveFiles] = useState<DriveFileRecord[]>(() => getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => getStored(STORAGE_KEYS.AUDIT_LOGS, []));
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const pullInFlightRef = useRef(false);
+  const syncPullRef = useRef<(options?: { silent?: boolean }) => Promise<{ ok: boolean; source: string; updatedCount: number }>>(
+    async () => ({ ok: false, source: 'uninitialized', updatedCount: 0 })
+  );
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => localStorage.getItem(STORAGE_KEYS.LAST_SYNCED) || '');
 
   // Keep sibling hook consumers synchronized when another view updates localStorage
@@ -352,6 +357,10 @@ export function useLPGStore() {
         });
       }
     }).catch(() => {});
+
+    // Phase 1: also persist a minified micro-JSON snapshot to Cloudinary
+    // (maa_ashapura/invoices/<id>) when configured — fail-soft, never blocks billing.
+    uploadMicroJson('invoices', newInv.id, newInv).catch(() => {});
 
     recordAudit('Billing', 'INVOICE_CREATED', newInv.invoiceNumber, `Billed ₹${(Number(newInv.grandTotal) || 0).toFixed(2)} to ${newInv.customerName}`);
   };
@@ -903,6 +912,8 @@ export function useLPGStore() {
       return next;
     });
     recordAudit('Bookings', 'BOOKING_CREATED', b.bookingNumber, `${b.customerName} (${b.quantity}x ${b.productName})`);
+    // Phase 1: micro-JSON order snapshot to Cloudinary (maa_ashapura/orders/<id>)
+    uploadMicroJson('orders', b.id, b).catch(() => {});
   };
 
   const updateBookingStatus = (id: string, status: Booking['status']) => {
@@ -1101,6 +1112,8 @@ export function useLPGStore() {
       return next;
     });
     supabaseRestService.pushSalesVisitRow(visit).catch(() => {});
+    // Phase 1: micro-JSON activity snapshot to Cloudinary (maa_ashapura/salesman_activities/<id>)
+    uploadMicroJson('salesmanActivities', visit.id, visit).catch(() => {});
     recordAudit('Sales Tracking', 'FIELD_VISIT_LOGGED', visit.hotelName, `${visit.salesmanName} • ${visit.orderDetails}`);
   };
 
@@ -1207,8 +1220,10 @@ export function useLPGStore() {
   };
 
   // Full Cloud Pull (from GitHub Raw/API, Express, or Supabase)
-  const syncPullFromCloud = async (): Promise<{ ok: boolean; source: string; updatedCount: number }> => {
-    setSyncStatus('syncing');
+  const syncPullFromCloud = async (options?: { silent?: boolean }): Promise<{ ok: boolean; source: string; updatedCount: number }> => {
+    if (pullInFlightRef.current) return { ok: false, source: 'already-running', updatedCount: 0 };
+    pullInFlightRef.current = true;
+    if (!options?.silent) setSyncStatus('syncing');
     try {
       const pairs: Array<[string, (v: any) => void, string]> = [
         ['agency', setAgencyState, STORAGE_KEYS.AGENCY],
@@ -1266,13 +1281,52 @@ export function useLPGStore() {
         localStorage.setItem(STORAGE_KEYS.LAST_SYNCED, now);
         setLastSyncedAt(now);
       }
-      setSyncStatus(updatedCount > 0 ? 'synced' : 'error');
+      // Silent background polls must not flip the visible sync status to
+      // 'error' just because nothing changed remotely.
+      if (!options?.silent || updatedCount > 0) {
+        setSyncStatus(updatedCount > 0 ? 'synced' : 'error');
+      }
       return { ok: updatedCount > 0, source: lastSource, updatedCount };
     } catch {
-      setSyncStatus('error');
+      if (!options?.silent) setSyncStatus('error');
       return { ok: false, source: 'error', updatedCount: 0 };
+    } finally {
+      pullInFlightRef.current = false;
     }
   };
+
+  // Keep the latest pull implementation reachable from the poll effect below.
+  syncPullRef.current = syncPullFromCloud;
+
+  // Phase 1 multi-admin cross-device sync: background pull so entries made by
+  // User A/B/C appear on every PC without manual refresh.
+  //  - Supabase configured: silent pull every 10s while the tab is visible.
+  //  - Any cloud backend: silent pull on window focus / tab visible / back
+  //    online (GitHub mode stays focus-only to respect API budgets).
+  useEffect(() => {
+    const hasRemoteBackend = () => getSupabaseConfig().configured || githubDbService.isWriteEnabled();
+    const pollTick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (!getSupabaseConfig().configured) return; // 10s cadence only for Supabase
+      void syncPullRef.current({ silent: true }).catch(() => {});
+    };
+    const resumeTick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (!hasRemoteBackend()) return;
+      void syncPullRef.current({ silent: true }).catch(() => {});
+    };
+    const onVisibility = () => { if (document.visibilityState === 'visible') resumeTick(); };
+    const intervalId = window.setInterval(pollTick, 10000);
+    window.addEventListener('focus', resumeTick);
+    window.addEventListener('online', resumeTick);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', resumeTick);
+      window.removeEventListener('online', resumeTick);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Full Cloud Push (commits all JSON collections to GitHub / Express / Supabase)
   const syncPushAllToCloud = async (): Promise<{ ok: boolean; synced: number; errors: string[] }> => {

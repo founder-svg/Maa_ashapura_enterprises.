@@ -17,7 +17,6 @@ import {
   Database,
   X,
   Flame,
-  RefreshCw,
   Map as MapIcon
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
@@ -96,6 +95,28 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       apkLinked: true,
       deviceLabel: 'Salesman Android APK'
     };
+
+  // Automatic background sync (Phase 1): no manual Sync button anywhere.
+  // Pulls on mount, on window focus, when the app becomes visible again,
+  // and back when connectivity returns. (The store also polls silently
+  // every 10s while visible when Supabase is configured.)
+  const autoSyncStartedRef = useRef(false);
+  useEffect(() => {
+    if (autoSyncStartedRef.current) return;
+    autoSyncStartedRef.current = true;
+    const pull = () => { void syncPullFromCloud({ silent: true }).catch(() => {}); };
+    pull();
+    const onVisible = () => { if (document.visibilityState === 'visible') pull(); };
+    window.addEventListener('focus', pull);
+    window.addEventListener('online', pull);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', pull);
+      window.removeEventListener('online', pull);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Auto-register salesman into salesTeam roster if newly signed up
   const ensuredAgentRef = useRef(false);
@@ -636,14 +657,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
               <h2 className="text-sm font-black text-slate-900">
                 My Uploaded Orders ({myVisits.length})
               </h2>
-              <button
-                type="button"
-                onClick={() => syncPullFromCloud()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>Sync</span>
-              </button>
+
             </div>
 
             {myVisits.length === 0 ? (
