@@ -69,3 +69,11 @@ Login system: **Supabase Auth (email + password) is primary when Supabase is con
 1. Create Supabase project → run `database/supabase_ready_setup.sql` then `database/supabase_lpg_v2_setup.sql` in SQL Editor.
 2. Supabase Authentication: enable Email provider; create the boss user (Authentication → Users → Add user, existing practicum) and set its `profiles.account_type='boss'` (SQL script seeds the mapping by email).
 3. Rotate the GitHub PAT + set Render env (`JWT_SECRET`, `GITHUB_TOKEN`, `AUTH_*_PIN_HASH`) and GAS `RELAY_SHARED_SECRET` — see `BUGFIX_REPORT.md` §6.
+
+### Step 1 completion record (08 Dec 2026)
+- ✅ Supabase project created via Management API: **"maa-ashapura-ent"** (`ikjhpvjzadtqtmdarcjc`, ap-south-1 Mumbai, ACTIVE_HEALTHY) — separate from the existing Shashwat project, untouched.
+- ✅ Both SQL scripts executed cleanly; 18 public tables verified (`audit_logs, bookings, crm_users, customers, deliveries, drive_files, expenses, inventory_movements, invoices, lpg_crm_sync, organizations, payment_receipts, products, profiles, sales_pings, sales_team, sales_visits, tally_mapping`).
+- ✅ Boss Auth user created + promoted (`profiles.account_type='boss'`); boss password login verified (200, profile read OK, sync read OK). Generated password stored only in git-ignored `server/.env` (`BOSS_PASSWORD`) — owner to copy into password manager.
+- ✅ Temporary E2E user proved Auth login + RLS profile read + `lpg_crm_sync` read, then deleted.
+- ✅ App rebuilt with `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` from git-ignored root `.env` (bundle contains project host); localStorage config still overrides.
+- ⚠️ Owner to revoke the personal access token pasted in chat (dashboard → Account Settings → Access Tokens) and, if needed, generate a fresh one directly into git-ignored `server/.env`.
