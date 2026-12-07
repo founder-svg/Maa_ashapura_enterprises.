@@ -159,7 +159,7 @@ CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices (customer_id);
 -- Pre-seed Default Authorized Agency Accounts (Proprietor + Office + Godown + Field Sales APK)
 --
 -- SECURITY (bugfix): these rows previously shipped with the SAME PLAINTEXT
--- password ('ashapura@123') for every user including the Proprietor. The
+-- password for every user including the Proprietor. The
 -- seeds are now commented out. Before go-live, create each account with a
 -- UNIQUE password stored as a bcrypt hash, e.g. (requires pgcrypto):
 --

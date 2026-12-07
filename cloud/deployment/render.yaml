@@ -29,3 +29,14 @@ services:
         sync: false
       - key: CLIENT_URL
         sync: false
+      # Staff PIN login hashes (bcrypt) — server login is fail-closed until
+      # at least AUTH_OWNER_PIN_HASH is set. Generate with:
+      #   node -e "console.log(require('bcryptjs').hashSync('YOUR_PIN', 10))"
+      - key: AUTH_OWNER_PIN_HASH
+        sync: false
+      - key: AUTH_BILLING_PIN_HASH
+        sync: false
+      - key: AUTH_GODOWN_PIN_HASH
+        sync: false
+      - key: AUTH_DRIVER_PIN_HASH
+        sync: false

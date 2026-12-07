@@ -57,6 +57,25 @@ export function clearSupabaseConfig(): void {
 
 let cachedSupabaseClient: { key: string; client: SupabaseClient } | null = null;
 
+/**
+ * Bearer token for REST calls: the signed-in user's JWT when a Supabase Auth
+ * session exists (so RLS role policies apply), otherwise the anon key
+ * (legacy Phase-1 behaviour for not-yet-migrated projects).
+ */
+async function accessTokenFor(cfg: SupabaseConfig): Promise<string> {
+  try {
+    const client = supabaseRestService.getRealtimeClient();
+    if (client) {
+      const { data } = await client.auth.getSession();
+      const token = data?.session?.access_token;
+      if (token) return token;
+    }
+  } catch {
+    // fall back to anon key
+  }
+  return cfg.anonKey;
+}
+
 export const supabaseRestService = {
   async testConnection(): Promise<{ ok: boolean; message: string }> {
     const cfg = getSupabaseConfig();
@@ -65,7 +84,7 @@ export const supabaseRestService = {
       const res = await fetch(`${cfg.url}/rest/v1/lpg_crm_sync?select=id&limit=1`, {
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`
         }
       });
       if (res.ok) {
@@ -88,7 +107,7 @@ export const supabaseRestService = {
         method: 'POST',
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
           'Content-Type': 'application/json',
           Prefer: 'resolution=merge-duplicates'
         },
@@ -112,7 +131,7 @@ export const supabaseRestService = {
       const res = await fetch(`${cfg.url}/rest/v1/lpg_crm_sync?id=eq.mae_${collectionName}&select=payload`, {
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`
         }
       });
       if (!res.ok) return { data: null, ok: false };
@@ -155,7 +174,7 @@ export const supabaseRestService = {
       const res = await fetch(`${cfg.url}/rest/v1/crm_users?select=*&order=created_at.asc`, {
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`
         }
       });
       if (!res.ok) return { data: null, ok: false, error: `HTTP ${res.status}` };
@@ -174,7 +193,7 @@ export const supabaseRestService = {
         method: 'POST',
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
           'Content-Type': 'application/json',
           Prefer: 'resolution=merge-duplicates'
         },
@@ -195,7 +214,7 @@ export const supabaseRestService = {
         method: 'DELETE',
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`
         }
       });
       return { ok: res.ok, error: res.ok ? undefined : `HTTP ${res.status}` };
@@ -225,7 +244,7 @@ export const supabaseRestService = {
         method: 'POST',
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
           'Content-Type': 'application/json',
           Prefer: 'resolution=merge-duplicates'
         },
@@ -272,7 +291,7 @@ export const supabaseRestService = {
         method: 'POST',
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${cfg.anonKey}`,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
           'Content-Type': 'application/json',
           Prefer: 'resolution=merge-duplicates'
         },
@@ -298,6 +317,80 @@ export const supabaseRestService = {
     }
   },
 
+  /** Insert one live GPS ping into `sales_pings` (Step 2 wires the beacon to this). */
+  async pushSalesPing(ping: {
+    salesAgentId: string;
+    salesmanName?: string;
+    latitude: number;
+    longitude: number;
+    accuracyMeters?: number;
+    areaName?: string;
+    batteryPercent?: number;
+  }): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_pings`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal'
+        },
+        body: JSON.stringify([{
+          sales_agent_id: ping.salesAgentId,
+          salesman_name: ping.salesmanName || '',
+          latitude: ping.latitude,
+          longitude: ping.longitude,
+          accuracy_meters: ping.accuracyMeters ?? null,
+          area_name: ping.areaName || '',
+          battery_percent: ping.batteryPercent ?? null
+        }])
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  /** Fetch the auth-linked profile row for an email (role source of truth). */
+  async fetchProfileByEmail(email: string): Promise<Record<string, any> | null> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return null;
+    try {
+      const clean = encodeURIComponent(email.trim().toLowerCase());
+      const res = await fetch(`${cfg.url}/rest/v1/profiles?email=eq.${clean}&select=*`, {
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`
+        }
+      });
+      if (!res.ok) return null;
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Realtime INSERT stream for sales_pings (admin live map). Returns unsubscribe. */
+  subscribeToSalesPings(onPing: (row: any) => void): () => void {
+    const client = this.getRealtimeClient();
+    if (!client) return () => {};
+    const channel = client
+      .channel('mae-sales-pings-live')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'sales_pings' },
+        (payload) => onPing((payload as any).new)
+      )
+      .subscribe();
+    return () => {
+      client.removeChannel(channel).catch(() => {});
+    };
+  },
+
   subscribeToSalesGps(onSyncTrigger: (payload: any) => void): () => void {
     const client = this.getRealtimeClient();
     if (!client) return () => {};
@@ -316,6 +409,11 @@ export const supabaseRestService = {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'sales_visits' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'sales_pings' },
         (payload) => onSyncTrigger(payload)
       )
       .subscribe();

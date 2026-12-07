@@ -430,6 +430,9 @@ export const CloudBackendModal: React.FC<CloudBackendModalProps> = ({
                     <span>{copiedLink ? 'Sync Link Copied!' : 'Copy Multi-Device Link'}</span>
                   </button>
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  This link contains only the repository name — never your token. On the new phone/PC, open this Cloud Backend modal and paste the GitHub token once.
+                </p>
               </form>
             </div>
           )}

@@ -33,6 +33,21 @@ const checkForAppUpdate = async () => {
 void checkForAppUpdate();
 window.setInterval(() => void checkForAppUpdate(), 5 * 60 * 1000);
 
+// PWA service worker (installable on Android/Windows; production only).
+// The worker never intercepts cross-origin API calls (Supabase/GitHub).
+try {
+  const isDev = (import.meta as { env?: { DEV?: boolean } }).env?.DEV;
+  if (!isDev && 'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {
+        // Registration is best-effort (e.g. unsupported contexts).
+      });
+    });
+  }
+} catch {
+  // Ignore PWA registration errors.
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>

@@ -57,7 +57,7 @@
 
 ### C8. Empty-password login bypass + plaintext passwords in browser storage
 Client auth skipped the password check entirely when the stored password was empty/missing (any password worked), stored plaintext passwords in `localStorage`, copied them into the session object, and upserted them plaintext to Supabase.
-**Fix:** fail-closed verification; passwords hashed at rest (`sha256:` preferred, legacy rows transparently upgraded on read/login and in cloud sync); session object never carries a password; cloud upsert sends only the hash (or omits it). Seeded default users are now stored hashed at rest.
+**Fix:** fail-closed verification; passwords hashed at rest (`sha256:` preferred, legacy rows transparently upgraded on read/login and in cloud sync); session object never carries a password; cloud upsert sends only the hash (or omits it). **Follow-up (same day):** seeded accounts now carry *no usable password at all* — the retired shared credential (both stored hash forms) is invalidated on sight in local/cloud records, its sessions are terminated, the login screen's password autofill is removed, and each account must set a unique password via Forgot Password (Boss OTP). The Express server's embedded demo PINs were likewise removed: PIN login is fail-closed until per-role bcrypt hashes are configured via env.
 
 ### C9. GitHub whole-collection writes raced and silently lost updates
 Every mutation fetched the blob SHA then PUT; two rapid writes used the same SHA, one failed and was discarded — local and GitHub diverged silently.
@@ -106,13 +106,29 @@ Remaining 6 are **not in the shipped bundle**: `tar`/`glob`/`minimatch` come fro
 
 ---
 
-## 6. ⚠️ Action required by owner before/after deploying
+## 6. Owner actions — status
 
-1. **Rotate the shared default password.** All seeded accounts (`ashapura@123`, now stored hashed at rest) share one *public-in-source* password. Client-side auth cannot be trusted like server auth (anyone with a device can edit local storage) — treat Phase-1 login as a staff gate, not security. The real fix is Supabase Auth (upgrade plan). At minimum, change the proprietor password via Forgot Password, and rotate any GitHub PAT that was ever shared inside a sync link.
-2. **Express server (if used):** set a 32+ char `JWT_SECRET` (`openssl rand -hex 32`) and `GITHUB_TOKEN` in Render (now declared `sync: false` in `render.yaml` — the server will refuse to boot in production without the secret). Staff then log in via Cloud Backend → Express tab with server email + PIN. Demo PINs should be rotated via `AUTH_*_PIN_HASH` env vars.
-3. **GAS mail relay:** in the Apps Script project, set Script Property `RELAY_SHARED_SECRET` to a long random value, redeploy, and paste the same secret in the CRM (login screen → OTP relay settings). Until then the relay rejects sends (fail-closed) and OTP mail falls back to FormSubmit.
-4. **Supabase (if ever run):** re-running the old SQL exposed passwords — rotate `crm_users` passwords with bcrypt (`crypt(...gen_salt('bf',10))`), and note the hardened SQL now requires `authenticated` users (Supabase Auth) — Phase-2 work.
-5. **Behaviour changes to know:** multi-device sync links no longer carry tokens — paste the GitHub token on the new device (Cloud Backend modal). Express sync without a login token fails 401 by design. Settings/Tally mapping now need the **Save** button. Empty remote collections no longer overwrite non-empty local data on pull.
+### Done in code (this follow-up)
+- ✅ **Shared default password retired everywhere:** seeded client accounts have no usable password (old credential invalidated on sight, sessions terminated, autofill removed); Express server demo PINs removed (fail-closed). Accounts must set unique passwords/PINs as below.
+- ✅ **Sync links carry no tokens** (code + visible Dashboard/Modal guidance): paste the GitHub token on each new device in Cloud Backend settings.
+- ✅ Render blueprint declares all secrets `sync: false` (`JWT_SECRET`, `GITHUB_TOKEN`, `CLIENT_URL`, `AUTH_*_PIN_HASH`).
+
+### Must be done in your external accounts (only you hold these logins — ~15 minutes)
+Use a password manager; never paste real secrets into chat, WhatsApp, or git.
+
+1. **Per-account client passwords:** deploy the updated app, then on *Forgot Password* for each seeded account (Proprietor first) set a unique password — the OTP goes to the proprietor inbox, so share each code only with that staff member. Custom (non-default) passwords are unaffected. If Supabase is configured, the reset saves the new hash to `crm_users` automatically; the old cloud row is overwritten on reset.
+2. **GitHub PAT rotation:** GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate: access only to `Maa_ashapura_enterprises.`, Contents *Read & Write*, expiry ≤ 90 days. Paste it in the CRM (Cloud Backend modal) and confirm a sync works, **then revoke** every old token that was ever placed in a sync link.
+3. **Render → `maa-ashapura-lpg-crm-api` → Environment** (generate each value locally; paste only into Render):
+   - `JWT_SECRET` — PowerShell: `$b=[byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Fill($b); ($b|ForEach-Object{$_.ToString('x2')}) -join ''` (or `openssl rand -hex 32`)
+   - `GITHUB_TOKEN` — the new PAT from step 2
+   - `CLIENT_URL` — the live app origin, e.g. `https://founder-svg.github.io`
+   - `AUTH_OWNER_PIN_HASH` (required for Express login) + `AUTH_BILLING_PIN_HASH`, `AUTH_GODOWN_PIN_HASH`, `AUTH_DRIVER_PIN_HASH` as needed — choose a fresh ≥6-digit PIN per role (not the old demo PINs), then locally: `node -e "console.log(require('bcryptjs').hashSync('YOUR_PIN', 10))"` from the `server/` folder; paste only the `$2a$10$…` hash into Render.
+   Save triggers a deploy; without a 32+ char `JWT_SECRET` the server refuses to boot (check **Logs**).
+4. **GAS mail relay:** open the deployed Apps Script project → paste the latest `cloud/email/google-apps-script-otp.gs` → Project Settings → Script Properties → add `RELAY_SHARED_SECRET` = a fresh random hex value (same PowerShell command as above, 24 bytes) → Deploy → *Manage deployments* → edit → Version: **New version** → Deploy (keeps the `/exec` URL). Then in the CRM (login screen → OTP relay settings) paste the same secret + URL and Save. Until then the relay rejects sends and OTP falls back to FormSubmit.
+5. **Supabase (only if the old SQL was ever run):** rotate every `crm_users.password` to a unique bcrypt hash (`crypt('…', gen_salt('bf',10))`) — client password resets in step 1 already upsert the new hash when Supabase is configured.
+
+### Behaviour changes to know
+Express sync without a login token fails 401 by design (login in Cloud Backend → Express tab). Settings/Tally mapping now need the **Save** button. Empty remote collections no longer overwrite non-empty local data on pull.
 
 ---
 
@@ -135,3 +151,5 @@ Not fixed now (need product/architecture decisions), in priority order:
 ## 8. Files changed
 
 58 modified + 2 new utilities (`src/utils/dateUtils.ts`, `src/utils/numbering.ts`) + regenerated Pages bundle (`index.html`, `404.html`, `assets/`, `docs/`), `server/.env.example`, and this report. Nothing was committed — review with `git diff` and commit when ready.
+
+**Follow-up (owner-action pass):** retired the shared client password + server demo PINs in code (`authService`, `AuthScreen`, server `auth.controller`, env examples, Render blueprint, Cloud Backend guidance), rebuilt the Pages bundle, and documented the external-account steps in §6. No real secrets were generated into the repo, chat, or git — those must be created inside Render/GitHub/Apps Script by the account owner.

@@ -293,9 +293,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handleQuickFill = (presetEmail: string, presetPass: string) => {
+  const handleQuickFill = (presetEmail: string) => {
+    // Emails only — passwords are unique per account and never autofilled
+    // (the old shared default password has been retired).
     setEmail(presetEmail);
-    setPassword(presetPass);
+    setPassword('');
     setErrorMsg('');
   };
 
@@ -471,10 +473,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   {loading ? 'Verifying Credentials...' : 'Sign In to Maa Ashapura CRM'}
                 </button>
 
-                {/* 5-Device Quick Role Switcher for Demo / Fast Office Setup */}
+                {/* Account picker (email only — no shared/default passwords) */}
                 <div className="pt-3 border-t border-slate-200">
                   <p className="text-[10px] font-bold uppercase text-slate-400 tracking-wider mb-2">
-                    1-Click 5-Device Quick Login Demo
+                    Select Account Email — then enter its unique password
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {DEFAULT_AUTHORIZED_USERS.filter((u) =>
@@ -483,13 +485,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <button
                         key={u.id}
                         type="button"
-                        onClick={() => handleQuickFill(u.email, u.password || 'ashapura@123')}
+                        onClick={() => handleQuickFill(u.email)}
                         className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 border border-slate-200 hover:border-amber-300 text-[10px] font-bold text-slate-700 cursor-pointer transition"
                       >
                         {u.firstName} ({u.accountType.toUpperCase()})
                       </button>
                     ))}
                   </div>
+                  <p className="text-[10px] text-slate-400 mt-2">
+                    First time on an updated device? Use Forgot Password to set a unique password with Boss OTP approval.
+                  </p>
                 </div>
               </form>
             )}

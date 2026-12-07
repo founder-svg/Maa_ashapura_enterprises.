@@ -2,29 +2,33 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const config = require('../config');
 
-// Staff PINs are stored ONLY as bcrypt hashes — never plaintext in source.
-// The embedded hashes correspond to the legacy demo PINs; override any of
-// them per-deployment via env vars (AUTH_<ROLE>_PIN_HASH) and rotate the
-// demo PINs in production. Generate a hash with:
+// Staff PINs come ONLY from per-deployment bcrypt hashes in env vars
+// (AUTH_<ROLE>_PIN_HASH) — there are NO embedded/default PINs in source.
+// Generate a hash for a PIN you choose with:
 //   node -e "console.log(require('bcryptjs').hashSync('YOUR_PIN', 10))"
-const DEMO_USERS = [
+// Accounts without a configured hash cannot log in (fail closed).
+const STAFF_USERS = [
   {
     id: 'usr-owner', name: 'Bharatbhai Patel', email: 'maaashapura.gogas@gmail.com', role: 'Owner',
-    pinHash: process.env.AUTH_OWNER_PIN_HASH || '$2a$10$3ap5GMtRHXRFx6bA7bi6aOPay0jo4PAOtTj5/xfkjp.JvT8mTHwZa'
+    pinHash: process.env.AUTH_OWNER_PIN_HASH || ''
   },
   {
     id: 'usr-billing', name: 'Rameshbhai Jadeja', email: 'billing@maaashapura.in', role: 'Billing Operator',
-    pinHash: process.env.AUTH_BILLING_PIN_HASH || '$2a$10$U.gVzUNz44A1OrUSvoIoLOtlAkXfKi42fSOfi9hJHQ8pgC.9AYht.'
+    pinHash: process.env.AUTH_BILLING_PIN_HASH || ''
   },
   {
     id: 'usr-godown', name: 'Kishorebhai Ahir', email: 'godown@maaashapura.in', role: 'Inventory Manager',
-    pinHash: process.env.AUTH_GODOWN_PIN_HASH || '$2a$10$IKMkTDGyPRDnmt6gBNGGtu0wiORpaMRS6.ZInGcqhLiqS2YtIH/42'
+    pinHash: process.env.AUTH_GODOWN_PIN_HASH || ''
   },
   {
     id: 'usr-driver', name: 'Vikrambhai Ahir', email: 'delivery@maaashapura.in', role: 'Delivery Staff',
-    pinHash: process.env.AUTH_DRIVER_PIN_HASH || '$2a$10$6zQE1jZ.MtSS1u35J0HWwuod7p.cPnRNUKS2BArKKEncWYbEveN.q'
+    pinHash: process.env.AUTH_DRIVER_PIN_HASH || ''
   }
-];
+].filter((u) => u.pinHash);
+
+if (STAFF_USERS.length === 0) {
+  console.warn('[auth] No AUTH_*_PIN_HASH env vars configured — Express staff PIN login is disabled (fail closed). Set AUTH_OWNER_PIN_HASH etc. (bcrypt) to enable it.');
+}
 
 // Compared against unknown emails so response timing does not reveal
 // whether an email exists.
@@ -76,7 +80,7 @@ exports.login = (req, res) => {
   // BOTH the email AND the PIN must match the same user. (Previously this
   // used OR — any known email with any PIN, or any email with a known PIN,
   // authenticated as that user.)
-  const user = DEMO_USERS.find(
+  const user = STAFF_USERS.find(
     (u) => u.email.toLowerCase() === String(email).trim().toLowerCase()
   );
   const pinOk = bcrypt.compareSync(String(pin), user ? user.pinHash : DUMMY_PIN_HASH);
@@ -102,6 +106,6 @@ exports.login = (req, res) => {
 exports.getUsers = (req, res) => {
   res.json({
     success: true,
-    users: DEMO_USERS.map(({ pinHash, ...rest }) => rest)
+    users: STAFF_USERS.map(({ pinHash, ...rest }) => rest)
   });
 };

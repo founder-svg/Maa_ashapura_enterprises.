@@ -29,7 +29,7 @@ const OTP_VERIFIED_PREFIX = 'mae_otp_verified:';
 
 /**
  * Password storage (bugfix): passwords were stored PLAINTEXT in localStorage
- * and in the session object, shared defaults ('ashapura@123') were seeded for
+ * and in the session object, a shared default password was seeded for
  * every user, and a missing/empty stored password silently let ANY password
  * log in. Now:
  *  - stored values are hashed (`sha256:...` preferred, `fnv:...` fallback);
@@ -77,6 +77,20 @@ async function verifyPassword(stored: string | undefined | null, candidate: stri
   return stored === candidate; // legacy plaintext row (upgraded on login)
 }
 
+// Hashes of the retired shared default password (fnv + sha256 forms produced
+// by the helpers above). Matching stored values are invalidated on sight so
+// the old shared credential stops working on every updated device, including
+// rows already saved in localStorage or the cloud directory. Only hashes are
+// kept in source — never the retired plaintext.
+const RETIRED_SHARED_PASSWORD_HASHES = new Set([
+  'fnv:196212b3_94b841b8',
+  'sha256:9164e45a07f5d6b85eb48e0cf216497aa393f2f8b50b9a744809930a8ae9adcf'
+]);
+
+function isRetiredSharedCredential(stored: string | undefined | null): boolean {
+  return !!stored && RETIRED_SHARED_PASSWORD_HASHES.has(stored);
+}
+
 function markOtpVerified(email: string): void {
   try { sessionStorage.setItem(OTP_VERIFIED_PREFIX + email, String(Date.now())); } catch {}
 }
@@ -92,15 +106,14 @@ function consumeOtpVerified(email: string): boolean {
   }
 }
 
-// Hash of the legacy shared seed password — seeded defaults are never
-// stored in plaintext. Rotate/retire these default accounts (see report).
-const DEFAULT_SEED_PASSWORD_HASH = hashPasswordSync('ashapura@123');
+// Seeded directory entries intentionally carry NO usable password. Each
+// account must set its own unique password via Forgot Password (Boss OTP)
+// or registration before first sign-in; the old shared default is retired.
 
 export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-boss-001',
     email: OFFICIAL_BOSS_EMAIL,
-    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Bharatbhai',
     lastName: 'Patel',
     name: 'Bharatbhai K. Patel (Proprietor)',
@@ -115,7 +128,6 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-billing-002',
     email: 'billing@maaashapura.com',
-    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Office',
     lastName: 'Billing Desk',
     name: 'Office Billing Operator',
@@ -130,7 +142,6 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-godown-003',
     email: 'godown@maaashapura.com',
-    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Godown',
     lastName: 'Incharge',
     name: 'Godown & Stock Manager',
@@ -145,7 +156,6 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-sales-004',
     email: 'ramesh@maaashapura.com',
-    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Ramesh',
     lastName: 'Patel',
     name: 'Ramesh Patel (Sales APK)',
@@ -160,7 +170,6 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-sales-005',
     email: 'mukesh@maaashapura.com',
-    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Mukesh',
     lastName: 'Ahir',
     name: 'Mukesh Ahir (Delivery & Sales)',
@@ -173,6 +182,47 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
     createdAt: '2026-01-01T00:00:00.000Z'
   }
 ];
+
+const SEEDED_DEFAULT_EMAILS = new Set(DEFAULT_AUTHORIZED_USERS.map((u) => u.email.toLowerCase()));
+
+function isSeededDefaultEmail(email: string | undefined | null): boolean {
+  return !!email && SEEDED_DEFAULT_EMAILS.has(email.trim().toLowerCase());
+}
+
+/**
+ * One-time credential hygiene for a loaded user record:
+ *  - retired shared-default hashes are stripped (password must be reset);
+ *  - plaintext passwords on seeded default accounts are stripped (they were
+ *    the shared default) — reset via Forgot Password;
+ *  - plaintext passwords on other accounts are hashed at rest.
+ * Returns true when the record changed.
+ */
+function sanitizeStoredPassword(u: AuthUser): boolean {
+  if (!u.password) return false;
+  if (isRetiredSharedCredential(u.password) || (!isHashedPassword(u.password) && isSeededDefaultEmail(u.email))) {
+    u.password = undefined;
+    return true;
+  }
+  if (!isHashedPassword(u.password)) {
+    u.password = hashPasswordSync(u.password);
+    return true;
+  }
+  return false;
+}
+
+function findStoredRegisteredUser(email: string): AuthUser | undefined {
+  try {
+    const raw = localStorage.getItem(REGISTERED_USERS_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const found = parsed.find((u: AuthUser) => String(u?.email || '').toLowerCase() === email.toLowerCase());
+    if (found) sanitizeStoredPassword(found);
+    return found;
+  } catch {
+    return undefined;
+  }
+}
 
 export function determineAccountType(email: string, role: string): AccountType {
   const e = (email || '').trim().toLowerCase();
@@ -297,6 +347,19 @@ export const authService = {
         if (raw) {
           const parsed = JSON.parse(raw) as AuthUser;
           if (parsed?.email && !getRevokedEmails().includes(parsed.email.toLowerCase())) {
+            // Retired shared-default sessions are terminated immediately.
+            const clearStoredSession = () => {
+              try { localStorage.removeItem(ACTIVE_SESSION_USER_KEY); sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY); } catch {}
+            };
+            if (isRetiredSharedCredential(parsed.password)) {
+              clearStoredSession();
+              return null;
+            }
+            const registered = findStoredRegisteredUser(parsed.email);
+            if (registered && isSeededDefaultEmail(parsed.email) && !registered.password) {
+              clearStoredSession();
+              return null;
+            }
             // Never expose a stored password through the session object.
             const { password: _storedPassword, ...safeUser } = parsed;
             return safeUser;
@@ -348,12 +411,10 @@ export const authService = {
           (u: AuthUser) => u && !revoked.has(String(u.email || '').toLowerCase())
         );
         let updated = false;
-        // Transparent at-rest migration: hash any legacy plaintext passwords.
+        // Credential hygiene: retire the shared default, hash other legacy
+        // plaintext passwords at rest.
         users.forEach((u) => {
-          if (u.password && !isHashedPassword(u.password)) {
-            u.password = hashPasswordSync(u.password);
-            updated = true;
-          }
+          if (sanitizeStoredPassword(u)) updated = true;
         });
         DEFAULT_AUTHORIZED_USERS.forEach((defUser) => {
           const defEmail = defUser.email.toLowerCase();
@@ -390,7 +451,7 @@ export const authService = {
         id: ru.id,
         email: ru.email,
         // Hash legacy plaintext cloud passwords before persisting locally.
-        password: ru.password ? (isHashedPassword(ru.password) ? ru.password : hashPasswordSync(String(ru.password))) : ru.password,
+        password: ru.password ? String(ru.password) : ru.password,
         firstName: ru.first_name || ru.firstName || '',
         lastName: ru.last_name || ru.lastName || '',
         name: ru.name || ru.email,
@@ -403,6 +464,7 @@ export const authService = {
         createdAt: ru.created_at,
         updatedAt: ru.updated_at
       };
+      sanitizeStoredPassword(mapped);
       if (mapped.isActive === false) {
         addRevokedEmail(mapped.email);
       } else {
@@ -451,11 +513,57 @@ export const authService = {
       throw new Error('Please enter both your email address and password.');
     }
 
+    // 0. Supabase Auth FIRST when configured (canonical login, Step 1):
+    // real credential verification server-side + profile-driven role.
+    // Falls through to the legacy local directory only when Supabase Auth
+    // is not configured/available (migration bridge for Phase-1 devices).
+    if (getSupabaseConfig().configured) {
+      const sbClient = supabaseRestService.getRealtimeClient();
+      if (sbClient) {
+        const authRes = await sbClient.auth
+          .signInWithPassword({ email: cleanEmail, password: cleanPass })
+          .catch(() => null);
+        if (authRes && !authRes.error && authRes.data?.user) {
+          const sbUser = authRes.data.user;
+          const profile = await supabaseRestService.fetchProfileByEmail(cleanEmail).catch(() => null);
+          if (profile && profile.is_active === false) {
+            await sbClient.auth.signOut().catch(() => {});
+            throw new Error('This staff account has been revoked by the Proprietor.');
+          }
+          const meta = sbUser.user_metadata || {};
+          const role = String(profile?.role || meta.role || 'Field Salesman (Android APK)');
+          const accountType = ((profile?.account_type as AccountType) || determineAccountType(cleanEmail, role));
+          const sessionUser: AuthUser = {
+            id: String(profile?.id || sbUser.id),
+            email: cleanEmail,
+            firstName: String(profile?.first_name || meta.firstName || cleanEmail.split('@')[0]),
+            lastName: String(profile?.last_name || meta.lastName || ''),
+            name: String(profile?.name || meta.fullName || cleanEmail.split('@')[0]),
+            phone: String(profile?.phone || meta.phone || ''),
+            role,
+            accountType,
+            salesAgentId: (profile?.sales_agent_id as string) || meta.salesAgentId || null,
+            approvedByEmail: OFFICIAL_BOSS_EMAIL,
+            isActive: profile?.is_active !== false,
+            loggedInAt: new Date().toISOString()
+          };
+          this.setActiveUser(sessionUser, rememberMe);
+          return sessionUser;
+        }
+        // Supabase Auth rejected the credentials — continue to the legacy
+        // local directory check below ONLY as a migration bridge for
+        // accounts that exist solely in crm_users/localStorage so far.
+      }
+    }
+
     // 1. Check Supabase `crm_users` + local multi-device directory
     const users = await this.syncUsersFromCloud();
     const matched = users.find((u) => u.email.toLowerCase() === cleanEmail);
 
     if (matched) {
+      if (!matched.password || isRetiredSharedCredential(matched.password)) {
+        throw new Error('This account\'s old shared default password has been retired. Use Forgot Password to set a new unique password (Boss OTP required).');
+      }
       // FAIL CLOSED: no stored credential (empty/missing) means NO password
       // authenticates. Previously the check was skipped in that case, so any
       // non-empty password worked.
@@ -714,7 +822,11 @@ export const authService = {
           options: {
             data: {
               fullName,
-              role: params.role,
+              firstName: params.firstName.trim(),
+              lastName: params.lastName.trim(),
+              role: roleLabel,
+              accountType,
+              salesAgentId: params.salesAgentId ?? null,
               phone: params.phone
             }
           }
@@ -735,6 +847,11 @@ export const authService = {
     }
     if (getRevokedEmails().includes(cleanEmail)) {
       throw new Error('This account was revoked by the Proprietor and cannot be reset. Contact the Proprietor.');
+    }
+    const activeForReset = this.getActiveUser();
+    const activeIsBossForReset = !!activeForReset && this.isBossUser(activeForReset);
+    if (!consumeOtpVerified(cleanEmail) && !activeIsBossForReset) {
+      throw new Error('Password reset requires a verified Boss OTP in this session. Use Forgot Password first.');
     }
     const users = await this.syncUsersFromCloud();
     const target = users.find((u) => u.email.toLowerCase() === cleanEmail);
