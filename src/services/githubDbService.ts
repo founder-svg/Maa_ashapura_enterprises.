@@ -22,25 +22,33 @@ const DEFAULT_CONFIG: GitHubDbConfig = {
   autoSync: true
 };
 
-// Allow 1-click cross-device GitHub sync setup via ?gh_owner=...&gh_repo=...&gh_token=...
+// Cross-device setup via ?gh_owner=...&gh_repo=...&gh_branch=... links.
+// SECURITY (bugfix): a GitHub PAT is NEVER accepted from a URL — previously
+// ?gh_token=... silently saved whatever token the link contained (an
+// attacker link could repoint the victim's CRM at an attacker repo, and
+// tokens in URLs leak via history/logs/Referer). Non-secret routing params
+// (owner/repo/branch) are still honoured; the token must be pasted by the
+// user in the Cloud Backend modal. Any gh_token param is stripped.
 if (typeof window !== 'undefined') {
   try {
     const params = new URLSearchParams(window.location.search);
     const owner = params.get('gh_owner');
     const repo = params.get('gh_repo');
     const branch = params.get('gh_branch');
-    const token = params.get('gh_token');
+    const hadTokenParam = params.has('gh_token');
 
-    if (token || (owner && repo)) {
-      const existing = getGitHubDbConfig();
-      const updated: GitHubDbConfig = {
-        owner: (owner || existing.owner).trim(),
-        repo: (repo || existing.repo).trim(),
-        branch: (branch || existing.branch || 'main').trim(),
-        token: (token || existing.token).trim(),
-        autoSync: true
-      };
-      localStorage.setItem(GH_CFG_KEY, JSON.stringify(updated));
+    if ((owner && repo) || hadTokenParam) {
+      if (owner && repo) {
+        const existing = getGitHubDbConfig();
+        const updated: GitHubDbConfig = {
+          owner: owner.trim(),
+          repo: repo.trim(),
+          branch: (branch || existing.branch || 'main').trim(),
+          token: existing.token,
+          autoSync: true
+        };
+        localStorage.setItem(GH_CFG_KEY, JSON.stringify(updated));
+      }
       params.delete('gh_owner');
       params.delete('gh_repo');
       params.delete('gh_branch');
@@ -95,7 +103,8 @@ export function getShareableGitHubSyncLink(): string {
   params.set('gh_owner', cfg.owner);
   params.set('gh_repo', cfg.repo);
   params.set('gh_branch', cfg.branch);
-  if (cfg.token) params.set('gh_token', cfg.token);
+  // SECURITY (bugfix): never embed the PAT in a shareable link. The
+  // recipient pastes the token once in the Cloud Backend modal.
   return `${base}?${params.toString()}`;
 }
 
@@ -126,6 +135,20 @@ function base64ToUtf8(b64: string): string {
     bytes[i] = binary.charCodeAt(i);
   }
   return new TextDecoder().decode(bytes);
+}
+
+// Per-collection write queue: every mutation fires a whole-collection
+// commit, and concurrent writes used to fetch the same blob SHA and race —
+// the loser failed with a SHA mismatch and its update was silently lost.
+// Serializing writes per collection (plus SHA-refetch retry in
+// commitBase64File) makes lost updates practically impossible.
+const collectionWriteChains = new Map<string, Promise<unknown>>();
+
+function enqueueCollectionWrite<T>(collection: string, task: () => Promise<T>): Promise<T> {
+  const previous = collectionWriteChains.get(collection) || Promise.resolve();
+  const run = previous.catch(() => undefined).then(task);
+  collectionWriteChains.set(collection, run.catch(() => undefined));
+  return run;
 }
 
 export const githubDbService = {
@@ -211,11 +234,8 @@ export const githubDbService = {
     }
     const repoPath = `database/data/${collection}.json`;
     const base64Content = utf8ToBase64(JSON.stringify(payload, null, 2));
-    return await this.commitBase64File(
-      repoPath,
-      base64Content,
-      commitMessage || `Update ${collection}.json via Maa Ashapura CRM`
-    );
+    const message = commitMessage || `Update ${collection}.json via Maa Ashapura CRM`;
+    return enqueueCollectionWrite(collection, () => this.commitBase64File(repoPath, base64Content, message));
   },
 
   /**
@@ -239,41 +259,54 @@ export const githubDbService = {
       'Content-Type': 'application/json'
     };
 
-    try {
-      let sha: string | undefined;
-      const existingRes = await fetch(`${apiUrl}?ref=${cfg.branch}&t=${Date.now()}`, { headers });
-      if (existingRes.ok) {
-        const existingJson = await existingRes.json();
-        sha = existingJson.sha;
-      }
+    const MAX_ATTEMPTS = 3;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      try {
+        let sha: string | undefined;
+        const existingRes = await fetch(`${apiUrl}?ref=${cfg.branch}&t=${Date.now()}`, { headers });
+        if (existingRes.ok) {
+          const existingJson = await existingRes.json();
+          sha = existingJson.sha;
+        }
 
-      const body: Record<string, any> = {
-        message,
-        content: base64Content,
-        branch: cfg.branch
-      };
-      if (sha) body.sha = sha;
+        const body: Record<string, any> = {
+          message,
+          content: base64Content,
+          branch: cfg.branch
+        };
+        if (sha) body.sha = sha;
 
-      const putRes = await fetch(apiUrl, {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify(body)
-      });
+        const putRes = await fetch(apiUrl, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify(body)
+        });
 
-      if (!putRes.ok) {
+        if (putRes.ok) {
+          const data = await putRes.json();
+          return {
+            ok: true,
+            commitSha: data.commit?.sha,
+            webUrl: data.content?.html_url,
+            downloadUrl: data.content?.download_url
+          };
+        }
+
         const errText = await putRes.text();
-        return { ok: false, error: `GitHub PUT ${putRes.status}: ${errText}` };
+        // 409/422 = SHA conflict (another writer committed first). Refetch
+        // the SHA and retry instead of dropping this update.
+        const isConflict = putRes.status === 409 || putRes.status === 422;
+        if (!isConflict || attempt === MAX_ATTEMPTS) {
+          return { ok: false, error: `GitHub PUT ${putRes.status}: ${errText}` };
+        }
+        await new Promise(resolve => setTimeout(resolve, 300 * attempt));
+      } catch (err: any) {
+        if (attempt === MAX_ATTEMPTS) {
+          return { ok: false, error: err?.message || 'Commit failed' };
+        }
+        await new Promise(resolve => setTimeout(resolve, 300 * attempt));
       }
-
-      const data = await putRes.json();
-      return {
-        ok: true,
-        commitSha: data.commit?.sha,
-        webUrl: data.content?.html_url,
-        downloadUrl: data.content?.download_url
-      };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || 'Commit failed' };
     }
+    return { ok: false, error: 'GitHub commit failed after retries (SHA conflicts).' };
   }
 };

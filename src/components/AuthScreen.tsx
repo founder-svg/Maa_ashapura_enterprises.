@@ -75,6 +75,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   // Inline Apps Script OTP URL modal
   const [showGasModal, setShowGasModal] = useState(false);
   const [gasUrlInput, setGasUrlInput] = useState(() => getEmailGatewayConfig().gasUrl);
+  const [gasSecretInput, setGasSecretInput] = useState(() => getEmailGatewayConfig().relaySecret);
   const [gasCfg, setGasCfg] = useState(() => getEmailGatewayConfig());
   const [supabaseReady, setSupabaseReady] = useState(() => getSupabaseConfig().configured);
 
@@ -301,7 +302,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleSaveGasUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const saved = await saveEmailGatewayConfig(gasUrlInput);
+      const saved = await saveEmailGatewayConfig(gasUrlInput, gasSecretInput);
       setGasCfg(saved);
       setShowGasModal(false);
       setInfoMsg('Google Apps Script OTP relay saved and synced across cloud devices.');
@@ -835,6 +836,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 placeholder="https://script.google.com/macros/s/.../exec"
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono"
               />
+              <input
+                type="password"
+                value={gasSecretInput}
+                onChange={(e) => setGasSecretInput(e.target.value)}
+                placeholder="Relay shared secret (same value as RELAY_SHARED_SECRET in Apps Script)"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono"
+                autoComplete="off"
+              />
+              <p className="text-[11px] text-slate-500">
+                Required: the relay now rejects requests without this secret so strangers cannot misuse the mail quota.
+              </p>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"

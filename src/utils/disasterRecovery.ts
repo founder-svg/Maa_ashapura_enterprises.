@@ -1,3 +1,4 @@
+import { todayLocalISO } from './dateUtils';
 import {
   AgencyProfile,
   AuditLogEntry,
@@ -24,6 +25,7 @@ export interface MasterVaultPayload {
     agency_name: string;
     total_records_count: number;
     checksum: string;
+    checksum_algo?: string;
   };
   agency: AgencyProfile;
   customers: Customer[];
@@ -62,7 +64,11 @@ function convertToCSV(items: any[] = []): string {
     const vals = headers.map(h => {
       const v = item[h];
       if (v === null || v === undefined) return '""';
-      const str = typeof v === 'object' ? JSON.stringify(v) : String(v);
+      let str = typeof v === 'object' ? JSON.stringify(v) : String(v);
+      // CSV formula injection guard: a cell starting with =, +, -, @ or a
+      // tab/CR would execute as a formula in Excel/Sheets despite quoting
+      // (e.g. a crafted customer name). Prefix it with an apostrophe.
+      if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
       return `"${str.replace(/"/g, '""')}"`;
     });
     rows.push(vals.join(','));
@@ -70,13 +76,30 @@ function convertToCSV(items: any[] = []): string {
   return rows.join('\r\n');
 }
 
+/**
+ * Payload-only checksum (algo "payload-hash-v2"). The previous version
+ * embedded Date.now() in the checksum, so it could never be recomputed or
+ * verified on restore. Legacy vaults have no checksum_algo field and are
+ * accepted with shape validation only (see verify in useLPGStore).
+ */
 function generateChecksum(str: string): string {
   let hash = 0;
   for (let i = 0; i < str.length; i++) {
     hash = ((hash << 5) - hash) + str.charCodeAt(i);
     hash |= 0;
   }
-  return `MAE-${Math.abs(hash).toString(16).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+  return `MAE-${Math.abs(hash).toString(16).toUpperCase()}`;
+}
+
+export const VAULT_CHECKSUM_ALGO = 'payload-hash-v2';
+
+/** Recompute the checksum for a vault payload. Returns null when unverifiable (legacy format). */
+export function verifyVaultChecksum(vault: unknown): boolean | null {
+  if (!vault || typeof vault !== 'object') return false;
+  const v = vault as MasterVaultPayload;
+  if (!v.meta || v.meta.checksum_algo !== VAULT_CHECKSUM_ALGO) return null; // legacy: timestamped checksum
+  const { meta, ...state } = v;
+  return generateChecksum(JSON.stringify(state)) === meta.checksum;
 }
 
 /**
@@ -194,7 +217,8 @@ export const disasterRecovery = {
         created_at: new Date().toISOString(),
         agency_name: state.agency.name,
         total_records_count: count,
-        checksum: generateChecksum(rawBody)
+        checksum: generateChecksum(rawBody),
+        checksum_algo: VAULT_CHECKSUM_ALGO
       },
       ...state
     };
@@ -202,7 +226,7 @@ export const disasterRecovery = {
 
   downloadMasterJson(state: MasterVaultState): string {
     const vault = this.compileVault(state);
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayLocalISO();
     const fileName = `MaaAshapura_LPG_Vault_${today}.json`;
     const blob = new Blob([JSON.stringify(vault, null, 2)], { type: 'application/json' });
     downloadBlob(blob, fileName);
@@ -211,7 +235,7 @@ export const disasterRecovery = {
 
   downloadFullZipArchive(state: MasterVaultState): string {
     const vault = this.compileVault(state);
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayLocalISO();
     const fileName = `MaaAshapura_Disaster_Recovery_${today}.zip`;
 
     const files = [

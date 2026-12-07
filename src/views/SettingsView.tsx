@@ -21,6 +21,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>(() => authService.getRegisteredUsers());
   const [copiedLink, setCopiedLink] = useState(false);
   const [staffStatus, setStaffStatus] = useState('');
+  // Local draft: edits stay on-device until Save. Previously every keystroke
+  // called setAgency(), which fires a cloud commit per character.
+  const [agencyDraft, setAgencyDraft] = useState(agency);
+  const [agencySavedMsg, setAgencySavedMsg] = useState('');
+  useEffect(() => { setAgencyDraft(agency); }, [agency]);
 
   useEffect(() => {
     authService.syncUsersFromCloud().then(setStaffUsers);
@@ -32,7 +37,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
     try {
       await navigator.clipboard.writeText(link);
       setCopiedLink(true);
-      setStaffStatus('1-Click Device Onboarding Link copied! Share with staff phones/PCs via WhatsApp.');
+      setStaffStatus('App link copied. NOTE: links no longer embed credentials — on the new device, paste the GitHub token / backend settings in Cloud Backend.');
       setTimeout(() => setCopiedLink(false), 3000);
     } catch {
       setStaffStatus(link);
@@ -53,7 +58,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   };
 
   const handleUpdate = (field: keyof typeof agency, val: any) => {
-    setAgency({ ...agency, [field]: val });
+    setAgencyDraft(prev => ({ ...prev, [field]: val }));
+    setAgencySavedMsg('');
+  };
+
+  const handleSaveAgency = () => {
+    setAgency(agencyDraft);
+    setAgencySavedMsg('Agency profile saved and synced to cloud.');
+    setTimeout(() => setAgencySavedMsg(''), 3000);
   };
 
   return (
@@ -84,7 +96,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Agency Name:</label>
             <input 
               type="text"
-              value={agency.name}
+              value={agencyDraft.name}
               onChange={(e) => handleUpdate('name', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold text-slate-900"
             />
@@ -94,7 +106,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Dealership Tagline:</label>
             <input 
               type="text"
-              value={agency.tagline}
+              value={agencyDraft.tagline}
               onChange={(e) => handleUpdate('tagline', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900 font-semibold"
             />
@@ -104,7 +116,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Contact Phone:</label>
             <input 
               type="text"
-              value={agency.phone}
+              value={agencyDraft.phone}
               onChange={(e) => handleUpdate('phone', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-mono text-slate-900"
             />
@@ -114,7 +126,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Proprietor Name:</label>
             <input 
               type="text"
-              value={agency.proprietor}
+              value={agencyDraft.proprietor}
               onChange={(e) => handleUpdate('proprietor', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900"
             />
@@ -124,7 +136,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Registered Godown & Office Address:</label>
             <input 
               type="text"
-              value={agency.address}
+              value={agencyDraft.address}
               onChange={(e) => handleUpdate('address', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900"
             />
@@ -140,7 +152,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">GSTIN:</label>
             <input 
               type="text"
-              value={agency.gstin}
+              value={agencyDraft.gstin}
               onChange={(e) => handleUpdate('gstin', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-mono font-bold text-slate-900 uppercase"
             />
@@ -150,7 +162,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">State & Code:</label>
             <input 
               type="text"
-              value={`${agency.state} (${agency.stateCode})`}
+              value={`${agencyDraft.state} (${agencyDraft.stateCode})`}
               readOnly
               className="w-full bg-slate-100 border border-slate-200 rounded-xl p-2.5 font-medium text-slate-600"
             />
@@ -160,7 +172,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Bank Name & Branch:</label>
             <input 
               type="text"
-              value={agency.bankName}
+              value={agencyDraft.bankName}
               onChange={(e) => handleUpdate('bankName', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900"
             />
@@ -170,7 +182,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Bank Account Number:</label>
             <input 
               type="text"
-              value={agency.bankAccountNo}
+              value={agencyDraft.bankAccountNo}
               onChange={(e) => handleUpdate('bankAccountNo', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-mono font-bold text-slate-900"
             />
@@ -180,7 +192,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">Bank IFSC Code:</label>
             <input 
               type="text"
-              value={agency.bankIfsc}
+              value={agencyDraft.bankIfsc}
               onChange={(e) => handleUpdate('bankIfsc', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-mono font-bold text-slate-900 uppercase"
             />
@@ -190,10 +202,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <label className="block font-bold text-slate-700 mb-1">UPI ID for Invoices:</label>
             <input 
               type="text"
-              value={agency.upiId}
+              value={agencyDraft.upiId}
               onChange={(e) => handleUpdate('upiId', e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-mono text-blue-900 font-bold"
             />
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 border-t pt-4">
+          <span className="text-[11px] text-slate-500">Changes are saved only when you click Save Profile (one cloud sync).</span>
+          <div className="flex items-center gap-2">
+            {agencySavedMsg && <span className="text-emerald-700 font-bold">{agencySavedMsg}</span>}
+            <button type="button" onClick={handleSaveAgency} className="bg-[#061A48] hover:bg-[#092159] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer">
+              Save Profile
+            </button>
           </div>
         </div>
       </div>

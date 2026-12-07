@@ -1,4 +1,5 @@
 import { Invoice, AgencyProfile, Customer } from '../types';
+import { todayLocalISO } from './dateUtils';
 
 /**
  * Client-Side Ultra-Lightweight Vector PDF Generator for Maa Ashapura Enterprise
@@ -8,9 +9,22 @@ class LpgPdfGenerator {
   private escapePdfText(text: string | number | undefined | null): string {
     if (text === undefined || text === null) return '';
     return String(text)
+      .replace(/₹/g, 'Rs.')
+      .replace(/[–—]/g, '-')
+      .replace(/[\r\n]+/g, ' ')
+      // Helvetica/WinAnsi in a literal PDF string cannot render Gujarati or
+      // other non-Latin text — drop unsupported glyphs instead of emitting
+      // garbled UTF-8 bytes.
+      .replace(/[^\x20-\x7E]/g, '')
       .replace(/\\/g, '\\\\')
       .replace(/\(/g, '\\(')
       .replace(/\)/g, '\\)');
+  }
+
+  /** Money formatting that never prints "NaN" for legacy/missing fields. */
+  private amt(value: unknown): string {
+    const n = Number(value);
+    return (Number.isFinite(n) ? n : 0).toFixed(2);
   }
 
   /**
@@ -140,44 +154,40 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F2 7.5 Tf 440 ${tableTop + 7} Td (GST Rate) Tj ET`);
     streamCommands.push(`BT /F2 7.5 Tf 495 ${tableTop + 7} Td (Total (Rs)) Tj ET`);
 
-    // Table Rows
+    // Table Rows. Legacy/restored invoices may have no items array — render
+    // an explicit "no line items" row. (Previously this FABRICATED a 19kg
+    // cylinder line at 18% GST that contradicted the totals box.)
     let currentY = tableTop - 20;
-    const items = invoice.items && invoice.items.length > 0 ? invoice.items : [
-      {
-        id: '1',
-        productId: '1',
-        productName: 'GoGas LPG Cylinder Refill 19kg',
-        hsnCode: '27111900',
-        quantity: 1,
-        unit: 'Cylinder',
-        rate: invoice.taxableTotal || 1650,
-        discount: 0,
-        taxableAmount: invoice.taxableTotal || 1650,
-        gstRate: 18,
-        cgstAmount: (invoice.cgstTotal || 148.5),
-        sgstAmount: (invoice.sgstTotal || 148.5),
-        igstAmount: 0,
-        totalTax: invoice.totalGst || 297,
-        lineTotal: invoice.grandTotal || 1947
-      }
-    ];
+    const items = Array.isArray(invoice.items) ? invoice.items : [];
+
+    // Shrink row spacing for long invoices so rows never overlap the
+    // totals box (previously clamped at y=340 regardless of item count).
+    const rowHeight = items.length <= 12 ? 22 : Math.max(9, Math.floor(260 / items.length));
+
+    if (items.length === 0) {
+      streamCommands.push(`0 0 0 rg`);
+      streamCommands.push(`BT /F1 8 Tf 70 ${currentY} Td (No line items recorded on this invoice) Tj ET`);
+      streamCommands.push(`0.85 0.87 0.90 RG 0.5 w`);
+      streamCommands.push(`40 ${currentY - 6} m 555 ${currentY - 6} l S`);
+      currentY -= 22;
+    }
 
     items.forEach((item, index) => {
       streamCommands.push(`0 0 0 rg`);
       streamCommands.push(`BT /F1 7.5 Tf 48 ${currentY} Td (${index + 1}) Tj ET`);
-      streamCommands.push(`BT /F2 8 Tf 70 ${currentY} Td (${this.escapePdfText(item.productName.slice(0, 32))}) Tj ET`);
+      streamCommands.push(`BT /F2 8 Tf 70 ${currentY} Td (${this.escapePdfText(String(item.productName || 'LPG Product').slice(0, 32))}) Tj ET`);
       streamCommands.push(`BT /F1 7.5 Tf 240 ${currentY} Td (${this.escapePdfText(item.hsnCode || '27111900')}) Tj ET`);
-      streamCommands.push(`BT /F2 8 Tf 298 ${currentY} Td (${item.quantity} ${this.escapePdfText((item.unit || 'Nos').slice(0, 3))}) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 330 ${currentY} Td (${Number(item.rate).toFixed(2)}) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 385 ${currentY} Td (${Number(item.taxableAmount).toFixed(2)}) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 442 ${currentY} Td (${item.gstRate}%) Tj ET`);
-      streamCommands.push(`BT /F2 8 Tf 495 ${currentY} Td (${Number(item.lineTotal).toFixed(2)}) Tj ET`);
+      streamCommands.push(`BT /F2 8 Tf 298 ${currentY} Td (${Number(item.quantity) || 0} ${this.escapePdfText((item.unit || 'Nos').slice(0, 3))}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 330 ${currentY} Td (${this.amt(item.rate)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 385 ${currentY} Td (${this.amt(item.taxableAmount)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 442 ${currentY} Td (${Number(item.gstRate) || 0}%) Tj ET`);
+      streamCommands.push(`BT /F2 8 Tf 495 ${currentY} Td (${this.amt(item.lineTotal)}) Tj ET`);
 
       // Row separator
       streamCommands.push(`0.85 0.87 0.90 RG 0.5 w`);
       streamCommands.push(`40 ${currentY - 6} m 555 ${currentY - 6} l S`);
 
-      currentY -= 22;
+      currentY -= rowHeight;
     });
 
     // Notes & Bank Details Block (Left)
@@ -225,25 +235,26 @@ class LpgPdfGenerator {
 
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 16} Td (Taxable Value:) Tj ET`);
-    streamCommands.push(`BT /F2 8.5 Tf 490 ${summaryBoxY - 16} Td (Rs. ${Number(invoice.taxableTotal).toFixed(2)}) Tj ET`);
+    streamCommands.push(`BT /F2 8.5 Tf 490 ${summaryBoxY - 16} Td (Rs. ${this.amt(invoice.taxableTotal)}) Tj ET`);
 
     if (!invoice.isInterState) {
       streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 32} Td (Central GST (CGST):) Tj ET`);
-      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${Number(invoice.cgstTotal).toFixed(2)}) Tj ET`);
+      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${this.amt(invoice.cgstTotal)}) Tj ET`);
 
       streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 48} Td (State GST (SGST):) Tj ET`);
-      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 48} Td (Rs. ${Number(invoice.sgstTotal).toFixed(2)}) Tj ET`);
+      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 48} Td (Rs. ${this.amt(invoice.sgstTotal)}) Tj ET`);
     } else {
       streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 32} Td (Integrated GST (IGST):) Tj ET`);
-      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${Number(invoice.igstTotal).toFixed(2)}) Tj ET`);
+      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${this.amt(invoice.igstTotal)}) Tj ET`);
     }
 
     streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 64} Td (Total GST Tax:) Tj ET`);
-    streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 64} Td (Rs. ${Number(invoice.totalGst).toFixed(2)}) Tj ET`);
+    streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 64} Td (Rs. ${this.amt(invoice.totalGst)}) Tj ET`);
 
-    if (invoice.roundOff !== 0) {
+    const roundOffAmount = Number(invoice.roundOff) || 0;
+    if (roundOffAmount !== 0) {
       streamCommands.push(`BT /F1 7.5 Tf 328 ${summaryBoxY - 78} Td (Round Off Adjustment:) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 490 ${summaryBoxY - 78} Td (${invoice.roundOff > 0 ? '+' : ''}${invoice.roundOff.toFixed(2)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 490 ${summaryBoxY - 78} Td (${roundOffAmount > 0 ? '+' : ''}${this.amt(roundOffAmount)}) Tj ET`);
     }
 
     // Grand Total Bar
@@ -251,16 +262,16 @@ class LpgPdfGenerator {
     streamCommands.push(`320 ${summaryBoxY - 114} 235 24 re f`);
     streamCommands.push(`1 1 1 rg`);
     streamCommands.push(`BT /F2 10 Tf 328 ${summaryBoxY - 99} Td (GRAND TOTAL:) Tj ET`);
-    streamCommands.push(`BT /F2 11 Tf 460 ${summaryBoxY - 99} Td (Rs. ${Number(invoice.grandTotal).toFixed(2)}) Tj ET`);
+    streamCommands.push(`BT /F2 11 Tf 460 ${summaryBoxY - 99} Td (Rs. ${this.amt(invoice.grandTotal)}) Tj ET`);
 
     // Amount Paid & Balance Due
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 128} Td (Amount Received / Paid:) Tj ET`);
-    streamCommands.push(`BT /F2 8.5 Tf 485 ${summaryBoxY - 128} Td (Rs. ${Number(invoice.amountPaid).toFixed(2)}) Tj ET`);
+    streamCommands.push(`BT /F2 8.5 Tf 485 ${summaryBoxY - 128} Td (Rs. ${this.amt(invoice.amountPaid)}) Tj ET`);
 
     streamCommands.push(`${invoice.amountDue > 0 ? orangeAcc : '0.1 0.6 0.2'} rg`);
     streamCommands.push(`BT /F2 8.5 Tf 328 ${summaryBoxY - 144} Td (Balance Outstanding Due:) Tj ET`);
-    streamCommands.push(`BT /F2 9.5 Tf 485 ${summaryBoxY - 144} Td (Rs. ${Number(invoice.amountDue).toFixed(2)}) Tj ET`);
+    streamCommands.push(`BT /F2 9.5 Tf 485 ${summaryBoxY - 144} Td (Rs. ${this.amt(invoice.amountDue)}) Tj ET`);
 
     // Signatures
     const bottomY = summaryBoxY - 180;
@@ -304,7 +315,7 @@ class LpgPdfGenerator {
     const darkNavy = '0.07 0.13 0.25';
     const lightBg = '0.96 0.97 0.99';
     const borderColor = '0.75 0.80 0.88';
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayLocalISO();
 
     const agencyName = agency?.name || 'MAA ASHAPURA ENTERPRISE';
     const agencyPhone = agency?.phone || '7801921514';
@@ -335,7 +346,7 @@ class LpgPdfGenerator {
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F2 11 Tf 55 718 Td (Customer: ${this.escapePdfText(customer.name)}) Tj ET`);
     streamCommands.push(`BT /F1 8.5 Tf 55 702 Td (Mobile: ${this.escapePdfText(customer.phone)} | Category: ${this.escapePdfText(customer.category)} | GSTIN: ${this.escapePdfText(customer.gstin || 'N/A')}) Tj ET`);
-    streamCommands.push(`BT /F2 11 Tf 350 718 Td (Current Balance Due: Rs. ${Number(customer.outstandingBalance).toFixed(2)}) Tj ET`);
+    streamCommands.push(`BT /F2 11 Tf 350 718 Td (Current Balance Due: Rs. ${this.amt(customer.outstandingBalance)}) Tj ET`);
     streamCommands.push(`BT /F1 8.5 Tf 350 702 Td (Empty Cylinders Held: ${totalCylindersHeld} Nos) Tj ET`);
 
     // Invoices Table
@@ -360,10 +371,10 @@ class LpgPdfGenerator {
       streamCommands.push(`0 0 0 rg`);
       streamCommands.push(`BT /F1 7.5 Tf 45 ${currentY} Td (${inv.date}) Tj ET`);
       streamCommands.push(`BT /F2 7.5 Tf 110 ${currentY} Td (${this.escapePdfText(inv.invoiceNumber)}) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 220 ${currentY} Td (${this.escapePdfText(inv.items.map(it => it.productName).join(', ').slice(0, 24))}) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 350 ${currentY} Td (Rs. ${inv.grandTotal.toFixed(2)}) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 430 ${currentY} Td (Rs. ${inv.amountPaid.toFixed(2)}) Tj ET`);
-      streamCommands.push(`BT /F2 7.5 Tf 495 ${currentY} Td (Rs. ${inv.amountDue.toFixed(2)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 220 ${currentY} Td (${this.escapePdfText((Array.isArray(inv.items) ? inv.items.map(it => it.productName || '') : []).join(', ').slice(0, 24))}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 350 ${currentY} Td (Rs. ${this.amt(inv.grandTotal)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 430 ${currentY} Td (Rs. ${this.amt(inv.amountPaid)}) Tj ET`);
+      streamCommands.push(`BT /F2 7.5 Tf 495 ${currentY} Td (Rs. ${this.amt(inv.amountDue)}) Tj ET`);
 
       streamCommands.push(`0.85 0.87 0.90 RG 0.5 w`);
       streamCommands.push(`40 ${currentY - 5} m 555 ${currentY - 5} l S`);

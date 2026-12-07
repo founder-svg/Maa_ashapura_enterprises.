@@ -1,4 +1,6 @@
-﻿import React, { useState } from 'react';
+﻿import { nextSequentialCode } from '../utils/numbering';
+import { todayLocalISO } from '../utils/dateUtils';
+import React, { useState } from 'react';
 import { UserPlus, Save, Phone, MapPin, User, CheckCircle2, ArrowLeft, Users } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { Customer } from '../types';
@@ -45,7 +47,7 @@ export const AddCustomerView: React.FC<AddCustomerViewProps> = ({ onSaved, onVie
 
     const newCustomer: Customer = {
       id: `cust-${Date.now()}`,
-      code: `MAE-C-${String(customers.length + 101).padStart(3, '0')}`,
+      code: nextSequentialCode(customers.map(c => c.code), n => `MAE-C-${String(n).padStart(3, '0')}`, 100),
       name: trimmedName,
       phone: trimmedPhone,
       category: 'Walk-in',
@@ -64,7 +66,7 @@ export const AddCustomerView: React.FC<AddCustomerViewProps> = ({ onSaved, onVie
       creditDays: 15,
       outstandingBalance: 0,
       status: 'Active',
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: todayLocalISO(),
     };
 
     addCustomer(newCustomer);

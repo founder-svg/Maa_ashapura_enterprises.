@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { Header } from './components/Header';
 import { InvoicePrintModal } from './components/InvoicePrintModal';
@@ -92,8 +92,12 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Check URL parameters for direct public invoice link (?bill=INV-xxx or ?d=base64)
+  // Check URL parameters for direct public invoice link (?bill=INV-xxx or ?d=base64).
+  // Parsed ONCE (ref guard): every background invoices update otherwise
+  // re-created the public-bill object and re-triggered its auto-download.
+  const publicBillParsedRef = useRef(false);
   useEffect(() => {
+    if (publicBillParsedRef.current) return;
     if (typeof window !== 'undefined') {
       try {
         const params = new URLSearchParams(window.location.search);
@@ -101,15 +105,18 @@ export const App: React.FC = () => {
         const b64Data = params.get('d');
 
         if (b64Data) {
-          const jsonStr = decodeURIComponent(escape(atob(b64Data)));
+          const bytes = Uint8Array.from(atob(b64Data), c => c.charCodeAt(0));
+          const jsonStr = new TextDecoder().decode(bytes);
           const parsed = JSON.parse(jsonStr) as Invoice;
           setPublicBillInvoice(parsed);
+          publicBillParsedRef.current = true;
         } else if (billNo) {
           const matched = invoices.find(
-            i => i.invoiceNumber.toLowerCase() === billNo.toLowerCase()
+            i => (i.invoiceNumber || '').toLowerCase() === billNo.toLowerCase()
           );
           if (matched) {
             setPublicBillInvoice(matched);
+            publicBillParsedRef.current = true;
           }
         }
       } catch (err) {

@@ -34,7 +34,8 @@ import { driveService, initialDriveFiles } from '../services/driveService';
 import { apiClient } from '../services/apiClient';
 import { supabaseRestService } from '../services/supabaseClient';
 import { githubDbService } from '../services/githubDbService';
-import { MasterVaultPayload } from '../utils/disasterRecovery';
+import { MasterVaultPayload, verifyVaultChecksum } from '../utils/disasterRecovery';
+import { nextSequentialCode } from '../utils/numbering';
 
 const STORAGE_KEYS = {
   AGENCY: 'mae_lpg_agency',
@@ -69,7 +70,12 @@ function saveAndBroadcast<T>(key: string, value: T): void {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('mae-store-updated', { detail: { key } }));
     }
-  } catch {}
+  } catch (err) {
+    // Previously swallowed silently — a full localStorage quota meant the
+    // change lived only in memory and vanished on reload, with sibling
+    // views never notified. Surface it at least in the console.
+    console.warn(`[store] Failed to persist "${key}" (localStorage quota?):`, err);
+  }
 }
 
 /**
@@ -91,6 +97,28 @@ function applyPhase1FactoryResetIfNeeded(): void {
     try {
       const rawAgency = localStorage.getItem(STORAGE_KEYS.AGENCY);
       if (rawAgency) preservedAgency = JSON.parse(rawAgency) as AgencyProfile;
+    } catch {}
+
+    // Safety backup BEFORE wiping: a module-load reset (epoch bump, cleared
+    // flag, second device/profile) must never be able to destroy live data
+    // irrecoverably. Snapshot whatever business data exists right now.
+    try {
+      const snapshot: Record<string, string> = {};
+      let hasBusinessData = false;
+      Object.values(STORAGE_KEYS).forEach((k) => {
+        const raw = localStorage.getItem(k);
+        if (raw && raw !== '[]' && raw !== '{}' && raw !== 'null') {
+          snapshot[k] = raw;
+          if (k !== STORAGE_KEYS.AGENCY) hasBusinessData = true;
+        }
+      });
+      if (hasBusinessData) {
+        localStorage.setItem('mae_pre_factory_reset_backup', JSON.stringify({
+          created_at: new Date().toISOString(),
+          note: 'Automatic snapshot taken before the Phase-1 factory reset. Import via restore if needed.',
+          data: snapshot
+        }));
+      }
     } catch {}
 
     Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
@@ -204,7 +232,7 @@ export function useLPGStore() {
       setCustomers(prev => {
         const next = prev.map(c =>
           c.id === newInv.customerId
-            ? { ...c, outstandingBalance: c.outstandingBalance + newInv.amountDue }
+            ? { ...c, outstandingBalance: (Number(c.outstandingBalance) || 0) + (Number(newInv.amountDue) || 0) }
             : c
         );
         saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
@@ -213,55 +241,72 @@ export function useLPGStore() {
       });
     }
 
-    // 2. Adjust product inventory & log movements
+    // 2. Adjust product inventory & log movements.
+    // Lines are GROUPED by product first: duplicate rows for the same SKU
+    // must deduct their SUM (previously only the first matching line was
+    // deducted). Movements are computed BEFORE the setProducts updater —
+    // React does not guarantee when/if an updater runs before the next
+    // line executes, so building them inside it could lose the ledger.
+    const groupedLines = new Map<string, { quantity: number; empties: number }>();
+    (Array.isArray(newInv.items) ? newInv.items : []).forEach(item => {
+      const g = groupedLines.get(item.productId) || { quantity: 0, empties: 0 };
+      g.quantity += Number(item.quantity) || 0;
+      g.empties += Number(item.emptyCylindersReturned) || 0;
+      groupedLines.set(item.productId, g);
+    });
+    const movementStamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const uniqueMovId = () => `mov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const newMovements: InventoryMovement[] = [];
-    setProducts(prev => {
-      const next = prev.map(prod => {
-        const lineItem = newInv.items.find(i => i.productId === prod.id);
-        if (lineItem && prod.trackInventory) {
-          const emptyReturned = lineItem.emptyCylindersReturned || 0;
-          newMovements.push({
-            id: `mov-${Date.now()}-${prod.id}`,
-            date: new Date().toISOString().replace('T', ' ').substring(0, 16),
-            productId: prod.id,
-            productName: prod.name,
-            type: 'Sales Dispatch',
-            quantity: lineItem.quantity,
-            statusType: 'Filled',
-            fromLocation: 'Karmdhara Main Godown',
-            toLocation: `Customer (${newInv.customerName})`,
-            referenceNo: newInv.invoiceNumber,
-            performedBy: newInv.createdBy,
-            remarks: 'Automated dispatch on invoice generation'
-          });
-          if (emptyReturned > 0) {
-            newMovements.push({
-              id: `mov-${Date.now()}-emp-${prod.id}`,
-              date: new Date().toISOString().replace('T', ' ').substring(0, 16),
-              productId: prod.id,
-              productName: prod.name,
-              type: 'Empty Return',
-              quantity: emptyReturned,
-              statusType: 'Empty',
-              fromLocation: `Customer (${newInv.customerName})`,
-              toLocation: 'Karmdhara Main Godown',
-              referenceNo: newInv.invoiceNumber,
-              performedBy: newInv.createdBy,
-              remarks: 'Sound empty cylinders received back'
-            });
-          }
+    products.forEach(prod => {
+      const g = groupedLines.get(prod.id);
+      if (!g || !prod.trackInventory) return;
+      newMovements.push({
+        id: `${uniqueMovId()}-${prod.id}`,
+        date: movementStamp,
+        productId: prod.id,
+        productName: prod.name,
+        type: 'Sales Dispatch',
+        quantity: g.quantity,
+        statusType: 'Filled',
+        fromLocation: 'Karmdhara Main Godown',
+        toLocation: `Customer (${newInv.customerName})`,
+        referenceNo: newInv.invoiceNumber,
+        performedBy: newInv.createdBy,
+        remarks: 'Automated dispatch on invoice generation'
+      });
+      if (g.empties > 0) {
+        newMovements.push({
+          id: `${uniqueMovId()}-emp-${prod.id}`,
+          date: movementStamp,
+          productId: prod.id,
+          productName: prod.name,
+          type: 'Empty Return',
+          quantity: g.empties,
+          statusType: 'Empty',
+          fromLocation: `Customer (${newInv.customerName})`,
+          toLocation: 'Karmdhara Main Godown',
+          referenceNo: newInv.invoiceNumber,
+          performedBy: newInv.createdBy,
+          remarks: 'Sound empty cylinders received back'
+        });
+      }
+    });
+    if (groupedLines.size > 0) {
+      setProducts(prev => {
+        const next = prev.map(prod => {
+          const g = groupedLines.get(prod.id);
+          if (!g || !prod.trackInventory) return prod;
           return {
             ...prod,
-            stockFilled: Math.max(0, prod.stockFilled - lineItem.quantity),
-            stockEmpty: prod.stockEmpty + emptyReturned
+            stockFilled: Math.max(0, (Number(prod.stockFilled) || 0) - g.quantity),
+            stockEmpty: (Number(prod.stockEmpty) || 0) + g.empties
           };
-        }
-        return prod;
+        });
+        saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+        apiClient.syncCollection('products', next, `Stock dispatch for ${newInv.invoiceNumber}`).catch(() => {});
+        return next;
       });
-      saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
-      apiClient.syncCollection('products', next, `Stock dispatch for ${newInv.invoiceNumber}`).catch(() => {});
-      return next;
-    });
+    }
 
     if (newMovements.length > 0) {
       setMovements(prev => {
@@ -276,8 +321,10 @@ export function useLPGStore() {
     if (newInv.amountPaid > 0) {
       setReceipts(prev => {
         const newRec: PaymentReceipt = {
-          id: `rec-${Date.now()}`,
-          receiptNumber: `REC-${String(prev.length + 83).padStart(4, '0')}`,
+          id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          // Max-suffix + 1 (floor 82 preserves the legacy REC-0083 start).
+          // Length-based numbering reused numbers after any deletion.
+          receiptNumber: nextSequentialCode(prev.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 82),
           date: newInv.date,
           customerId: newInv.customerId,
           customerName: newInv.customerName,
@@ -306,7 +353,7 @@ export function useLPGStore() {
       }
     }).catch(() => {});
 
-    recordAudit('Billing', 'INVOICE_CREATED', newInv.invoiceNumber, `Billed ₹${newInv.grandTotal.toFixed(2)} to ${newInv.customerName}`);
+    recordAudit('Billing', 'INVOICE_CREATED', newInv.invoiceNumber, `Billed ₹${(Number(newInv.grandTotal) || 0).toFixed(2)} to ${newInv.customerName}`);
   };
 
   const addPaymentReceipt = (receipt: PaymentReceipt, invoiceId?: string) => {
@@ -444,24 +491,175 @@ export function useLPGStore() {
     recordAudit('Customers', 'CUSTOMER_DELETED', target?.name || customerId, 'Removed customer record');
   };
 
+  // --- Invoice edit/delete reconciliation -----------------------------------
+  // Previously updateInvoice/deleteInvoice only replaced/filtered the row:
+  // stock, customer balance, auto-receipts and the movement ledger kept the
+  // OLD values forever. The helpers below reverse the old invoice's effects
+  // and (for edits) apply the new ones.
+
+  const groupInvoiceLines = (inv: Invoice | null | undefined) => {
+    const grouped = new Map<string, { quantity: number; empties: number }>();
+    (inv && Array.isArray(inv.items) ? inv.items : []).forEach(item => {
+      const g = grouped.get(item.productId) || { quantity: 0, empties: 0 };
+      g.quantity += Number(item.quantity) || 0;
+      g.empties += Number(item.emptyCylindersReturned) || 0;
+      grouped.set(item.productId, g);
+    });
+    return grouped;
+  };
+
+  const reconcileInvoiceStockAndMovements = (oldInv: Invoice | null, newInv: Invoice | null) => {
+    const oldGrouped = groupInvoiceLines(oldInv);
+    const newGrouped = groupInvoiceLines(newInv);
+    const productIds = new Set<string>([...oldGrouped.keys(), ...newGrouped.keys()]);
+
+    if (productIds.size > 0) {
+      setProducts(prev => {
+        const next = prev.map(prod => {
+          if (!prod.trackInventory || !productIds.has(prod.id)) return prod;
+          const oldG = oldGrouped.get(prod.id) || { quantity: 0, empties: 0 };
+          const newG = newGrouped.get(prod.id) || { quantity: 0, empties: 0 };
+          return {
+            ...prod,
+            stockFilled: Math.max(0, (Number(prod.stockFilled) || 0) + oldG.quantity - newG.quantity),
+            stockEmpty: Math.max(0, (Number(prod.stockEmpty) || 0) - oldG.empties + newG.empties)
+          };
+        });
+        saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+        apiClient.syncCollection('products', next, `Stock reconciliation for ${(oldInv || newInv)?.invoiceNumber}`).catch(() => {});
+        return next;
+      });
+    }
+
+    // Movement ledger: drop this invoice's auto movements, then re-log the
+    // new lines (edits) so the ledger always matches the live invoice.
+    const stamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const freshMovements: InventoryMovement[] = [];
+    if (newInv) {
+      products.forEach(prod => {
+        const g = newGrouped.get(prod.id);
+        if (!g || !prod.trackInventory) return;
+        freshMovements.push({
+          id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${prod.id}`,
+          date: stamp,
+          productId: prod.id,
+          productName: prod.name,
+          type: 'Sales Dispatch',
+          quantity: g.quantity,
+          statusType: 'Filled',
+          fromLocation: 'Karmdhara Main Godown',
+          toLocation: `Customer (${newInv.customerName})`,
+          referenceNo: newInv.invoiceNumber,
+          performedBy: newInv.createdBy,
+          remarks: 'Automated dispatch on invoice generation'
+        });
+        if (g.empties > 0) {
+          freshMovements.push({
+            id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-emp-${prod.id}`,
+            date: stamp,
+            productId: prod.id,
+            productName: prod.name,
+            type: 'Empty Return',
+            quantity: g.empties,
+            statusType: 'Empty',
+            fromLocation: `Customer (${newInv.customerName})`,
+            toLocation: 'Karmdhara Main Godown',
+            referenceNo: newInv.invoiceNumber,
+            performedBy: newInv.createdBy,
+            remarks: 'Sound empty cylinders received back'
+          });
+        }
+      });
+    }
+    setMovements(prev => {
+      const kept = oldInv
+        ? prev.filter(m => !(m.referenceNo === oldInv.invoiceNumber && (m.type === 'Sales Dispatch' || m.type === 'Empty Return')))
+        : prev;
+      const next = [...freshMovements, ...kept];
+      saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+      apiClient.syncCollection('movements', next, `Movement ledger reconciliation for ${(oldInv || newInv)?.invoiceNumber}`).catch(() => {});
+      return next;
+    });
+  };
+
+  const reconcileInvoiceBalance = (oldInv: Invoice | null, newInv: Invoice | null) => {
+    const oldDue = oldInv ? (Number(oldInv.amountDue) || 0) : 0;
+    const newDue = newInv ? (Number(newInv.amountDue) || 0) : 0;
+    if (!oldDue && !newDue) return;
+    setCustomers(prev => {
+      const next = prev.map(c => {
+        let balance = Number(c.outstandingBalance) || 0;
+        let changed = false;
+        if (oldInv && c.id === oldInv.customerId) { balance = Math.max(0, balance - oldDue); changed = true; }
+        if (newInv && c.id === newInv.customerId) { balance = balance + newDue; changed = true; }
+        return changed ? { ...c, outstandingBalance: balance } : c;
+      });
+      saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
+      apiClient.syncCollection('customers', next, `Balance reconciliation for ${(oldInv || newInv)?.invoiceNumber}`).catch(() => {});
+      return next;
+    });
+  };
+
+  // Keep the auto-generated "Direct Billing" receipt in step with edits:
+  // replace it with one for the new paid amount, or remove it when deleted /
+  // fully unpaid. Manual receipts (other reference numbers) are untouched.
+  const reconcileInvoiceAutoReceipt = (oldInv: Invoice, newInv: Invoice | null) => {
+    setReceipts(prev => {
+      const isAutoReceipt = (r: PaymentReceipt) =>
+        r.invoiceNumber === oldInv.invoiceNumber &&
+        (r.referenceNo === 'Direct Billing' || (!!oldInv.paymentReference && r.referenceNo === oldInv.paymentReference));
+      let next = prev.filter(r => !isAutoReceipt(r));
+      const paid = newInv ? (Number(newInv.amountPaid) || 0) : 0;
+      if (newInv && paid > 0) {
+        const rec: PaymentReceipt = {
+          id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          receiptNumber: nextSequentialCode(next.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 82),
+          date: newInv.date,
+          customerId: newInv.customerId,
+          customerName: newInv.customerName,
+          amount: paid,
+          paymentMode: newInv.paymentMode === 'Credit' ? 'Cash' : newInv.paymentMode,
+          referenceNo: newInv.paymentReference || 'Direct Billing',
+          invoiceNumber: newInv.invoiceNumber,
+          receivedBy: newInv.createdBy
+        };
+        next = [rec, ...next];
+      }
+      saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
+      apiClient.syncCollection('receipts', next, `Auto-receipt reconciliation for ${oldInv.invoiceNumber}`).catch(() => {});
+      return next;
+    });
+  };
+
   const updateInvoice = (updated: Invoice) => {
+    const old = invoices.find(i => i.id === updated.id) || null;
     setInvoices(prev => {
       const next = prev.map(i => i.id === updated.id ? updated : i);
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
       apiClient.syncCollection('invoices', next, `Update invoice ${updated.invoiceNumber}`).catch(() => {});
       return next;
     });
-    recordAudit('Billing', 'INVOICE_UPDATED', updated.invoiceNumber, `Edited invoice total ₹${updated.grandTotal.toFixed(2)}`);
+    if (old) {
+      reconcileInvoiceStockAndMovements(old, updated);
+      reconcileInvoiceBalance(old, updated);
+      reconcileInvoiceAutoReceipt(old, updated);
+    }
+    recordAudit('Billing', 'INVOICE_UPDATED', updated.invoiceNumber, `Edited invoice total ₹${(Number(updated.grandTotal) || 0).toFixed(2)}`);
   };
 
   const deleteInvoice = (invoiceId: string) => {
-    const target = invoices.find(i => i.id === invoiceId);
+    const target = invoices.find(i => i.id === invoiceId) || null;
     setInvoices(prev => {
       const next = prev.filter(i => i.id !== invoiceId);
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
       apiClient.syncCollection('invoices', next, `Delete invoice ${target?.invoiceNumber || invoiceId}`).catch(() => {});
       return next;
     });
+    if (target) {
+      reconcileInvoiceStockAndMovements(target, null);
+      reconcileInvoiceBalance(target, null);
+      reconcileInvoiceAutoReceipt(target, null);
+    }
     recordAudit('Billing', 'INVOICE_DELETED', target?.invoiceNumber || invoiceId, 'Deleted GST invoice');
   };
 
@@ -497,32 +695,158 @@ export function useLPGStore() {
   };
 
   const deleteMovement = (movementId: string) => {
+    const target = movements.find(m => m.id === movementId);
     setMovements(prev => {
       const next = prev.filter(m => m.id !== movementId);
       saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
       apiClient.syncCollection('movements', next, `Delete stock movement ${movementId}`).catch(() => {});
       return next;
     });
+    // Reverse the stock effect for the unambiguous movement types so the
+    // ledger delete cannot leave phantom stock. (Adjustment/purchase
+    // movements have ambiguous direction — only the ledger row is removed.)
+    const qty = target ? (Number(target.quantity) || 0) : 0;
+    if (target && qty > 0 && (target.type === 'Sales Dispatch' || target.type === 'Empty Return')) {
+      setProducts(prev => {
+        const next = prev.map(p => {
+          if (p.id !== target.productId) return p;
+          if (target.type === 'Sales Dispatch') return { ...p, stockFilled: (Number(p.stockFilled) || 0) + qty };
+          return { ...p, stockEmpty: Math.max(0, (Number(p.stockEmpty) || 0) - qty) };
+        });
+        saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+        apiClient.syncCollection('products', next, `Stock reversal on movement delete ${movementId}`).catch(() => {});
+        return next;
+      });
+    }
+  };
+
+  // --- Receipt edit/delete reconciliation ------------------------------------
+  // addPaymentReceipt() moves money (customer balance, linked invoice paid
+  // amount) and empties (godown stock + movement). Editing/deleting a
+  // receipt must reverse the old effects and apply the new ones — previously
+  // it only replaced/filtered the receipt row.
+  // Auto-receipts created at billing time ("Direct Billing") never went
+  // through addPaymentReceipt(), so their paid amount was never deducted
+  // from the customer balance; reversing that would corrupt the balance.
+  const isAutoBillingReceipt = (r: PaymentReceipt) => r.referenceNo === 'Direct Billing';
+
+  const reconcileReceiptCustomerBalance = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
+    setCustomers(prev => {
+      const next = prev.map(c => {
+        let balance = Number(c.outstandingBalance) || 0;
+        let changed = false;
+        if (oldRec && !isAutoBillingReceipt(oldRec) && c.id === oldRec.customerId) { balance = balance + (Number(oldRec.amount) || 0); changed = true; }
+        if (newRec && !isAutoBillingReceipt(newRec) && c.id === newRec.customerId) { balance = Math.max(0, balance - (Number(newRec.amount) || 0)); changed = true; }
+        return changed ? { ...c, outstandingBalance: balance } : c;
+      });
+      saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
+      apiClient.syncCollection('customers', next, `Receipt balance reconciliation ${(oldRec || newRec)?.receiptNumber}`).catch(() => {});
+      return next;
+    });
+  };
+
+  const reconcileReceiptLinkedInvoice = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
+    const matchId = newRec?.invoiceId || oldRec?.invoiceId;
+    const matchNumber = newRec?.invoiceNumber || oldRec?.invoiceNumber;
+    if (!matchId && !matchNumber) return;
+    const delta = ((newRec && !isAutoBillingReceipt(newRec)) ? (Number(newRec.amount) || 0) : 0)
+      - ((oldRec && !isAutoBillingReceipt(oldRec)) ? (Number(oldRec.amount) || 0) : 0);
+    if (!delta) return;
+    setInvoices(prev => {
+      const next = prev.map(inv => {
+        const matches = matchId ? inv.id === matchId : inv.invoiceNumber === matchNumber;
+        if (!matches) return inv;
+        const newPaid = Math.max(0, (Number(inv.amountPaid) || 0) + delta);
+        const newDue = Math.max(0, (Number(inv.grandTotal) || 0) - newPaid);
+        const newStatus: Invoice['status'] = inv.status === 'Cancelled' || inv.status === 'Draft'
+          ? inv.status
+          : newPaid <= 0 ? 'Unpaid' : newDue <= 0 ? 'Paid' : 'Partially Paid';
+        return { ...inv, amountPaid: newPaid, amountDue: newDue, status: newStatus };
+      });
+      saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
+      apiClient.syncCollection('invoices', next, `Linked invoice reconciliation ${(oldRec || newRec)?.receiptNumber}`).catch(() => {});
+      return next;
+    });
+  };
+
+  const reconcileReceiptEmpties = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
+    const oldEmp = oldRec ? (Number(oldRec.emptyCylindersReturned) || 0) : 0;
+    const newEmp = newRec ? (Number(newRec.emptyCylindersReturned) || 0) : 0;
+    if (!oldEmp && !newEmp) return;
+    const fallbackProdId = products.find(p => p.category === 'LPG Cylinder')?.id;
+    const oldProdId = oldRec?.cylinderProductId || fallbackProdId;
+    const newProdId = newRec?.cylinderProductId || fallbackProdId;
+
+    if (oldProdId || newProdId) {
+      setProducts(prev => {
+        const next = prev.map(p => {
+          let stockEmpty = Number(p.stockEmpty) || 0;
+          let changed = false;
+          if (oldProdId && p.id === oldProdId) { stockEmpty = Math.max(0, stockEmpty - oldEmp); changed = true; }
+          if (newProdId && p.id === newProdId) { stockEmpty = stockEmpty + newEmp; changed = true; }
+          return changed ? { ...p, stockEmpty } : p;
+        });
+        saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+        apiClient.syncCollection('products', next, `Empty-stock reconciliation ${(oldRec || newRec)?.receiptNumber}`).catch(() => {});
+        return next;
+      });
+    }
+
+    const stamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    setMovements(prev => {
+      let next = oldRec
+        ? prev.filter(m => !(m.referenceNo === oldRec.receiptNumber && m.type === 'Empty Return'))
+        : prev;
+      if (newRec && newEmp > 0 && newProdId) {
+        const prod = products.find(p => p.id === newProdId);
+        next = [{
+          id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-pay-emp`,
+          date: stamp,
+          productId: newProdId,
+          productName: prod?.name || newRec.cylinderProductName || 'LPG Cylinder',
+          type: 'Empty Return',
+          quantity: newEmp,
+          statusType: 'Empty',
+          fromLocation: `Customer (${newRec.customerName})`,
+          toLocation: 'Karmdhara Main Godown',
+          referenceNo: newRec.receiptNumber,
+          performedBy: newRec.receivedBy,
+          remarks: `Empty bottles collected at payment (${newRec.paymentMode})`
+        }, ...next];
+      }
+      saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+      apiClient.syncCollection('movements', next, `Empty movement reconciliation ${(oldRec || newRec)?.receiptNumber}`).catch(() => {});
+      return next;
+    });
+  };
+
+  const reconcileReceipt = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
+    reconcileReceiptCustomerBalance(oldRec, newRec);
+    reconcileReceiptLinkedInvoice(oldRec, newRec);
+    reconcileReceiptEmpties(oldRec, newRec);
   };
 
   const updatePaymentReceipt = (updated: PaymentReceipt) => {
+    const old = receipts.find(r => r.id === updated.id) || null;
     setReceipts(prev => {
       const next = prev.map(r => r.id === updated.id ? updated : r);
       saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
       apiClient.syncCollection('receipts', next, `Update receipt ${updated.receiptNumber}`).catch(() => {});
       return next;
     });
+    if (old) reconcileReceipt(old, updated);
     recordAudit('Payments', 'RECEIPT_UPDATED', updated.receiptNumber, `Updated receipt ₹${updated.amount} (${updated.paymentMode})`);
   };
 
   const deletePaymentReceipt = (receiptId: string) => {
-    const target = receipts.find(r => r.id === receiptId);
+    const target = receipts.find(r => r.id === receiptId) || null;
     setReceipts(prev => {
       const next = prev.filter(r => r.id !== receiptId);
       saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
       apiClient.syncCollection('receipts', next, `Delete receipt ${target?.receiptNumber || receiptId}`).catch(() => {});
       return next;
     });
+    if (target) reconcileReceipt(target, null);
     recordAudit('Payments', 'RECEIPT_DELETED', target?.receiptNumber || receiptId, 'Deleted payment receipt');
   };
 
@@ -903,21 +1227,45 @@ export function useLPGStore() {
         ['audit_logs', setAuditLogs, STORAGE_KEYS.AUDIT_LOGS]
       ];
 
+      const localLengths: Record<string, number> = {
+        customers: customers.length, products: products.length, invoices: invoices.length,
+        bookings: bookings.length, deliveries: deliveries.length, movements: movements.length,
+        receipts: receipts.length, expenses: expenses.length, sales_team: salesTeam.length,
+        sales_visits: salesVisits.length, drive_files: driveFiles.length, audit_logs: auditLogs.length
+      };
+
       let updatedCount = 0;
       let lastSource = 'none';
       for (const [col, setter, lsKey] of pairs) {
         const res = await apiClient.pullCollection<any>(col);
-        if (res.data !== null) {
-          setter(res.data);
-          saveAndBroadcast(lsKey, res.data);
-          updatedCount++;
-          lastSource = res.source;
+        if (res.data === null || res.data === undefined) continue;
+        const isObjectCollection = col === 'agency' || col === 'tally_mapping';
+        const shapeOk = isObjectCollection
+          ? (typeof res.data === 'object' && !Array.isArray(res.data))
+          : Array.isArray(res.data);
+        if (!shapeOk) {
+          // Never let a malformed remote payload brick local state.
+          console.warn(`[sync] Skipping "${col}": unexpected payload shape from ${res.source}.`);
+          continue;
         }
+        // An empty remote collection must not silently wipe non-empty local
+        // data (stale/other-backend fallbacks made this possible). Skipping
+        // is safe: a legitimate full clear can be done explicitly in-app.
+        if (!isObjectCollection && Array.isArray(res.data) && res.data.length === 0 && (localLengths[col] || 0) > 0) {
+          console.warn(`[sync] Skipping empty remote "${col}" — local data (${localLengths[col]} records) preserved.`);
+          continue;
+        }
+        setter(res.data);
+        saveAndBroadcast(lsKey, res.data);
+        updatedCount++;
+        lastSource = res.source;
       }
 
-      const now = new Date().toISOString();
-      localStorage.setItem(STORAGE_KEYS.LAST_SYNCED, now);
-      setLastSyncedAt(now);
+      if (updatedCount > 0) {
+        const now = new Date().toISOString();
+        localStorage.setItem(STORAGE_KEYS.LAST_SYNCED, now);
+        setLastSyncedAt(now);
+      }
       setSyncStatus(updatedCount > 0 ? 'synced' : 'error');
       return { ok: updatedCount > 0, source: lastSource, updatedCount };
     } catch {
@@ -957,29 +1305,78 @@ export function useLPGStore() {
       }
     }
 
-    const now = new Date().toISOString();
-    localStorage.setItem(STORAGE_KEYS.LAST_SYNCED, now);
-    setLastSyncedAt(now);
-    setSyncStatus(errors.length === 0 ? 'synced' : 'error');
+    // Only claim "synced" (and stamp LAST_SYNCED) when at least one
+    // collection was actually written to a remote backend. Previously a
+    // local-only push reported success and stamped the sync time.
+    if (synced > 0 && errors.length === 0) {
+      const now = new Date().toISOString();
+      localStorage.setItem(STORAGE_KEYS.LAST_SYNCED, now);
+      setLastSyncedAt(now);
+      setSyncStatus('synced');
+    } else {
+      setSyncStatus('error');
+    }
     return { ok: errors.length === 0 && synced > 0, synced, errors };
   };
 
-  // Restore full system from Disaster Recovery Vault JSON
+  // Restore full system from Disaster Recovery Vault JSON.
+  // Validates BEFORE applying anything: checksum (v2 vaults), array/object
+  // shape per collection, and snapshots current data first. Previously any
+  // parsed JSON (e.g. {} or invoices:"x") was written straight into state +
+  // localStorage, bricking the app on every reload. Throws on invalid
+  // input; callers surface the message.
   const restoreFromVault = (vault: Partial<MasterVaultPayload>) => {
+    if (!vault || typeof vault !== 'object') {
+      throw new Error('Invalid backup file: not a Maa Ashapura vault JSON.');
+    }
+    const checksumStatus = verifyVaultChecksum(vault);
+    if (checksumStatus === false) {
+      throw new Error('Backup integrity check failed (checksum mismatch) — the file may be corrupted or tampered. Restore aborted; your current data is untouched.');
+    }
+
+    const arrayCollections: Array<[string, unknown]> = [
+      ['customers', vault.customers], ['products', vault.products], ['invoices', vault.invoices],
+      ['bookings', vault.bookings], ['deliveries', vault.deliveries], ['movements', vault.movements],
+      ['receipts', vault.receipts], ['expenses', vault.expenses],
+      ['salesTeam', (vault as any).salesTeam], ['salesVisits', (vault as any).salesVisits],
+      ['driveFiles', vault.driveFiles], ['auditLogs', (vault as any).auditLogs]
+    ];
+    for (const [name, value] of arrayCollections) {
+      if (value !== undefined && !Array.isArray(value)) {
+        throw new Error(`Invalid backup: "${name}" must be an array. Restore aborted; your current data is untouched.`);
+      }
+    }
+    if (vault.agency !== undefined && (vault.agency === null || typeof vault.agency !== 'object' || Array.isArray(vault.agency))) {
+      throw new Error('Invalid backup: "agency" must be an object. Restore aborted; your current data is untouched.');
+    }
+    if (vault.tallyMapping !== undefined && (vault.tallyMapping === null || typeof vault.tallyMapping !== 'object' || Array.isArray(vault.tallyMapping))) {
+      throw new Error('Invalid backup: "tallyMapping" must be an object. Restore aborted; your current data is untouched.');
+    }
+
+    // Snapshot current local data so a bad restore is recoverable.
+    try {
+      const snapshot: Record<string, string> = {};
+      Object.values(STORAGE_KEYS).forEach(k => {
+        const raw = localStorage.getItem(k);
+        if (raw) snapshot[k] = raw;
+      });
+      localStorage.setItem('mae_pre_restore_backup', JSON.stringify({ created_at: new Date().toISOString(), data: snapshot }));
+    } catch {}
+
     if (vault.agency) { setAgencyState(vault.agency); saveAndBroadcast(STORAGE_KEYS.AGENCY, vault.agency); }
-    if (vault.customers) { setCustomers(vault.customers); saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, vault.customers); }
-    if (vault.products) { setProducts(vault.products); saveAndBroadcast(STORAGE_KEYS.PRODUCTS, vault.products); }
-    if (vault.invoices) { setInvoices(vault.invoices); saveAndBroadcast(STORAGE_KEYS.INVOICES, vault.invoices); }
-    if (vault.bookings) { setBookings(vault.bookings); saveAndBroadcast(STORAGE_KEYS.BOOKINGS, vault.bookings); }
-    if (vault.deliveries) { setDeliveries(vault.deliveries); saveAndBroadcast(STORAGE_KEYS.DELIVERIES, vault.deliveries); }
-    if (vault.movements) { setMovements(vault.movements); saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, vault.movements); }
-    if (vault.receipts) { setReceipts(vault.receipts); saveAndBroadcast(STORAGE_KEYS.RECEIPTS, vault.receipts); }
-    if (vault.expenses) { setExpenses(vault.expenses); saveAndBroadcast(STORAGE_KEYS.EXPENSES, vault.expenses); }
-    if ((vault as any).salesTeam) { setSalesTeam((vault as any).salesTeam); saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, (vault as any).salesTeam); }
-    if ((vault as any).salesVisits) { setSalesVisits((vault as any).salesVisits); saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, (vault as any).salesVisits); }
+    if (Array.isArray(vault.customers)) { setCustomers(vault.customers); saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, vault.customers); }
+    if (Array.isArray(vault.products)) { setProducts(vault.products); saveAndBroadcast(STORAGE_KEYS.PRODUCTS, vault.products); }
+    if (Array.isArray(vault.invoices)) { setInvoices(vault.invoices); saveAndBroadcast(STORAGE_KEYS.INVOICES, vault.invoices); }
+    if (Array.isArray(vault.bookings)) { setBookings(vault.bookings); saveAndBroadcast(STORAGE_KEYS.BOOKINGS, vault.bookings); }
+    if (Array.isArray(vault.deliveries)) { setDeliveries(vault.deliveries); saveAndBroadcast(STORAGE_KEYS.DELIVERIES, vault.deliveries); }
+    if (Array.isArray(vault.movements)) { setMovements(vault.movements); saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, vault.movements); }
+    if (Array.isArray(vault.receipts)) { setReceipts(vault.receipts); saveAndBroadcast(STORAGE_KEYS.RECEIPTS, vault.receipts); }
+    if (Array.isArray(vault.expenses)) { setExpenses(vault.expenses); saveAndBroadcast(STORAGE_KEYS.EXPENSES, vault.expenses); }
+    if (Array.isArray((vault as any).salesTeam)) { setSalesTeam((vault as any).salesTeam); saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, (vault as any).salesTeam); }
+    if (Array.isArray((vault as any).salesVisits)) { setSalesVisits((vault as any).salesVisits); saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, (vault as any).salesVisits); }
     if (vault.tallyMapping) { setTallyMappingState(vault.tallyMapping); saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, vault.tallyMapping); }
-    if (vault.driveFiles) { setDriveFiles(vault.driveFiles); saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, vault.driveFiles); }
-    if ((vault as any).auditLogs) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
+    if (Array.isArray(vault.driveFiles)) { setDriveFiles(vault.driveFiles); saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, vault.driveFiles); }
+    if (Array.isArray((vault as any).auditLogs)) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
     recordAudit('Disaster Recovery', 'VAULT_RESTORED', 'Master Database Backup', `Restored ${vault.invoices?.length || 0} invoices & ${vault.customers?.length || 0} customers`);
   };
 

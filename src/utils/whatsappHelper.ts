@@ -1,26 +1,33 @@
 import { Invoice } from '../types';
 
+/** Money formatting that never prints "NaN" for legacy/missing fields. */
+const amt = (value: unknown): string => {
+  const n = Number(value);
+  return (Number.isFinite(n) ? n : 0).toFixed(2);
+};
+
 export function formatWhatsAppMessage(invoice: Invoice, dealerName: string = 'Maa Ashapura Enterprise', dealerPhone: string = '7801921514'): string {
-  const itemLines = invoice.items.map(item => 
-    `• ${item.productName} x ${item.quantity} = ₹${item.lineTotal.toFixed(2)}`
+  const items = Array.isArray(invoice.items) ? invoice.items : [];
+  const itemLines = items.map(item =>
+    `• ${item.productName || 'LPG Product'} x ${Number(item.quantity) || 0} = ₹${amt(item.lineTotal)}`
   ).join('\n');
 
   return `*GST TAX INVOICE - ${dealerName.toUpperCase()}*
 ---------------------------------------
-Dear *${invoice.customerName}*,
+Dear *${invoice.customerName || 'Customer'}*,
 Thank you for your LPG cylinder refill / order!
 
-📄 *Invoice No:* ${invoice.invoiceNumber}
-📅 *Date:* ${invoice.date}
+📄 *Invoice No:* ${invoice.invoiceNumber || ''}
+📅 *Date:* ${invoice.date || ''}
 
 *Order Summary:*
-${itemLines}
+${itemLines || '• LPG cylinder refill'}
 
-💰 *Taxable Base:* ₹${invoice.taxableTotal.toFixed(2)}
-📊 *Total GST:* ₹${invoice.totalGst.toFixed(2)}
-🏷️ *Grand Total:* ₹${invoice.grandTotal.toFixed(2)}
-✅ *Amount Paid:* ₹${invoice.amountPaid.toFixed(2)}
-⏳ *Balance Due:* ₹${invoice.amountDue.toFixed(2)}
+💰 *Taxable Base:* ₹${amt(invoice.taxableTotal)}
+📊 *Total GST:* ₹${amt(invoice.totalGst)}
+🏷️ *Grand Total:* ₹${amt(invoice.grandTotal)}
+✅ *Amount Paid:* ₹${amt(invoice.amountPaid)}
+⏳ *Balance Due:* ₹${amt(invoice.amountDue)}
 
 ---------------------------------------
 *MAA ASHAPURA ENTERPRISE*

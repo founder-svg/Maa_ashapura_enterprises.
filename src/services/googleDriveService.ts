@@ -84,8 +84,16 @@ export const googleDriveService = {
   },
 
   setClientId(clientId: string): void {
-    storageSet(GDRIVE_CLIENT_ID_KEY, clientId.trim());
+    const previous = this.getClientId();
+    const next = clientId.trim();
+    storageSet(GDRIVE_CLIENT_ID_KEY, next);
     cachedToken = null;
+    // A different Client ID usually means a different Google account:
+    // drop the cached folder id so the new account does not inherit (and
+    // fail against) the previous account's folder.
+    if (previous && next && previous !== next) {
+      storageSet(GDRIVE_FOLDER_ID_KEY, '');
+    }
   },
 
   isConfigured(): boolean {
@@ -243,7 +251,7 @@ export const googleDriveService = {
 
   /** Upload a full-system backup (Master Vault JSON) to Google Drive. */
   async uploadBackupJson(payload: unknown): Promise<GoogleDriveUploadResult> {
-    const stamp = new Date().toISOString().split('T')[0];
+    const stamp = todayLocalISO();
     return this.uploadTextFile(`MaaAshapura_Backup_${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json');
   },
 
@@ -257,4 +265,5 @@ export const googleDriveService = {
     const data = (await res.json()) as { files?: Array<{ id: string; name: string; mimeType?: string; webViewLink?: string; createdTime?: string }> };
     return data.files || [];
   },
-};
+};import { todayLocalISO } from '../utils/dateUtils';
+

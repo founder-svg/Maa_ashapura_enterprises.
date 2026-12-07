@@ -1,3 +1,4 @@
+import { nextSequentialCode } from '../utils/numbering';
 import React, { useState } from 'react';
 import {
   Plus,
@@ -36,7 +37,7 @@ export const InventoryView: React.FC = () => {
   const openCreateProductModal = () => {
     setEditingProduct(null);
     setProdName('');
-    setProdSku(`GOGAS-${products.length + 10}`);
+    setProdSku(nextSequentialCode(products.map(p => p.sku), n => `GOGAS-${n}`, 9));
     setProdCategory('LPG Cylinder');
     setProdHsn('27111900');
     setProdGst(18);
@@ -235,7 +236,14 @@ export const InventoryView: React.FC = () => {
               </div>
               {p.trackInventory && (
                 <button
-                  onClick={() => setSelectedProduct(p)}
+                  onClick={() => {
+                    // Fresh deltas per product — a cancelled audit must not
+                    // leak its numbers onto the next SKU.
+                    setDeltaFilled(0);
+                    setDeltaEmpty(0);
+                    setDeltaDamaged(0);
+                    setSelectedProduct(p);
+                  }}
                   className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
                 >
                   Stock Audit
@@ -518,7 +526,12 @@ export const InventoryView: React.FC = () => {
 
             <div className="flex justify-end gap-2 pt-2 border-t">
               <button
-                onClick={() => setSelectedProduct(null)}
+                onClick={() => {
+                  setSelectedProduct(null);
+                  setDeltaFilled(0);
+                  setDeltaEmpty(0);
+                  setDeltaDamaged(0);
+                }}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
               >
                 Cancel

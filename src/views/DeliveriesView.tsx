@@ -1,3 +1,5 @@
+import { nextSequentialCode } from '../utils/numbering';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import {
   Truck,
@@ -86,7 +88,7 @@ export const DeliveriesView: React.FC = () => {
       );
       addDelivery({
         id: `del-${Date.now()}`,
-        deliveryNumber: `DEL-${String(deliveries.length + 45).padStart(3, '0')}`,
+        deliveryNumber: nextSequentialCode(deliveries.map(d => d.deliveryNumber), n => `DEL-${String(n).padStart(3, '0')}`, 44),
         customerId: matchedCustomer?.id || `cust-walkin-${Date.now()}`,
         customerName,
         customerPhone: matchedCustomer?.phone || '9825000000',
@@ -94,7 +96,7 @@ export const DeliveriesView: React.FC = () => {
         assignedStaff,
         driverPhone: '9825100000',
         vehicleNo,
-        deliveryDate: new Date().toISOString().split('T')[0],
+        deliveryDate: todayLocalISO(),
         productName,
         quantity,
         status,
@@ -224,6 +226,10 @@ export const DeliveriesView: React.FC = () => {
                 onClick={() => {
                   setActiveDelivery(d);
                   setEmptyCount(d.quantity);
+                  // Reset stale payment from a previous reconcile session —
+                  // otherwise a cancelled ₹5,000 entry is confirmed against
+                  // the next delivery.
+                  setPaymentAmount(0);
                 }}
                 className="w-full py-2 bg-[#061A48] hover:bg-blue-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
               >
@@ -436,7 +442,7 @@ export const DeliveriesView: React.FC = () => {
 
             <div className="flex justify-end gap-2 pt-3 border-t">
               <button
-                onClick={() => setActiveDelivery(null)}
+                onClick={() => { setActiveDelivery(null); setPaymentAmount(0); }}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
               >
                 Cancel

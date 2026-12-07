@@ -4,6 +4,7 @@ import { BackendMode } from '../types';
 
 const BACKEND_MODE_KEY = 'mae_backend_mode';
 const EXPRESS_URL_KEY = 'mae_express_api_url';
+const EXPRESS_TOKEN_KEY = 'mae_express_api_token';
 
 export interface BackendConnectionInfo {
   mode: BackendMode;
@@ -38,6 +39,31 @@ export function setExpressApiUrl(url: string): void {
   }
 }
 
+/**
+ * Express API access token (JWT from POST /api/auth/login on the server).
+ * The server now requires authentication on all CRM/drive routes — without
+ * a token, Express-mode sync correctly fails with 401 instead of silently
+ * writing to an unauthenticated backend.
+ */
+export function getExpressApiToken(): string {
+  if (typeof window === 'undefined') return '';
+  return localStorage.getItem(EXPRESS_TOKEN_KEY) || '';
+}
+
+export function setExpressApiToken(token: string): void {
+  if (typeof window !== 'undefined') {
+    const clean = token.trim();
+    if (clean) localStorage.setItem(EXPRESS_TOKEN_KEY, clean);
+    else localStorage.removeItem(EXPRESS_TOKEN_KEY);
+    window.dispatchEvent(new CustomEvent('mae-backend-config-updated'));
+  }
+}
+
+function expressHeaders(): Record<string, string> {
+  const token = getExpressApiToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export const apiClient = {
   getConnectionInfo(): BackendConnectionInfo {
     return {
@@ -70,11 +96,15 @@ export const apiClient = {
       try {
         const res = await fetch(`${getExpressApiUrl()}/api/crm/collections/${collection}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...expressHeaders() },
           body: JSON.stringify({ data: payload, commitMessage })
         });
         if (res.ok) return { ok: true, target: 'express' };
-        return { ok: false, target: 'express', error: `HTTP ${res.status}` };
+        return {
+          ok: false,
+          target: 'express',
+          error: `HTTP ${res.status}${res.status === 401 ? ' (Express login token required — paste one in Cloud Backend settings)' : ''}`
+        };
       } catch (err: any) {
         return { ok: false, target: 'express', error: err?.message };
       }
@@ -91,7 +121,14 @@ export const apiClient = {
       return { ok: ghRes.ok, target: 'github', error: ghRes.error };
     }
 
-    return { ok: true, target: 'local_cache' };
+    // Nothing was written anywhere remote. Report failure honestly instead
+    // of a fake success — callers that only check `ok` (e.g. the Cloud
+    // Backend modal) previously told users "synced" for a local-only write.
+    return {
+      ok: false,
+      target: 'local_cache',
+      error: 'No cloud backend configured — saved to this browser only. Add a GitHub token, Supabase keys, or set Express mode.'
+    };
   },
 
   /**
@@ -100,19 +137,28 @@ export const apiClient = {
   async pullCollection<T>(collection: string): Promise<{ data: T | null; source: string }> {
     const mode = getBackendMode();
 
+    // NOTE: no silent cross-backend fallback. If the selected backend
+    // (Express/Supabase) fails, return null so callers keep their current
+    // local data. Previously a failed Express/Supabase pull quietly fell
+    // through to GitHub — a DIFFERENT database — and overwrote local state
+    // with whichever data happened to be there.
     if (mode === 'express') {
       try {
-        const res = await fetch(`${getExpressApiUrl()}/api/crm/collections/${collection}`);
+        const res = await fetch(`${getExpressApiUrl()}/api/crm/collections/${collection}`, {
+          headers: { ...expressHeaders() }
+        });
         if (res.ok) {
           const json = await res.json();
           return { data: json.data as T, source: 'express_api' };
         }
       } catch {}
+      return { data: null, source: 'express_api' };
     }
 
     if (mode === 'supabase' && getSupabaseConfig().configured) {
       const sb = await supabaseRestService.pullCollection<T>(collection);
       if (sb.ok && sb.data !== null) return { data: sb.data, source: 'supabase' };
+      return { data: null, source: 'supabase' };
     }
 
     // Pull from GitHub Repo DB

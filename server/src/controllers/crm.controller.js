@@ -1,6 +1,9 @@
 const githubDb = require('../utils/githubDbAdapter');
 const microPdf = require('../utils/microPdfGenerator');
 
+// Collections stored as JSON objects (all others must be arrays).
+const OBJECT_COLLECTIONS = ['agency', 'meta', 'tally_mapping'];
+
 const ALLOWED_COLLECTIONS = [
   'agency',
   'customers',
@@ -51,6 +54,20 @@ exports.saveCollection = async (req, res, next) => {
       return res.status(400).json({ success: false, message: `Unknown collection: ${collection}` });
     }
     const payload = req.body.data ?? req.body;
+    // Validate shape before persisting: array collections must be arrays and
+    // object collections must be plain objects. A poisoned payload would
+    // otherwise crash every subsequent read of that collection.
+    const isValidShape = OBJECT_COLLECTIONS.includes(collection)
+      ? payload !== null && typeof payload === 'object' && !Array.isArray(payload)
+      : Array.isArray(payload);
+    if (!isValidShape) {
+      return res.status(400).json({
+        success: false,
+        message: OBJECT_COLLECTIONS.includes(collection)
+          ? `Collection "${collection}" expects a JSON object payload.`
+          : `Collection "${collection}" expects a JSON array payload.`
+      });
+    }
     const syncInfo = await githubDb.writeCollection(
       collection,
       payload,
@@ -65,15 +82,17 @@ exports.saveCollection = async (req, res, next) => {
 exports.createInvoiceAndArchivePdf = async (req, res, next) => {
   try {
     const invoice = req.body;
-    const invoices = await githubDb.readCollection('invoices');
-    const updatedInvoices = [invoice, ...invoices.filter(i => i.id !== invoice.id)];
-    const dbSync = await githubDb.writeCollection(
-      'invoices',
-      updatedInvoices,
-      `Invoice ${invoice.invoiceNumber} created for ${invoice.customerName}`
-    );
-
-    // Auto-generate compact vector PDF (<10KB) and archive in GitHub `archive/invoices/`
+    if (!invoice || typeof invoice !== 'object' || !invoice.id || !invoice.invoiceNumber) {
+      return res.status(400).json({
+        success: false,
+        message: 'A valid invoice object with id and invoiceNumber is required.'
+      });
+    }
+    // Order matters (bugfix): generate + archive the PDF FIRST. Previously
+    // the invoice was persisted before PDF generation, so a PDF failure
+    // returned 500 while the invoice existed — client retries then created
+    // duplicates. An orphaned PDF (if the invoice write later fails) is
+    // harmless by comparison.
     const { buffer, sizeKB } = microPdf.generateInvoicePdf(invoice);
     const cleanNo = (invoice.invoiceNumber || 'INV').replace(/[^a-zA-Z0-9-_]/g, '_');
     const pdfPath = `archive/invoices/Invoice_${cleanNo}.pdf`;
@@ -83,8 +102,18 @@ exports.createInvoiceAndArchivePdf = async (req, res, next) => {
       `Archive Invoice PDF ${invoice.invoiceNumber} (${sizeKB} KB)`
     );
 
+    const storedInvoices = await githubDb.readCollection('invoices');
+    const invoices = Array.isArray(storedInvoices) ? storedInvoices : [];
+    const updatedInvoices = [invoice, ...invoices.filter(i => i.id !== invoice.id)];
+    const dbSync = await githubDb.writeCollection(
+      'invoices',
+      updatedInvoices,
+      `Invoice ${invoice.invoiceNumber} created for ${invoice.customerName}`
+    );
+
     // Log to drive_files collection
-    const driveFiles = await githubDb.readCollection('drive_files');
+    const storedDriveFiles = await githubDb.readCollection('drive_files');
+    const driveFiles = Array.isArray(storedDriveFiles) ? storedDriveFiles : [];
     const driveRecord = {
       id: `df-${Date.now()}`,
       title: `Invoice ${invoice.invoiceNumber} - ${invoice.customerName}`,
@@ -116,12 +145,17 @@ exports.createInvoiceAndArchivePdf = async (req, res, next) => {
 
 exports.getAnalyticsSummary = async (req, res, next) => {
   try {
-    const [invoices, customers, products, expenses] = await Promise.all([
+    const asArray = (v) => (Array.isArray(v) ? v : []);
+    const [rawInvoices, rawCustomers, rawProducts, rawExpenses] = await Promise.all([
       githubDb.readCollection('invoices'),
       githubDb.readCollection('customers'),
       githubDb.readCollection('products'),
       githubDb.readCollection('expenses')
     ]);
+    const invoices = asArray(rawInvoices);
+    const customers = asArray(rawCustomers);
+    const products = asArray(rawProducts);
+    const expenses = asArray(rawExpenses);
     const totalSales = invoices.reduce((s, i) => s + Number(i.grandTotal || 0), 0);
     const totalGst = invoices.reduce((s, i) => s + Number(i.totalGst || 0), 0);
     const totalOutstanding = customers.reduce((s, c) => s + Number(c.outstandingBalance || 0), 0);

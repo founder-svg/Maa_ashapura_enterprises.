@@ -1,3 +1,4 @@
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState, useMemo, useRef } from 'react';
 import {
   HardDrive,
@@ -139,9 +140,9 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       const q = searchTerm.toLowerCase();
       list = list.filter(
         f =>
-          f.file_name.toLowerCase().includes(q) ||
-          f.title.toLowerCase().includes(q) ||
-          f.folder_category.toLowerCase().includes(q)
+          (f.file_name || '').toLowerCase().includes(q) ||
+          (f.title || '').toLowerCase().includes(q) ||
+          (f.folder_category || '').toLowerCase().includes(q)
       );
     }
 
@@ -304,7 +305,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
         if (res.fileId) {
           addDriveFile({
             id: `df-${Date.now()}`,
-            title: `Google Drive Backup (${new Date().toISOString().split('T')[0]})`,
+            title: `Google Drive Backup (${todayLocalISO()})`,
             file_name: res.fileName || 'MaaAshapura_Backup.json',
             folder_category: 'Backups',
             drive_id: chainHierarchy.primaryDriveId || 'drive_a',
@@ -345,8 +346,10 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
         const parsed = JSON.parse(String(reader.result || '{}')) as MasterVaultPayload;
         restoreFromVault(parsed);
         setBannerMsg(`System Restored from ${file.name} (${parsed.invoices?.length || 0} invoices loaded)!`);
-      } catch {
-        setBannerMsg('Invalid backup JSON file. Please select a valid MaaAshapura_LPG_Vault_*.json file.');
+      } catch (err) {
+        setBannerMsg(err instanceof Error && err.message
+          ? err.message
+          : 'Invalid backup JSON file. Please select a valid MaaAshapura_LPG_Vault_*.json file.');
       }
     };
     reader.readAsText(file);
@@ -800,7 +803,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                       </span>
                     </td>
                     <td className="py-3 px-4 font-mono font-semibold text-slate-700">
-                      {file.drive_id.toUpperCase()}
+                      {(file.drive_id || '').toUpperCase()}
                     </td>
                     <td className="py-3 px-4">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -989,7 +992,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Storage Drive:</span>
-                  <span className="font-mono font-bold text-blue-900">{viewingFile.drive_id.toUpperCase()} ({viewingFile.drive_provider})</span>
+                  <span className="font-mono font-bold text-blue-900">{(viewingFile.drive_id || '').toUpperCase()} ({viewingFile.drive_provider})</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">File Size:</span>

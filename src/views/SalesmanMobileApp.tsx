@@ -1,3 +1,4 @@
+import { nextSequentialCode } from '../utils/numbering';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   MapPin,
@@ -68,13 +69,16 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
   // Resolve matching salesman agent record for this signed-in user (or auto-provision one)
   const matchedAgent: SalesAgentLocation =
-    salesTeam.find(
-      (a) =>
-        (currentUser.salesAgentId && a.id === currentUser.salesAgentId) ||
-        a.name.toLowerCase().includes((currentUser.firstName || '').toLowerCase()) ||
-        (currentUser.phone &&
-          (a.phone || '').replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
-    ) || {
+    salesTeam.find((a) => {
+      if (currentUser.salesAgentId && a.id === currentUser.salesAgentId) return true;
+      // Guarded matching (see SalesTrackingView): empty/short first names
+      // must never substring-match an arbitrary roster agent.
+      const firstNameKey = (currentUser.firstName || '').trim().toLowerCase();
+      if (firstNameKey.length >= 3 && (a.name || '').toLowerCase().includes(firstNameKey)) return true;
+      const userPhoneDigits = (currentUser.phone || '').replace(/\D/g, '');
+      if (userPhoneDigits.length >= 10 && (a.phone || '').replace(/\D/g, '').endsWith(userPhoneDigits.slice(-8))) return true;
+      return false;
+    }) || {
       id: currentUser.salesAgentId || `sa-${currentUser.id}`,
       name: currentUser.name || `${currentUser.firstName} ${currentUser.lastName}`.trim(),
       phone: currentUser.phone || '7801921514',
@@ -304,7 +308,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     }
 
     const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
-    const visitNo = `SV-${String(salesVisits.length + 101).padStart(4, '0')}`;
+    const visitNo = nextSequentialCode(salesVisits.map(v => v.visitNumber), n => `SV-${String(n).padStart(4, '0')}`, 100);
     const defaultProd = products[0];
 
     const newVisit: SalesVisitOrder = {

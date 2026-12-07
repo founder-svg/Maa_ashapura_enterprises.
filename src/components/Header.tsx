@@ -55,13 +55,13 @@ export const Header: React.FC<HeaderProps> = ({
     if (!q) return { invoices: [], customers: [], products: [] };
     return {
       invoices: invoices.filter(
-        i => i.invoiceNumber.toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q)
+        i => (i.invoiceNumber || '').toLowerCase().includes(q) || (i.customerName || '').toLowerCase().includes(q)
       ).slice(0, 4),
       customers: customers.filter(
         c => (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q)
       ).slice(0, 3),
       products: products.filter(
-        p => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)
+        p => (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q)
       ).slice(0, 3)
     };
   }, [globalQuery, invoices, customers, products]);

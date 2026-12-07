@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import { todayLocalISO, toLocalISODate } from '../utils/dateUtils';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   ChevronLeft,
@@ -21,7 +22,7 @@ import wixfoxLogo from '../assets/wixfox-logo.png';
 
 type Preset = 'all' | 'today' | 'yesterday' | 'month' | 'last_month' | 'custom';
 
-const todayStr = () => new Date().toISOString().split('T')[0];
+const todayStr = () => todayLocalISO();
 const dateKey = (d: string) => (d || '').slice(0, 7);
 const shiftMonthKey = (key: string, delta: number) => {
   const [y, m] = key.split('-').map(Number);
@@ -57,6 +58,12 @@ export const TallyCenterView: React.FC = () => {
   const [calendarMonth, setCalendarMonth] = useState(dateKey(todayStr()));
   const [expandedVoucher, setExpandedVoucher] = useState('');
   const [showMappingModal, setShowMappingModal] = useState(false);
+  // Draft mapping: edits commit to the store (one cloud sync) only on Save,
+  // instead of a cloud write per keystroke.
+  const [tallyDraft, setTallyDraft] = useState(tallyMapping);
+  useEffect(() => {
+    if (showMappingModal) setTallyDraft(tallyMapping);
+  }, [showMappingModal, tallyMapping]);
   const [exportMsg, setExportMsg] = useState('');
   const [exportError, setExportError] = useState('');
 
@@ -66,7 +73,7 @@ export const TallyCenterView: React.FC = () => {
     const today = todayStr();
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().split('T')[0];
+    const yesterdayStr = toLocalISODate(yesterday);
 
     switch (preset) {
       case 'today':
@@ -676,8 +683,8 @@ export const TallyCenterView: React.FC = () => {
                   <label className="block font-bold text-slate-700 mb-1">{f.label}</label>
                   <input
                     type="text"
-                    value={tallyMapping[f.key]}
-                    onChange={(e) => setTallyMapping({ ...tallyMapping, [f.key]: e.target.value })}
+                    value={tallyDraft[f.key]}
+                    onChange={(e) => setTallyDraft(prev => ({ ...prev, [f.key]: e.target.value }))}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900"
                   />
                 </div>
@@ -685,7 +692,7 @@ export const TallyCenterView: React.FC = () => {
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t">
               <button
-                onClick={() => setShowMappingModal(false)}
+                onClick={() => { setTallyMapping(tallyDraft); setShowMappingModal(false); }}
                 className="px-4 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white rounded-xl shadow-md"
               >
                 Save Mappings

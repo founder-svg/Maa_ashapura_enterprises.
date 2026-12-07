@@ -1,4 +1,5 @@
-﻿import React, { useState } from 'react';
+﻿import { todayLocalISO } from '../utils/dateUtils';
+import React, { useState } from 'react';
 import { 
   FileSpreadsheet, 
   Search, 
@@ -123,10 +124,10 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   };
 
   const filteredInvoices = invoices.filter(inv => {
-    const matchesSearch = 
-      inv.invoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      inv.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      inv.customerPhone.includes(searchQuery);
+    const matchesSearch =
+      (inv.invoiceNumber || '').toLowerCase().includes((searchQuery || '').toLowerCase()) ||
+      (inv.customerName || '').toLowerCase().includes((searchQuery || '').toLowerCase()) ||
+      (inv.customerPhone || '').includes(searchQuery || '');
 
     const matchesStatus = statusFilter === 'All' || inv.status === statusFilter;
 
@@ -135,7 +136,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
 
   const handleExportCSV = () => {
     const csv = '\uFEFF' + generateTallyCSV(filteredInvoices);
-    downloadFile(csv, `Invoices_Export_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8');
+    downloadFile(csv, `Invoices_Export_${todayLocalISO()}.csv`, 'text/csv;charset=utf-8');
   };
 
   /* ---------- Tally Accounting Module (Dashboard-style strip on this page) ---------- */
@@ -151,7 +152,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
     if (!tallyGuard()) return;
     downloadFile(
       '\uFEFF' + generateTallyCSV(filteredInvoices),
-      `Maa_Ashapura_Tally_CSV_${new Date().toISOString().split('T')[0]}.csv`,
+      `Maa_Ashapura_Tally_CSV_${todayLocalISO()}.csv`,
       'text/csv;charset=utf-8',
     );
   };
@@ -165,7 +166,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
     if (!tallyGuard()) return;
     downloadFile(
       generateTallyXML(filteredInvoices, tallyMapping),
-      `Maa_Ashapura_Tally_Vouchers_${new Date().toISOString().split('T')[0]}.xml`,
+      `Maa_Ashapura_Tally_Vouchers_${todayLocalISO()}.xml`,
       'application/xml;charset=utf-8',
     );
   };

@@ -157,18 +157,29 @@ CREATE INDEX IF NOT EXISTS idx_sales_visits_salesman ON sales_visits (salesman_i
 CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices (customer_id);
 
 -- Pre-seed Default Authorized Agency Accounts (Proprietor + Office + Godown + Field Sales APK)
-INSERT INTO crm_users (id, email, password, first_name, last_name, name, phone, role, account_type, sales_agent_id, approved_by_email)
-VALUES
-    ('usr-boss-001', 'maaashapura.gogas@gmail.com', 'ashapura@123', 'Bharatbhai', 'Patel', 'Bharatbhai K. Patel (Proprietor)', '7801921514', 'Boss / Proprietor (Full Access)', 'boss', NULL, 'maaashapura.gogas@gmail.com'),
-    ('usr-billing-002', 'billing@maaashapura.com', 'ashapura@123', 'Office', 'Billing Desk', 'Office Billing Operator', '7801921515', 'Office Billing Operator', 'billing', NULL, 'maaashapura.gogas@gmail.com'),
-    ('usr-godown-003', 'godown@maaashapura.com', 'ashapura@123', 'Godown', 'Incharge', 'Godown & Stock Manager', '7801921516', 'Godown & Inventory Manager', 'godown', NULL, 'maaashapura.gogas@gmail.com'),
-    ('usr-sales-004', 'ramesh@maaashapura.com', 'ashapura@123', 'Ramesh', 'Patel', 'Ramesh Patel (Sales APK)', '+91 98251 11223', 'Field Salesman (Android APK)', 'salesman', 'sa-01', 'maaashapura.gogas@gmail.com'),
-    ('usr-sales-005', 'mukesh@maaashapura.com', 'ashapura@123', 'Mukesh', 'Ahir', 'Mukesh Ahir (Delivery & Sales)', '+91 98790 44556', 'Delivery & Sales Rider', 'salesman', 'sa-02', 'maaashapura.gogas@gmail.com')
-ON CONFLICT (email) DO NOTHING;
+--
+-- SECURITY (bugfix): these rows previously shipped with the SAME PLAINTEXT
+-- password ('ashapura@123') for every user including the Proprietor. The
+-- seeds are now commented out. Before go-live, create each account with a
+-- UNIQUE password stored as a bcrypt hash, e.g. (requires pgcrypto):
+--
+--   CREATE EXTENSION IF NOT EXISTS pgcrypto;
+--   INSERT INTO crm_users (id, email, password, first_name, last_name, name, phone, role, account_type, sales_agent_id, approved_by_email)
+--   VALUES
+--     ('usr-boss-001', 'maaashapura.gogas@gmail.com', crypt('CHANGE_ME_UNIQUE_PASSWORD', gen_salt('bf', 10)), 'Bharatbhai', 'Patel', 'Bharatbhai K. Patel (Proprietor)', '7801921514', 'Boss / Proprietor (Full Access)', 'boss', NULL, 'maaashapura.gogas@gmail.com')
+--   ON CONFLICT (email) DO NOTHING;
+--
+-- If an older copy of this script (or the old seed) was ever run, ROTATE those
+-- passwords immediately:
+--   UPDATE crm_users SET password = crypt('NEW_UNIQUE_PASSWORD', gen_salt('bf', 10)) WHERE email = '...';
 
--- Expose public tables to Supabase Data API (anon + authenticated roles)
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+-- Expose public tables to Supabase Data API.
+-- SECURITY (bugfix): previously granted to `anon` with permissive policies,
+-- so anyone holding the public anon key could read/dump/delete every table
+-- (including crm_users passwords). Access is now `authenticated` only —
+-- the client must move to Supabase Auth before Phase-2 go-live.
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
 
 -- Enable Row Level Security (RLS) on every public table
 ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
@@ -191,15 +202,15 @@ DROP POLICY IF EXISTS "Allow all operations on sales_team" ON sales_team;
 DROP POLICY IF EXISTS "Allow all operations on sales_visits" ON sales_visits;
 DROP POLICY IF EXISTS "Allow all operations on crm_users" ON crm_users;
 
-CREATE POLICY "Allow all operations on organizations" ON organizations FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on lpg_crm_sync" ON lpg_crm_sync FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on customers" ON customers FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on products" ON products FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on invoices" ON invoices FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on drive_files" ON drive_files FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on sales_team" ON sales_team FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on sales_visits" ON sales_visits FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Allow all operations on crm_users" ON crm_users FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on organizations" ON organizations FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on lpg_crm_sync" ON lpg_crm_sync FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on customers" ON customers FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on products" ON products FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on invoices" ON invoices FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on drive_files" ON drive_files FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on sales_team" ON sales_team FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on sales_visits" ON sales_visits FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all operations on crm_users" ON crm_users FOR ALL TO authenticated USING (true) WITH CHECK (true);
 
 -- Enable Realtime Live Broadcast safely (idempotent across re-runs)
 DO $$
@@ -217,8 +228,5 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE sales_visits;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
-DO $$
-BEGIN
-    ALTER PUBLICATION supabase_realtime ADD TABLE crm_users;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
+-- NOTE: crm_users is intentionally NOT added to Realtime — it contains
+-- credential hashes and must never be broadcast to subscribers.

@@ -17,17 +17,32 @@ const authRoutes = require('./routes/auth.routes');
 const crmRoutes = require('./routes/crm.routes');
 const driveRoutes = require('./routes/drive.routes');
 
+const { requireAuth } = require('./middleware/auth');
+
 const app = express();
 
 app.use(helmet());
 if (compression) app.use(compression());
-app.use(cors());
+// CORS allowlist: configured client origins + local dev + the known
+// GitHub Pages / Netlify client hosts. Non-browser calls (no Origin) pass.
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    const isAllowedHost = /^https:\/\/[^/]+\.(github\.io|netlify\.app)$/.test(origin);
+    const isLocalDev = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+    if (config.corsOrigins.includes(origin) || isAllowedHost || isLocalDev) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS: origin not allowed: ${origin}`));
+  }
+}));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan('dev'));
 
-// Static archive endpoints
-app.use('/archive', express.static(path.join(__dirname, '../../archive')));
+// Static archive endpoints (invoice PDFs) — authenticated only; these are
+// business documents, not public assets.
+app.use('/archive', requireAuth, express.static(path.join(__dirname, '../../archive')));
 
 // Health & Status
 app.get('/', (req, res) => {

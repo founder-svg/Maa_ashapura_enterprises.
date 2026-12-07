@@ -8,14 +8,15 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const SB_URL_KEY = 'mae_supabase_url';
 const SB_KEY_KEY = 'mae_supabase_anon_key';
 
+// SECURITY (bugfix): ?sb_url=&sb_key= links previously auto-saved whatever
+// Supabase project/key the link contained, silently repointing this CRM at
+// an attacker's backend (business data would then sync there). Backend
+// config is now only ever set by explicitly pasting values in the Cloud
+// Backend modal; URL params are stripped and ignored.
 if (typeof window !== 'undefined') {
   try {
     const params = new URLSearchParams(window.location.search);
-    const paramUrl = params.get('sb_url');
-    const paramKey = params.get('sb_key');
-    if (paramUrl && paramUrl.startsWith('https://') && paramKey) {
-      localStorage.setItem(SB_URL_KEY, paramUrl.trim());
-      localStorage.setItem(SB_KEY_KEY, paramKey.trim());
+    if (params.has('sb_url') || params.has('sb_key')) {
       params.delete('sb_url');
       params.delete('sb_key');
       const cleanUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '') + window.location.hash;

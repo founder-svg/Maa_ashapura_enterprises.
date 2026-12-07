@@ -34,28 +34,41 @@ const esc = (value: unknown, fallback = ''): string =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
 
-const csvCell = (value: unknown): string => `"${txt(value).replace(/"/g, '""')}"`;
+const csvCell = (value: unknown): string => {
+  let s = txt(value);
+  // CSV formula injection guard (see disasterRecovery.convertToCSV).
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+};
+
+/**
+ * Parse an invoice date into Tally's yyyymmdd format.
+ * Handles ISO dates (2026-04-01), ISO datetimes (2026-04-01T10:30:00) and
+ * dd-mm-yyyy. Throws on genuinely unparsable input instead of silently
+ * posting the voucher to a fabricated date (previously 2026-04-01).
+ */
+export function formatTallyDate(dStr: unknown): string {
+  const s = txt(dStr).trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}${iso[2]}${iso[3]}`;
+  const dmy = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (dmy) return `${dmy[3]}${dmy[2]}${dmy[1]}`;
+  const dmySlash = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (dmySlash) return `${dmySlash[3]}${dmySlash[2]}${dmySlash[1]}`;
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const day = String(parsed.getDate()).padStart(2, '0');
+    return `${y}${m}${day}`;
+  }
+  throw new Error(`Cannot export to Tally: unrecognized invoice date "${s}". Fix the invoice date and retry.`);
+}
 
 /**
  * Generate standard TallyPrime / Tally ERP 9 compatible XML string for Sales Vouchers
  */
 export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = defaultTallyMapping): string {
-  const formatTallyDate = (dStr: string) => {
-    try {
-      const parts = txt(dStr).split('-');
-      if (parts.length === 3) {
-        return `${parts[0]}${parts[1]}${parts[2]}`;
-      }
-      const d = new Date(dStr);
-      if (Number.isNaN(d.getTime())) return '20260401';
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}${m}${day}`;
-    } catch {
-      return '20260401';
-    }
-  };
 
   const safeMapping = {
     salesLedger: txt(mapping.salesLedger, defaultTallyMapping.salesLedger),

@@ -1,10 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const driveController = require('../controllers/drive.controller');
-const { optionalAuth } = require('../middleware/auth');
+const { requireAuth } = require('../middleware/auth');
 
-router.get('/files', optionalAuth, driveController.listFiles);
-router.post('/upload', optionalAuth, driveController.archiveDocument);
-router.post('/sync-all', optionalAuth, driveController.pushFullBackup);
+router.get('/files', requireAuth, driveController.listFiles);
+router.post('/upload', requireAuth, driveController.archiveDocument);
+router.post('/sync-all', requireAuth, driveController.pushFullBackup);
 
 module.exports = router;

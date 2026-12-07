@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   Download, 
   Printer, 
@@ -27,10 +27,16 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
   onBackToApp
 }) => {
   const [downloaded, setDownloaded] = useState(false);
+  const autoDownloadedRef = useRef(false);
 
-  // Auto-download PDF once on initial mount for instant customer satisfaction
+  // Auto-download PDF once on initial mount for instant customer satisfaction.
+  // The ref guard is essential: parent re-renders with a fresh invoice object
+  // (background syncs) previously re-triggered the download repeatedly.
   useEffect(() => {
+    if (autoDownloadedRef.current) return;
     const timer = setTimeout(() => {
+      if (autoDownloadedRef.current) return;
+      autoDownloadedRef.current = true;
       try {
         if (invoice) {
           lpgPdfGenerator.downloadInvoicePdf(invoice, agency);

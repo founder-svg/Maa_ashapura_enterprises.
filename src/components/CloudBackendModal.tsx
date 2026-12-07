@@ -34,7 +34,9 @@ import {
   getBackendMode,
   setBackendMode,
   getExpressApiUrl,
-  setExpressApiUrl
+  setExpressApiUrl,
+  getExpressApiToken,
+  setExpressApiToken
 } from '../services/apiClient';
 import { BackendMode } from '../types';
 
@@ -64,6 +66,9 @@ export const CloudBackendModal: React.FC<CloudBackendModalProps> = ({
 
   // Express state
   const [expressUrl, setExpressUrlState] = useState('');
+  const [expressEmail, setExpressEmail] = useState('');
+  const [expressPin, setExpressPin] = useState('');
+  const [expressTokenSaved, setExpressTokenSaved] = useState(false);
 
   // Supabase state
   const [sbUrl, setSbUrl] = useState('');
@@ -84,6 +89,8 @@ export const CloudBackendModal: React.FC<CloudBackendModalProps> = ({
       setGhToken(gh.token);
 
       setExpressUrlState(getExpressApiUrl());
+      setExpressTokenSaved(Boolean(getExpressApiToken()));
+      setExpressPin('');
 
       const sb = getSupabaseConfig();
       setSbUrl(sb.url);
@@ -177,6 +184,33 @@ export const CloudBackendModal: React.FC<CloudBackendModalProps> = ({
       const res = await apiClient.checkExpressHealth();
       if (res.ok) setStatusMsg(res.message);
       else setErrorMsg(res.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExpressLogin = async () => {
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const base = expressUrl.trim().replace(/\/$/, '');
+      const res = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: expressEmail.trim(), pin: expressPin.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.token) {
+        setErrorMsg(data?.message || `Express login failed (HTTP ${res.status}). Check the staff email + PIN for this server.`);
+        return;
+      }
+      setExpressApiToken(data.token);
+      setExpressTokenSaved(true);
+      setExpressPin('');
+      setStatusMsg(`Logged in to Express API as ${data.user?.email || expressEmail.trim()} — sync token saved on this device.`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Network error contacting the Express API login endpoint.');
     } finally {
       setBusy(false);
     }
@@ -390,7 +424,7 @@ export const CloudBackendModal: React.FC<CloudBackendModalProps> = ({
                     type="button"
                     onClick={handleCopySyncLink}
                     className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl flex items-center gap-1.5 border border-slate-300 cursor-pointer"
-                    title="Copy 1-click sync link for Android phone or Manager PC"
+                    title="Copy device setup link (repo only — the GitHub token is never embedded; paste it on the new device)"
                   >
                     {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedLink ? 'Sync Link Copied!' : 'Copy Multi-Device Link'}</span>
@@ -430,6 +464,41 @@ export const CloudBackendModal: React.FC<CloudBackendModalProps> = ({
                   <span>Activate &amp; Test Express API</span>
                 </button>
               </form>
+              <div className="p-3 bg-white border border-slate-200 rounded-xl space-y-2">
+                <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                  Express API Login (required for sync)
+                  {expressTokenSaved && <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">TOKEN SAVED</span>}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  The Express server now requires a login token (staff email + PIN configured on the server). Without it, sync correctly fails with HTTP 401.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="email"
+                    value={expressEmail}
+                    onChange={e => setExpressEmail(e.target.value)}
+                    placeholder="Staff email"
+                    className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-slate-900 outline-none focus:border-blue-500"
+                  />
+                  <input
+                    type="password"
+                    value={expressPin}
+                    onChange={e => setExpressPin(e.target.value)}
+                    placeholder="Staff PIN"
+                    className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-slate-900 outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !expressEmail.trim() || !expressPin.trim()}
+                    onClick={handleExpressLogin}
+                    className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Login &amp; Save Token</span>
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 

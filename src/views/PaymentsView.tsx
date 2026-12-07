@@ -1,3 +1,5 @@
+import { nextSequentialCode } from '../utils/numbering';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { 
   CreditCard, 
@@ -82,7 +84,7 @@ export const PaymentsView: React.FC = () => {
     }
   };
 
-  const totalCollected = receipts.reduce((a, r) => a + r.amount, 0);
+  const totalCollected = receipts.reduce((a, r) => a + (Number(r.amount) || 0), 0);
   const totalOutstanding = customers.reduce((a, c) => a + (c.outstandingBalance || 0), 0);
   const overdueCustomers = customers.filter(c => c.outstandingBalance > 0);
 
@@ -92,9 +94,9 @@ export const PaymentsView: React.FC = () => {
 
     const selectedCyl = cylinderProducts.find(p => p.id === cylinderProductId) || cylinderProducts[0];
     const receipt: PaymentReceipt = {
-      id: `rec-${Date.now()}`,
-      receiptNumber: `REC-${String(receipts.length + 84).padStart(4, '0')}`,
-      date: new Date().toISOString().split('T')[0],
+      id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      receiptNumber: nextSequentialCode(receipts.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 83),
+      date: todayLocalISO(),
       customerId: cust.id,
       customerName: cust.name,
       amount,

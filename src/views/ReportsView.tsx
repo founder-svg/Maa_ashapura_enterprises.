@@ -14,18 +14,18 @@ import { formatINR } from '../utils/gstCalculator';
 export const ReportsView: React.FC = () => {
   const { invoices, products, customers } = useLPGStore();
 
-  const totalSales = invoices.reduce((a, i) => a + i.grandTotal, 0);
-  const totalTaxable = invoices.reduce((a, i) => a + i.taxableTotal, 0);
-  const totalCgst = invoices.reduce((a, i) => a + i.cgstTotal, 0);
-  const totalSgst = invoices.reduce((a, i) => a + i.sgstTotal, 0);
-  const totalEmptyReceived = invoices.reduce((a, i) => a + i.emptyReturnedTotal, 0);
+  const totalSales = invoices.reduce((a, i) => a + (Number(i.grandTotal) || 0), 0);
+  const totalTaxable = invoices.reduce((a, i) => a + (Number(i.taxableTotal) || 0), 0);
+  const totalCgst = invoices.reduce((a, i) => a + (Number(i.cgstTotal) || 0), 0);
+  const totalSgst = invoices.reduce((a, i) => a + (Number(i.sgstTotal) || 0), 0);
+  const totalEmptyReceived = invoices.reduce((a, i) => a + (Number(i.emptyReturnedTotal) || 0), 0);
 
   // Dynamically aggregate GSTR-1 tax slabs across all GST & Non-GST bills
   const slabTotals = React.useMemo(() => {
     const map = new Map<number, { taxable: number; cgst: number; sgst: number; igst: number; totalGst: number }>();
     [5, 18].forEach(r => map.set(r, { taxable: 0, cgst: 0, sgst: 0, igst: 0, totalGst: 0 }));
     invoices.forEach(inv => {
-      inv.items.forEach(it => {
+      (Array.isArray(inv.items) ? inv.items : []).forEach(it => {
         const r = Number(it.gstRate) || 0;
         const cur = map.get(r) || { taxable: 0, cgst: 0, sgst: 0, igst: 0, totalGst: 0 };
         cur.taxable += Number(it.taxableAmount) || 0;
@@ -145,7 +145,7 @@ export const ReportsView: React.FC = () => {
           <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
             <p className="text-[10px] uppercase font-bold text-blue-800">Cylinders With Customer Parties</p>
             <p className="text-2xl font-black text-blue-900 mt-1">
-              {customers.reduce((a, c) => a + c.cylinderHolding.commercial19kg + c.cylinderHolding.domestic14kg, 0)} Nos
+              {customers.reduce((a, c) => a + (c.cylinderHolding?.commercial19kg || 0) + (c.cylinderHolding?.domestic14kg || 0) + (c.cylinderHolding?.commercial47kg || 0), 0)} Nos
             </p>
             <p className="text-xs text-blue-700 mt-1">Active customer deposits held</p>
           </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { 
   X, 
   Printer, 
@@ -16,6 +16,12 @@ import {
 } from 'lucide-react';
 import { Invoice, AgencyProfile } from '../types';
 import { formatINR } from '../utils/gstCalculator';
+
+/** Safe 2-dp formatting for legacy invoices whose numeric fields may be strings/missing. */
+const amt = (value: unknown): string => {
+  const n = Number(value);
+  return (Number.isFinite(n) ? n : 0).toFixed(2);
+};
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 import { WhatsAppModal } from './WhatsAppModal';
 import logoCylinders from '../assets/logo-cylinders.png';
@@ -32,9 +38,10 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
   agency,
   onClose
 }) => {
-  if (!invoice) return null;
-
+  // Hooks must run unconditionally, before any early return.
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+
+  if (!invoice) return null;
 
   const handlePrint = () => {
     window.print();
@@ -216,10 +223,10 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                       </td>
                       <td className="py-2 px-2 font-mono text-[11px] text-slate-600">{item.hsnCode}</td>
                       <td className="py-2 px-2 text-center font-bold">{item.quantity} {item.unit}</td>
-                      <td className="py-2 px-3 text-right">{item.rate.toFixed(2)}</td>
-                      <td className="py-2 px-3 text-right font-medium">{item.taxableAmount.toFixed(2)}</td>
+                      <td className="py-2 px-3 text-right">{amt(item.rate)}</td>
+                      <td className="py-2 px-3 text-right font-medium">{amt(item.taxableAmount)}</td>
                       <td className="py-2 px-2 text-center text-slate-600">{item.gstRate}%</td>
-                      <td className="py-2 px-3 text-right font-bold text-slate-900">{item.lineTotal.toFixed(2)}</td>
+                      <td className="py-2 px-3 text-right font-bold text-slate-900">{amt(item.lineTotal)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -282,7 +289,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                 {invoice.roundOff !== 0 && (
                   <div className="flex justify-between text-slate-600">
                     <span>Round Off:</span>
-                    <span className="font-medium">{invoice.roundOff.toFixed(2)}</span>
+                    <span className="font-medium">{amt(invoice.roundOff)}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-extrabold text-base text-blue-950 pt-2 border-t-2 border-slate-300">

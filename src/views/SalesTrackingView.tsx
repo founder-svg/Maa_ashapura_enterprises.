@@ -1,3 +1,5 @@
+import { nextSequentialCode } from '../utils/numbering';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   MapPin,
@@ -54,18 +56,23 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
     addSalesVisit,
     updateSalesVisit,
     deleteSalesVisit,
+    bookings,
     addBooking,
     syncPullFromCloud
   } = useLPGStore();
 
   const isSalesmanLocked = currentUser?.accountType === 'salesman';
   const matchedSalesman = currentUser
-    ? salesTeam.find(
-        (a) =>
-          (currentUser.salesAgentId && a.id === currentUser.salesAgentId) ||
-          a.name.toLowerCase().includes((currentUser.firstName || '').toLowerCase()) ||
-          (currentUser.phone && (a.phone || '').replace(/\D/g, '').endsWith(currentUser.phone.replace(/\D/g, '').slice(-8)))
-      )
+    ? salesTeam.find((a) => {
+        if (currentUser.salesAgentId && a.id === currentUser.salesAgentId) return true;
+        // Substring first-name matching mis-attributed GPS/visits ("Raj" ->
+        // "Rajesh", and '' matches everyone). Require a real name key.
+        const firstNameKey = (currentUser.firstName || '').trim().toLowerCase();
+        if (firstNameKey.length >= 3 && (a.name || '').toLowerCase().includes(firstNameKey)) return true;
+        const userPhoneDigits = (currentUser.phone || '').replace(/\D/g, '');
+        if (userPhoneDigits.length >= 10 && (a.phone || '').replace(/\D/g, '').endsWith(userPhoneDigits.slice(-8))) return true;
+        return false;
+      })
     : undefined;
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
@@ -332,7 +339,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
       const newVisit: SalesVisitOrder = {
         id: `sv-${Date.now()}`,
-        visitNumber: `SV-2026-${String(salesVisits.length + 101).padStart(3, '0')}`,
+        visitNumber: nextSequentialCode(salesVisits.map(v => v.visitNumber), n => `SV-2026-${String(n).padStart(3, '0')}`, 100),
         salesmanId: agent?.id || 'sales-01',
         salesmanName: agent?.name || 'Field Salesman',
         salesmanPhone: agent?.phone || '',
@@ -421,13 +428,19 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
   };
 
   const handleCreateBookingOrBill = (v: SalesVisitOrder, toBill: boolean) => {
+    // Idempotency: a visit can be converted only once. Previously every
+    // click created a fresh booking/bill draft.
+    if (v.convertedBookingId) {
+      setBannerMsg(`Visit ${v.visitNumber} (${v.hotelName}) was already converted — duplicate conversion blocked.`);
+      return;
+    }
     const matchedCust = customers.find(
-      c => c.name.toLowerCase().includes(v.hotelName.toLowerCase()) || c.phone === v.mobileNumber
+      c => (c.name || '').toLowerCase().includes((v.hotelName || '').toLowerCase()) || c.phone === v.mobileNumber
     );
     const matchedProd = products.find(p => p.id === v.productId) || products[0];
     const newBooking: Booking = {
-      id: `bk-${Date.now()}`,
-      bookingNumber: `BK-2026-${String(Date.now()).slice(-3)}`,
+      id: `bk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      bookingNumber: nextSequentialCode(bookings.map(b => b.bookingNumber), n => `BK-2026-${String(n).padStart(3, '0')}`, 91),
       customerId: matchedCust?.id || customers[0]?.id || 'cust-01',
       customerName: v.hotelName,
       hotelName: v.hotelName,
@@ -440,8 +453,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       productName: matchedProd?.name || 'Go Gas Commercial 19kg Cylinder',
       quantity: v.quantity || 2,
       orderDetails: v.orderDetails,
-      bookingDate: new Date().toISOString().split('T')[0],
-      requestedDate: new Date().toISOString().split('T')[0],
+      bookingDate: todayLocalISO(),
+      requestedDate: todayLocalISO(),
       status: 'Confirmed',
       source: 'Sales App',
       assignedDeliveryStaff: v.salesmanName,
@@ -454,18 +467,20 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       addBooking(newBooking);
       setBannerMsg(`Converted visit ${v.visitNumber} (${v.hotelName}) to Refill Booking ${newBooking.bookingNumber}!`);
     }
+    // Mark the visit converted so further clicks cannot duplicate it.
+    updateSalesVisit({ ...v, convertedBookingId: newBooking.id });
   };
 
   const filteredVisits = salesVisits.filter(v => {
     const q = searchQuery.trim().toLowerCase();
     const matchesQ =
       !q ||
-      v.hotelName.toLowerCase().includes(q) ||
-      v.address.toLowerCase().includes(q) ||
-      v.mobileNumber.includes(q) ||
-      v.salesmanName.toLowerCase().includes(q) ||
-      v.orderDetails.toLowerCase().includes(q) ||
-      v.locationText.toLowerCase().includes(q);
+      (v.hotelName || '').toLowerCase().includes(q) ||
+      (v.address || '').toLowerCase().includes(q) ||
+      (v.mobileNumber || '').includes(q) ||
+      (v.salesmanName || '').toLowerCase().includes(q) ||
+      (v.orderDetails || '').toLowerCase().includes(q) ||
+      (v.locationText || '').toLowerCase().includes(q);
     const matchesOutcome = outcomeFilter === 'All' || v.visitOutcome === outcomeFilter;
     return matchesQ && matchesOutcome;
   });
@@ -902,9 +917,10 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={!!v.convertedBookingId}
                           onClick={() => handleCreateBookingOrBill(v, true)}
-                          className="inline-flex items-center gap-1 bg-orange-600 hover:bg-orange-700 text-white font-bold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer ml-1"
-                          title="Convert Order Details straight to GST Invoice"
+                          className="inline-flex items-center gap-1 bg-orange-600 hover:bg-orange-700 text-white font-bold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer ml-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={v.convertedBookingId ? 'Already converted' : 'Convert Order Details straight to GST Invoice'}
                         >
                           <FileText className="w-3.5 h-3.5" />
                           <span className="hidden md:inline">Bill</span>
@@ -989,10 +1005,11 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
               </button>
               <button
                 type="button"
+                disabled={!!previewVisit.convertedBookingId}
                 onClick={() => handleCreateBookingOrBill(previewVisit, false)}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                Save to Bookings
+                {previewVisit.convertedBookingId ? 'Already in Bookings' : 'Save to Bookings'}
               </button>
               <button
                 type="button"
@@ -1098,13 +1115,14 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                             )}
                             <button
                               type="button"
+                              disabled={!!v.convertedBookingId}
                               onClick={() => {
                                 setPreviewAgent(null);
                                 handleCreateBookingOrBill(v, true);
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >
-                              Convert to Bill
+                              {v.convertedBookingId ? 'Converted' : 'Convert to Bill'}
                             </button>
                           </div>
                         </div>

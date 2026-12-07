@@ -99,9 +99,11 @@ class GoogleDriveService {
   }
 
   uploadLocalFallback({ fileName, buffer, folderCategory }) {
+    // basename() prevents path traversal via a crafted fileName ("../../x").
+    const safeFileName = path.basename(String(fileName || 'document')).replace(/[^\w.\- ]/g, '_');
     const dir = path.join(__dirname, '../../archive', folderCategory.toLowerCase().replace(/\s+/g, '-'));
     fs.mkdirSync(dir, { recursive: true });
-    const fullPath = path.join(dir, fileName);
+    const fullPath = path.join(dir, safeFileName);
     fs.writeFileSync(fullPath, buffer);
     return {
       success: true,

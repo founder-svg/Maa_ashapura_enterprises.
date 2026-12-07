@@ -17,6 +17,8 @@ import {
 import { useLPGStore } from '../store/useLPGStore';
 import { Booking, Invoice, InvoiceItem } from '../types';
 import { calculateLineGST, formatINR, numberToWordsINR } from '../utils/gstCalculator';
+import { todayLocalISO } from '../utils/dateUtils';
+import { nextPersistedNumber } from '../utils/numbering';
 
 const GST_MEMORY_STORAGE_KEY = 'mae_gst_rate_memory_v1';
 
@@ -99,7 +101,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   }, [customers, selectedCustomerId]);
 
   // Invoice meta
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayLocalISO(); // local date (UTC split made early-morning bills "yesterday")
   const [invoiceDate, setInvoiceDate] = useState<string>(todayStr);
   const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Bank Transfer' | 'Credit'>('Credit');
   const [isGstBill, setIsGstBill] = useState<boolean>(true);
@@ -309,6 +311,13 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     const rate = Number(current.rate) || 0;
     const disc = Number(current.discount) || 0;
     const gstRate = isGstBill ? (Number(current.gstRate) || 0) : 0;
+    // CRITICAL FIX: write the coerced NUMBERS back onto the row. Previously
+    // the raw input string (e.target.value) stayed on quantity/rate, which
+    // later crashed the print modal/PDF (item.rate.toFixed is not a
+    // function) and corrupted report totals via string concatenation.
+    current.quantity = qty;
+    current.rate = rate;
+    current.discount = disc;
     current.gstRate = gstRate;
 
     const calc = calculateLineGST(qty, rate, disc, gstRate, isInterState);
@@ -384,6 +393,10 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
 
   const addItemRow = () => {
     const prod = products[0];
+    if (!prod) {
+      alert('No products available. Please add a product from Inventory first.');
+      return;
+    }
     const initialGst = isGstBill ? prod.gstRate : 0;
     const calc = calculateLineGST(1, prod.sellingPrice, 0, initialGst, isInterState);
     const newItem: InvoiceItem = {
@@ -412,20 +425,21 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     setItems(items.filter((_, i) => i !== index));
   };
 
-  // Calculations
-  const taxableTotal = items.reduce((acc, i) => acc + i.taxableAmount, 0);
-  const cgstTotal = items.reduce((acc, i) => acc + i.cgstAmount, 0);
-  const sgstTotal = items.reduce((acc, i) => acc + i.sgstAmount, 0);
-  const igstTotal = items.reduce((acc, i) => acc + i.igstAmount, 0);
-  const totalGst = items.reduce((acc, i) => acc + i.totalTax, 0);
+  // Calculations (Number-guarded so a legacy string field can never
+  // string-concatenate into NaN/concatenated totals)
+  const taxableTotal = items.reduce((acc, i) => acc + (Number(i.taxableAmount) || 0), 0);
+  const cgstTotal = items.reduce((acc, i) => acc + (Number(i.cgstAmount) || 0), 0);
+  const sgstTotal = items.reduce((acc, i) => acc + (Number(i.sgstAmount) || 0), 0);
+  const igstTotal = items.reduce((acc, i) => acc + (Number(i.igstAmount) || 0), 0);
+  const totalGst = items.reduce((acc, i) => acc + (Number(i.totalTax) || 0), 0);
   const rawGrandTotal = taxableTotal + totalGst;
   const roundedGrandTotal = Math.round(rawGrandTotal);
   const roundOff = Number((roundedGrandTotal - rawGrandTotal).toFixed(2));
 
   // Determine paid vs due
   const totalDueCalculated = roundedGrandTotal;
-  const amountPaidNumber = amountPaidCustom !== '' 
-    ? Number(amountPaidCustom) 
+  const amountPaidNumber = amountPaidCustom !== ''
+    ? (Number.isFinite(Number(amountPaidCustom)) ? Number(amountPaidCustom) : 0)
     : (paymentMode === 'Credit' ? 0 : roundedGrandTotal);
   const amountDue = Math.max(0, roundedGrandTotal - amountPaidNumber);
 
@@ -448,6 +462,33 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
       return;
     }
 
+    // Validation (bugfix): previously qty 0/negative, cleared rates and
+    // overpayments silently produced ₹0 or wrong invoices and consumed a
+    // GST invoice number.
+    const invalidItem = items.find(it => !(Number(it.quantity) > 0) || !(Number(it.rate) >= 0));
+    if (invalidItem) {
+      alert('Each line item needs Quantity of at least 1 and a valid Rate (0 or more). Please fix the row and try again.');
+      return;
+    }
+    if (!(roundedGrandTotal > 0)) {
+      alert('Invoice total must be greater than ₹0. Please add a valid item/rate.');
+      return;
+    }
+    if (!Number.isFinite(amountPaidNumber) || amountPaidNumber < 0) {
+      alert('Amount Paid cannot be negative.');
+      return;
+    }
+    if (amountPaidNumber > roundedGrandTotal) {
+      alert(`Amount Paid (₹${amountPaidNumber}) cannot exceed the invoice total (₹${roundedGrandTotal}).`);
+      return;
+    }
+
+    // Final number from the PERSISTED counter (never reused, even if the
+    // highest invoice is later deleted). The render-time preview above is
+    // display-only.
+    const finalSeq = nextPersistedNumber('invoice', invoices.map(inv => inv.invoiceNumber));
+    const finalInvoiceNumber = `MAE/2026-27/${String(finalSeq).padStart(5, '0')}`;
+
     const emptyBottlesCollected = paymentMode !== 'Credit' || amountPaidNumber > 0 ? (Number(emptyReturnedTotal) || 0) : 0;
     const updatedItems = items.map((it, idx) =>
       idx === 0 ? { ...it, emptyCylindersReturned: emptyBottlesCollected } : { ...it, emptyCylindersReturned: 0 }
@@ -462,8 +503,8 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     }
 
     const newInv: Invoice = {
-      id: `inv-${Date.now()}`,
-      invoiceNumber: newInvoiceNumber,
+      id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      invoiceNumber: finalInvoiceNumber,
       date: invoiceDate,
       dueDate: invoiceDate,
       type: isGstBill ? 'GST Tax Invoice' : 'Cash Memo',

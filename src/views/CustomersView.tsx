@@ -1,3 +1,5 @@
+import { nextSequentialCode } from '../utils/numbering';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { 
   Users, 
@@ -58,9 +60,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
       creditLimit: c.creditLimit,
       securityDeposit: c.securityDeposit,
       outstandingBalance: c.outstandingBalance,
-      domestic14kg: c.cylinderHolding.domestic14kg,
-      commercial19kg: c.cylinderHolding.commercial19kg,
-      commercial47kg: c.cylinderHolding.commercial47kg,
+      domestic14kg: c.cylinderHolding?.domestic14kg || 0,
+      commercial19kg: c.cylinderHolding?.commercial19kg || 0,
+      commercial47kg: c.cylinderHolding?.commercial47kg || 0,
     });
   };
 
@@ -123,7 +125,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
     if (!name || !phone) return;
     const newCust: Customer = {
       id: `cust-${Date.now()}`,
-      code: `MAE-${category === 'Commercial' ? 'C' : 'D'}-${customers.length + 105}`,
+      code: nextSequentialCode(customers.map(c => c.code), n => `MAE-${category === 'Commercial' ? 'C' : 'D'}-${n}`, 104),
       name,
       phone,
       category,
@@ -143,7 +145,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
       creditDays: 15,
       outstandingBalance: 0,
       status: 'Active',
-      createdAt: new Date().toISOString().split('T')[0]
+      createdAt: todayLocalISO()
     };
 
     addCustomer(newCust);
@@ -252,16 +254,16 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
               <div className="mt-3 p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
                 <span className="text-slate-500 font-medium">Cylinders with Customer:</span>
                 <span className="font-bold text-slate-900">
-                  {c.cylinderHolding.commercial19kg > 0 && `${c.cylinderHolding.commercial19kg}x 19kg `}
-                  {c.cylinderHolding.domestic14kg > 0 && `${c.cylinderHolding.domestic14kg}x 14.2kg `}
-                  {c.cylinderHolding.commercial47kg > 0 && `${c.cylinderHolding.commercial47kg}x 47.5kg`}
-                  {c.cylinderHolding.commercial19kg === 0 && c.cylinderHolding.domestic14kg === 0 && '0 Nos'}
+                  {(c.cylinderHolding?.commercial19kg || 0) > 0 && `${c.cylinderHolding?.commercial19kg}x 19kg `}
+                  {(c.cylinderHolding?.domestic14kg || 0) > 0 && `${c.cylinderHolding?.domestic14kg}x 14.2kg `}
+                  {(c.cylinderHolding?.commercial47kg || 0) > 0 && `${c.cylinderHolding?.commercial47kg}x 47.5kg`}
+                  {(c.cylinderHolding?.commercial19kg || 0) === 0 && (c.cylinderHolding?.domestic14kg || 0) === 0 && (c.cylinderHolding?.commercial47kg || 0) === 0 && '0 Nos'}
                 </span>
               </div>
             </div>
 
             <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs gap-2">
-              <span className="text-slate-400 font-medium">Credit Limit: ₹{c.creditLimit.toLocaleString()}</span>
+              <span className="text-slate-400 font-medium">Credit Limit: ₹{(Number(c.creditLimit)||0).toLocaleString()}</span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -325,24 +327,24 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
                   <p className="text-[10px] uppercase font-bold text-slate-400">Outstanding</p>
-                  <p className="text-sm font-black text-rose-600 mt-0.5">₹{viewingCustomer.outstandingBalance.toLocaleString()}</p>
+                  <p className="text-sm font-black text-rose-600 mt-0.5">₹{(Number(viewingCustomer.outstandingBalance)||0).toLocaleString()}</p>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
                   <p className="text-[10px] uppercase font-bold text-slate-400">Cylinders Held</p>
                   <p className="text-sm font-black text-blue-900 mt-0.5">
-                    {viewingCustomer.cylinderHolding.domestic14kg + viewingCustomer.cylinderHolding.commercial19kg + viewingCustomer.cylinderHolding.commercial47kg} Nos
+                    {(viewingCustomer.cylinderHolding?.domestic14kg || 0) + (viewingCustomer.cylinderHolding?.commercial19kg || 0) + (viewingCustomer.cylinderHolding?.commercial47kg || 0)} Nos
                   </p>
                   <p className="text-[10px] text-slate-500 mt-0.5">
-                    19kg: {viewingCustomer.cylinderHolding.commercial19kg} • 14.2kg: {viewingCustomer.cylinderHolding.domestic14kg}
+                    19kg: {viewingCustomer.cylinderHolding?.commercial19kg || 0} • 14.2kg: {viewingCustomer.cylinderHolding?.domestic14kg || 0} • 47.5kg: {viewingCustomer.cylinderHolding?.commercial47kg || 0}
                   </p>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
                   <p className="text-[10px] uppercase font-bold text-slate-400">Credit Limit</p>
-                  <p className="text-sm font-black text-slate-800 mt-0.5">₹{viewingCustomer.creditLimit.toLocaleString()}</p>
+                  <p className="text-sm font-black text-slate-800 mt-0.5">₹{(Number(viewingCustomer.creditLimit)||0).toLocaleString()}</p>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
                   <p className="text-[10px] uppercase font-bold text-slate-400">Security Deposit</p>
-                  <p className="text-sm font-black text-emerald-700 mt-0.5">₹{viewingCustomer.securityDeposit.toLocaleString()}</p>
+                  <p className="text-sm font-black text-emerald-700 mt-0.5">₹{(Number(viewingCustomer.securityDeposit)||0).toLocaleString()}</p>
                 </div>
               </div>
 
@@ -373,7 +375,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
                           <td className="py-2 px-3 font-mono font-bold text-blue-900">{inv.invoiceNumber}</td>
                           <td className="py-2 px-3 text-slate-600">{inv.date}</td>
                           <td className="py-2 px-3 font-semibold">{inv.status}</td>
-                          <td className="py-2 px-3 text-right font-bold">₹{inv.grandTotal.toLocaleString()}</td>
+                          <td className="py-2 px-3 text-right font-bold">₹{(Number(inv.grandTotal)||0).toLocaleString()}</td>
                         </tr>
                       ))}
                       {invoices.filter(i => i.customerId === viewingCustomer.id).length === 0 && (

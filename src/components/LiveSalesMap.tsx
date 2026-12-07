@@ -12,6 +12,11 @@ interface LiveSalesMapProps {
 
 const GODOWN_COORDS: [number, number] = [23.1182, 70.0391];
 
+function hasValidCoords(lat: unknown, lng: unknown): boolean {
+  return Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
+    && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180;
+}
+
 function createBadgeIcon(label: string, colorHex: string, subText: string): L.DivIcon {
   return L.divIcon({
     className: 'mae-map-pin',
@@ -37,6 +42,10 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  // Latest callback in a ref: parents pass a fresh inline arrow each render,
+  // which previously rebuilt every marker (killing open popups on each ping).
+  const onSelectAgentRef = useRef(onSelectAgent);
+  onSelectAgentRef.current = onSelectAgent;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -84,6 +93,9 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
 
     // 2. Sales Team live markers
     salesTeam.forEach((agent) => {
+      // Agents synced from cloud may carry missing/non-finite coords —
+      // Leaflet throws "Invalid LatLng" for those. Skip the marker.
+      if (!hasValidCoords(agent.latitude, agent.longitude)) return;
       const color =
         agent.status === 'Live Tracking'
           ? '#059669'
@@ -94,7 +106,7 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
               : '#64748B';
 
       const marker = L.marker([agent.latitude, agent.longitude], {
-        icon: createBadgeIcon(agent.name.split(' ')[0], color, agent.status)
+        icon: createBadgeIcon((agent.name || 'Staff').split(' ')[0], color, agent.status)
       });
 
       marker.bindPopup(
@@ -108,7 +120,7 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
       );
 
       marker.on('click', () => {
-        onSelectAgent?.(agent);
+        onSelectAgentRef.current?.(agent);
       });
 
       marker.addTo(group);
@@ -116,8 +128,8 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
 
     // 3. Field Visits / Hotel Order pins
     salesVisits.forEach((v) => {
-      if (!v.latitude || !v.longitude) return;
-      const pin = L.circleMarker([v.latitude, v.longitude], {
+      if (!hasValidCoords(v.latitude, v.longitude)) return;
+      const pin = L.circleMarker([Number(v.latitude), Number(v.longitude)], {
         radius: 6,
         color: '#991B1B',
         fillColor: '#EA580C',
@@ -135,12 +147,12 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
       );
       pin.addTo(group);
     });
-  }, [salesTeam, salesVisits, onSelectAgent]);
+  }, [salesTeam, salesVisits]);
 
   // Smoothly pan to focused salesman or visit
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !focusPoint) return;
+    if (!map || !focusPoint || !hasValidCoords(focusPoint.lat, focusPoint.lng)) return;
     map.flyTo([focusPoint.lat, focusPoint.lng], 13, { duration: 0.7 });
   }, [focusPoint.lat, focusPoint.lng]);
 
@@ -148,9 +160,9 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
     const map = mapRef.current;
     if (!map) return;
     const pts: L.LatLngExpression[] = [GODOWN_COORDS];
-    salesTeam.forEach(a => pts.push([a.latitude, a.longitude]));
+    salesTeam.forEach(a => { if (hasValidCoords(a.latitude, a.longitude)) pts.push([a.latitude, a.longitude]); });
     salesVisits.forEach(v => {
-      if (v.latitude && v.longitude) pts.push([v.latitude, v.longitude]);
+      if (hasValidCoords(v.latitude, v.longitude)) pts.push([Number(v.latitude), Number(v.longitude)]);
     });
     if (pts.length > 1) {
       map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
@@ -166,7 +178,7 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
         className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-xl bg-white/95 hover:bg-white text-slate-900 border border-slate-300 text-[11px] font-extrabold shadow-md cursor-pointer"
         title="Zoom map to show all salesmen & hotel visits"
       >
-        Fit All Pins ({salesTeam.length} Staff + {salesVisits.filter(v => v.latitude).length} Hotels)
+        Fit All Pins ({salesTeam.length} Staff + {salesVisits.filter(v => hasValidCoords(v.latitude, v.longitude)).length} Hotels)
       </button>
     </div>
   );

@@ -19,3 +19,13 @@ services:
         value: main
       - key: STORAGE_PROVIDER
         value: github
+      # Secrets — set these in the Render dashboard (sync: false = value is
+      # entered there, never committed). The server refuses to boot in
+      # production without a 32+ character JWT_SECRET, and without
+      # GITHUB_TOKEN writes only reach the ephemeral local filesystem.
+      - key: JWT_SECRET
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: CLIENT_URL
+        sync: false

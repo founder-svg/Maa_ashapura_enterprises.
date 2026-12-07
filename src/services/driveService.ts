@@ -197,11 +197,18 @@ export const driveService = {
 
     if (gasUrl) {
       try {
+        // Include the relay shared secret when configured (the Apps Script
+        // relay now requires it — see cloud/email/google-apps-script-otp.gs).
+        let relaySecret = '';
+        try {
+          const cfg = JSON.parse(localStorage.getItem('mae_email_gateway_config_v1') || '{}');
+          relaySecret = typeof cfg?.relaySecret === 'string' ? cfg.relaySecret : '';
+        } catch {}
         await fetch(gasUrl, {
           method: 'POST',
           mode: 'no-cors',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ to: recipientEmail, subject, textBody })
+          body: JSON.stringify({ action: 'storage_alarm', secret: relaySecret || undefined, to: recipientEmail, subject, textBody })
         });
         return { sentViaRelay: true, mailtoUrl };
       } catch {

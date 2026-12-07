@@ -1,3 +1,5 @@
+import { nextSequentialCode } from '../utils/numbering';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { 
   Package, 
@@ -74,13 +76,13 @@ export const ExpensesView: React.FC = () => {
     if (amount <= 0 || !description) return;
     const newExp: Expense = {
       id: `exp-${Date.now()}`,
-      date: new Date().toISOString().split('T')[0],
+      date: todayLocalISO(),
       category,
       description,
       amount,
       paidTo: paidTo || 'Vendor',
       paymentMode,
-      voucherNo: `VCH-EXP-${String(expenses.length + 82).padStart(3, '0')}`
+      voucherNo: nextSequentialCode(expenses.map(e => e.voucherNo), n => `VCH-EXP-${String(n).padStart(3, '0')}`, 81)
     };
 
     addExpense(newExp);

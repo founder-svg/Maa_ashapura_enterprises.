@@ -1,3 +1,5 @@
+import { nextSequentialCode } from '../utils/numbering';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import {
   Plus,
@@ -39,7 +41,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
   const [productId, setProductId] = useState(products[0]?.id || '');
   const [quantity, setQuantity] = useState(1);
   const [orderDetails, setOrderDetails] = useState('');
-  const [requestedDate, setRequestedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [requestedDate, setRequestedDate] = useState(todayLocalISO());
   const [source, setSource] = useState<Booking['source']>('WhatsApp');
   const [status, setStatus] = useState<Booking['status']>('New');
   const [assignedStaff, setAssignedStaff] = useState('');
@@ -93,7 +95,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     setProductId(defaultProd?.id || '');
     setQuantity(1);
     setOrderDetails(defaultProd ? `1 x ${defaultProd.name}` : '');
-    setRequestedDate(new Date().toISOString().split('T')[0]);
+    setRequestedDate(todayLocalISO());
     setSource('WhatsApp');
     setStatus('New');
     setAssignedStaff('');
@@ -156,7 +158,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     } else {
       addBooking({
         id: `bk-${Date.now()}`,
-        bookingNumber: `BK-2026-${String(bookings.length + 92).padStart(3, '0')}`,
+        bookingNumber: nextSequentialCode(bookings.map(b => b.bookingNumber), n => `BK-2026-${String(n).padStart(3, '0')}`, 91),
         customerId: cust?.id || `cust-walkin-${Date.now()}`,
         customerName: hotelName.trim(),
         hotelName: hotelName.trim(),
@@ -169,7 +171,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
         productName: prod.name,
         quantity,
         orderDetails: cleanOrderDetails,
-        bookingDate: new Date().toISOString().split('T')[0],
+        bookingDate: todayLocalISO(),
         requestedDate,
         status,
         source,

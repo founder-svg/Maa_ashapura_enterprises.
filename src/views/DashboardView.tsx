@@ -1,3 +1,4 @@
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { 
   TrendingUp, 
@@ -43,7 +44,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const canOpen = (tab: NavTab) => canUserAccessTab(currentUser, tab);
 
   // Financial calculations
-  const todayDateStr = new Date().toISOString().split('T')[0];
+  const todayDateStr = todayLocalISO();
   const todayInvoices = invoices.filter(i => i.date === todayDateStr);
   const todaySales = todayInvoices.reduce((acc, i) => acc + i.grandTotal, 0);
   const totalOutstanding = customers.reduce((acc, c) => acc + (c.outstandingBalance || 0), 0);
@@ -72,7 +73,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       return;
     }
     try {
-      const stamp = new Date().toISOString().split('T')[0];
+      const stamp = todayLocalISO();
       if (kind === 'xml') {
         downloadFile(
           generateTallyXML(invoices, tallyMapping),

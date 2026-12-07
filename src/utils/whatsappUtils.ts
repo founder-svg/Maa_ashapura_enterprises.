@@ -1,5 +1,11 @@
 import { Invoice, AgencyProfile, Customer } from '../types';
 
+/** Money formatting that never prints "NaN" for legacy/missing fields. */
+const amt = (value: unknown): string => {
+  const n = Number(value);
+  return (Number.isFinite(n) ? n : 0).toFixed(2);
+};
+
 /**
  * WhatsApp Share & Public Bill Download Link Generator
  * Generates compact URL parameters and formatted WhatsApp messages so customers can download the PDF bill directly online.
@@ -71,9 +77,9 @@ _Authorized Dealer For Go Gas_
 ━━━━━━━━━━━━━━━━━━━━
 👤 *Customer:* ${invoice.customerName}
 📅 *Date:* ${invoice.date}
-🏷️ *Grand Total:* ₹${invoice.grandTotal.toFixed(2)}
-✅ *Amount Paid:* ₹${invoice.amountPaid.toFixed(2)}
-⏳ *Balance Due:* ₹${invoice.amountDue.toFixed(2)}
+🏷️ *Grand Total:* ₹${amt(invoice.grandTotal)}
+✅ *Amount Paid:* ₹${amt(invoice.amountPaid)}
+⏳ *Balance Due:* ₹${amt(invoice.amountDue)}
 
 📥 *DOWNLOAD / VIEW OFFICIAL ONLINE PDF BILL:*
 ${downloadUrl}
@@ -98,7 +104,7 @@ export function formatWhatsAppStatementPdfMessage(
 ━━━━━━━━━━━━━━━━━━━━
 👤 *Customer:* ${customer.name}
 📱 *Phone:* ${customer.phone}
-💰 *Total Outstanding Balance:* ₹${Number(customer.outstandingBalance).toFixed(2)}
+💰 *Total Outstanding Balance:* ₹${amt(customer.outstandingBalance)}
 ⚖️ *Empty Cylinders Held:* ${totalCylindersHeld} Nos
 
 📎 *Attached Document:* ${fileName} (Official Account Ledger PDF)

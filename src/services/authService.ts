@@ -1,4 +1,4 @@
-// ==============================================================================
+﻿// ==============================================================================
 // MAA ASHAPURA ENTERPRISE CRM - AUTHENTICATION, BOSS OTP APPROVAL & RBAC ENGINE
 // Mirrors Shashwat Group SaaS Auth Architecture + Supabase Cloud User Sync
 // Confirmation OTP dispatches strictly to Official Boss Inbox (maaashapura.gogas@gmail.com)
@@ -22,13 +22,85 @@ interface OtpChallenge {
   codeHash: string;
   purpose: 'signup' | 'reset';
   expiresAt: number;
+  attempts?: number;
 }
+
+const OTP_VERIFIED_PREFIX = 'mae_otp_verified:';
+
+/**
+ * Password storage (bugfix): passwords were stored PLAINTEXT in localStorage
+ * and in the session object, shared defaults ('ashapura@123') were seeded for
+ * every user, and a missing/empty stored password silently let ANY password
+ * log in. Now:
+ *  - stored values are hashed (`sha256:...` preferred, `fnv:...` fallback);
+ *    legacy plaintext rows are transparently upgraded on read/login;
+ *  - verification FAILS CLOSED when no credential is on file;
+ *  - the session object never carries the password.
+ * NOTE: client-side auth can never be fully secure (anyone with the device
+ * can edit localStorage) — server-side Supabase Auth is the Phase-2 fix.
+ */
+const PASSWORD_HASH_PREFIXES = ['sha256:', 'fnv:'];
+
+function isHashedPassword(stored: string | undefined | null): boolean {
+  return !!stored && PASSWORD_HASH_PREFIXES.some(p => stored.startsWith(p));
+}
+
+function hashPasswordSync(plain: string): string {
+  const input = `mae_pw_v1::${plain}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `fnv:${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+}
+
+async function hashPassword(plain: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mae_pw_v1::${plain}`));
+      const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      return `sha256:${hex}`;
+    }
+  } catch {
+    // fall through to sync hash
+  }
+  return hashPasswordSync(plain);
+}
+
+async function verifyPassword(stored: string | undefined | null, candidate: string): Promise<boolean> {
+  if (!stored) return false; // fail closed: no credential on file, no login
+  if (stored.startsWith('sha256:')) return stored === (await hashPassword(candidate));
+  if (stored.startsWith('fnv:')) return stored === hashPasswordSync(candidate);
+  return stored === candidate; // legacy plaintext row (upgraded on login)
+}
+
+function markOtpVerified(email: string): void {
+  try { sessionStorage.setItem(OTP_VERIFIED_PREFIX + email, String(Date.now())); } catch {}
+}
+
+function consumeOtpVerified(email: string): boolean {
+  try {
+    const raw = sessionStorage.getItem(OTP_VERIFIED_PREFIX + email);
+    if (!raw) return false;
+    sessionStorage.removeItem(OTP_VERIFIED_PREFIX + email);
+    return Date.now() - Number(raw) < 15 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+
+// Hash of the legacy shared seed password — seeded defaults are never
+// stored in plaintext. Rotate/retire these default accounts (see report).
+const DEFAULT_SEED_PASSWORD_HASH = hashPasswordSync('ashapura@123');
 
 export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-boss-001',
     email: OFFICIAL_BOSS_EMAIL,
-    password: 'ashapura@123',
+    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Bharatbhai',
     lastName: 'Patel',
     name: 'Bharatbhai K. Patel (Proprietor)',
@@ -43,7 +115,7 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-billing-002',
     email: 'billing@maaashapura.com',
-    password: 'ashapura@123',
+    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Office',
     lastName: 'Billing Desk',
     name: 'Office Billing Operator',
@@ -58,7 +130,7 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-godown-003',
     email: 'godown@maaashapura.com',
-    password: 'ashapura@123',
+    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Godown',
     lastName: 'Incharge',
     name: 'Godown & Stock Manager',
@@ -73,7 +145,7 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-sales-004',
     email: 'ramesh@maaashapura.com',
-    password: 'ashapura@123',
+    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Ramesh',
     lastName: 'Patel',
     name: 'Ramesh Patel (Sales APK)',
@@ -88,7 +160,7 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-sales-005',
     email: 'mukesh@maaashapura.com',
-    password: 'ashapura@123',
+    password: DEFAULT_SEED_PASSWORD_HASH,
     firstName: 'Mukesh',
     lastName: 'Ahir',
     name: 'Mukesh Ahir (Delivery & Sales)',
@@ -225,7 +297,9 @@ export const authService = {
         if (raw) {
           const parsed = JSON.parse(raw) as AuthUser;
           if (parsed?.email && !getRevokedEmails().includes(parsed.email.toLowerCase())) {
-            return parsed;
+            // Never expose a stored password through the session object.
+            const { password: _storedPassword, ...safeUser } = parsed;
+            return safeUser;
           }
         }
       }
@@ -240,12 +314,16 @@ export const authService = {
       if (!user) {
         localStorage.removeItem(ACTIVE_SESSION_USER_KEY);
         sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY);
-      } else if (rememberMe) {
-        localStorage.setItem(ACTIVE_SESSION_USER_KEY, JSON.stringify(user));
-        sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY);
       } else {
-        sessionStorage.setItem(ACTIVE_SESSION_USER_KEY, JSON.stringify(user));
-        localStorage.removeItem(ACTIVE_SESSION_USER_KEY);
+        // The session must never persist a password (hash or plaintext).
+        const { password: _sessionPassword, ...safeUser } = user;
+        if (rememberMe) {
+          localStorage.setItem(ACTIVE_SESSION_USER_KEY, JSON.stringify(safeUser));
+          sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY);
+        } else {
+          sessionStorage.setItem(ACTIVE_SESSION_USER_KEY, JSON.stringify(safeUser));
+          localStorage.removeItem(ACTIVE_SESSION_USER_KEY);
+        }
       }
       notifyAuthChange();
     } catch {
@@ -270,6 +348,13 @@ export const authService = {
           (u: AuthUser) => u && !revoked.has(String(u.email || '').toLowerCase())
         );
         let updated = false;
+        // Transparent at-rest migration: hash any legacy plaintext passwords.
+        users.forEach((u) => {
+          if (u.password && !isHashedPassword(u.password)) {
+            u.password = hashPasswordSync(u.password);
+            updated = true;
+          }
+        });
         DEFAULT_AUTHORIZED_USERS.forEach((defUser) => {
           const defEmail = defUser.email.toLowerCase();
           if (!revoked.has(defEmail) && !users.some((u) => u.email.toLowerCase() === defEmail)) {
@@ -304,7 +389,8 @@ export const authService = {
       const mapped: AuthUser = {
         id: ru.id,
         email: ru.email,
-        password: ru.password,
+        // Hash legacy plaintext cloud passwords before persisting locally.
+        password: ru.password ? (isHashedPassword(ru.password) ? ru.password : hashPasswordSync(String(ru.password))) : ru.password,
         firstName: ru.first_name || ru.firstName || '',
         lastName: ru.last_name || ru.lastName || '',
         name: ru.name || ru.email,
@@ -343,7 +429,7 @@ export const authService = {
     await supabaseRestService.upsertCrmUser({
       id: u.id,
       email: u.email.trim().toLowerCase(),
-      password: u.password || 'ashapura@123',
+      password: u.password ? (isHashedPassword(u.password) ? u.password : hashPasswordSync(u.password)) : undefined,
       first_name: u.firstName,
       last_name: u.lastName,
       name: u.name,
@@ -370,11 +456,29 @@ export const authService = {
     const matched = users.find((u) => u.email.toLowerCase() === cleanEmail);
 
     if (matched) {
-      if (matched.password && matched.password !== cleanPass) {
+      // FAIL CLOSED: no stored credential (empty/missing) means NO password
+      // authenticates. Previously the check was skipped in that case, so any
+      // non-empty password worked.
+      const passwordOk = await verifyPassword(matched.password, cleanPass);
+      if (!passwordOk) {
         throw new Error('Incorrect password. Verify your password or use "Forgot Password".');
       }
       if (matched.isActive === false) {
         throw new Error('This staff account has been revoked by the Proprietor.');
+      }
+
+      // Transparent upgrade: rewrite legacy/sha256-weaker stored values to a
+      // strong hash locally and in the cloud directory.
+      if (matched.password && !matched.password.startsWith('sha256:')) {
+        const upgradedHash = await hashPassword(cleanPass);
+        try {
+          const rawUsers = JSON.parse(localStorage.getItem(REGISTERED_USERS_KEY) || '[]') as AuthUser[];
+          const upgradedList = rawUsers.map((u) =>
+            String(u.email || '').toLowerCase() === cleanEmail ? { ...u, password: upgradedHash } : u
+          );
+          localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(upgradedList));
+        } catch {}
+        await this.saveUserToCloud({ ...matched, password: upgradedHash }).catch(() => {});
       }
 
       // Optionally establish native Supabase Auth session quietly when configured
@@ -383,8 +487,9 @@ export const authService = {
         await sbClient.auth.signInWithPassword({ email: cleanEmail, password: cleanPass }).catch(() => {});
       }
 
+      const { password: _matchedPassword, ...safeMatched } = matched;
       const sessionUser: AuthUser = {
-        ...matched,
+        ...safeMatched,
         accountType: matched.accountType || determineAccountType(matched.email, matched.role),
         loggedInAt: new Date().toISOString()
       };
@@ -406,7 +511,8 @@ export const authService = {
         const newUser: AuthUser = {
           id: data.user.id,
           email: cleanEmail,
-          password: cleanPass,
+          // Never persist the just-used password in the session/profile.
+          password: undefined,
           firstName: String(meta.firstName || cleanEmail.split('@')[0]),
           lastName: String(meta.lastName || ''),
           name: String(meta.fullName || cleanEmail.split('@')[0]),
@@ -507,7 +613,22 @@ export const authService = {
     );
     if (matched) {
       writeStoredOtpChallenges(challenges.filter((c) => c.email !== cleanEmail));
+      // Remember (this session only) that the OTP was verified so register /
+      // resetPassword can require it instead of trusting any direct call.
+      markOtpVerified(cleanEmail);
       return true;
+    }
+    // Attempt cap: 5 wrong codes burn the challenge (the applicant must
+    // request a fresh OTP — which goes to the Proprietor's inbox again).
+    const forEmail = challenges.filter((c) => c.email === cleanEmail);
+    if (forEmail.length > 0) {
+      const updated = challenges.map((c) =>
+        c.email === cleanEmail ? { ...c, attempts: (c.attempts || 0) + 1 } : c
+      );
+      const exhausted = updated.some((c) => c.email === cleanEmail && (c.attempts || 0) >= 5);
+      writeStoredOtpChallenges(
+        exhausted ? updated.filter((c) => c.email !== cleanEmail) : updated
+      );
     }
     return false;
   },
@@ -528,21 +649,45 @@ export const authService = {
       throw new Error('Password must be at least 6 characters.');
     }
 
-    removeRevokedEmail(cleanEmail);
     const users = await this.syncUsersFromCloud();
-    const accountType = determineAccountType(cleanEmail, params.role);
+
+    // Revoked accounts cannot self-register back in. Reinstatement requires
+    // either a Boss-OTP verification in this session (the Proprietor shares
+    // the code knowingly) or an already signed-in Boss performing the action.
+    const wasRevoked = getRevokedEmails().includes(cleanEmail);
+    const activeUser = this.getActiveUser();
+    const activeIsBoss = !!activeUser && this.isBossUser(activeUser);
+    const otpVerified = consumeOtpVerified(cleanEmail);
+    if (wasRevoked && !otpVerified && !activeIsBoss) {
+      throw new Error('This account was revoked by the Proprietor. Ask the Proprietor to reinstate it (Supabase: set is_active = true) before registering again.');
+    }
+    if (wasRevoked) removeRevokedEmail(cleanEmail);
+
+    // Privilege-escalation guard (bugfix): privilege used to be derived from
+    // the role string the applicant typed, so anyone could register as
+    // "Boss". Only the official Proprietor email may hold the boss account
+    // once a boss already exists; everyone else is downgraded to salesman.
+    const bossExists = users.some(
+      (u) => u.accountType === 'boss' || determineAccountType(u.email, u.role) === 'boss'
+    );
+    let accountType = determineAccountType(cleanEmail, params.role);
+    let roleLabel = params.role.trim();
+    if (accountType === 'boss' && bossExists && cleanEmail !== OFFICIAL_BOSS_EMAIL) {
+      accountType = 'salesman';
+      roleLabel = 'Field Salesman (Android APK)';
+    }
     const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
 
     const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
     const savedUser: AuthUser = {
       id: existing?.id || `usr-${Date.now()}`,
       email: cleanEmail,
-      password: params.password.trim(),
+      password: await hashPassword(params.password.trim()),
       firstName: params.firstName.trim(),
       lastName: params.lastName.trim(),
       name: fullName,
       phone: params.phone.trim(),
-      role: params.role.trim(),
+      role: roleLabel,
       accountType,
       salesAgentId: params.salesAgentId ?? existing?.salesAgentId ?? null,
       approvedByEmail: OFFICIAL_BOSS_EMAIL,
@@ -588,6 +733,9 @@ export const authService = {
     if (!cleanEmail || !newPassword || newPassword.length < 6) {
       throw new Error('New password must be at least 6 characters.');
     }
+    if (getRevokedEmails().includes(cleanEmail)) {
+      throw new Error('This account was revoked by the Proprietor and cannot be reset. Contact the Proprietor.');
+    }
     const users = await this.syncUsersFromCloud();
     const target = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!target) {
@@ -595,7 +743,7 @@ export const authService = {
     }
     const updated: AuthUser = {
       ...target,
-      password: newPassword.trim(),
+      password: await hashPassword(newPassword.trim()),
       updatedAt: new Date().toISOString()
     };
     const next = users.map((u) => (u.email.toLowerCase() === cleanEmail ? updated : u));
@@ -630,21 +778,10 @@ export const authService = {
 
   buildOnboardingShareLink(): string {
     if (typeof window === 'undefined') return '';
-    const sb = getSupabaseConfig();
-    const url = new URL(window.location.origin + window.location.pathname);
-    if (sb.configured) {
-      url.searchParams.set('sb_url', sb.url);
-      url.searchParams.set('sb_key', sb.anonKey);
-    }
-    const gas = localStorage.getItem('mae_email_gateway_config_v1');
-    if (gas) {
-      try {
-        const parsed = JSON.parse(gas);
-        if (parsed?.gasUrl) url.searchParams.set('gas_url', parsed.gasUrl);
-      } catch {
-        // Ignore
-      }
-    }
-    return url.toString();
+    // SECURITY (bugfix): share links previously embedded the Supabase anon
+    // key and the GAS relay URL (a capability credential that receives
+    // OTPs). Links now carry no credentials at all — recipients paste the
+    // backend values themselves in the Cloud Backend modal.
+    return `${window.location.origin}${window.location.pathname}`;
   }
 };

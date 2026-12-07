@@ -12,9 +12,20 @@
 //    - Who has access: "Anyone"
 // 5. Click "Deploy" -> Authorize Gmail access ("Allow")
 // 6. Copy the Web App URL (ends with /exec) and paste inside Maa Ashapura CRM
+// 7. SECURITY: Project Settings -> Script Properties -> add
+//    RELAY_SHARED_SECRET = <a long random value, e.g. from `openssl rand -hex 24`>
+//    and configure the same secret in the CRM mail gateway settings.
+//    Without it, doPost rejects every send request (anyone with the /exec
+//    URL could otherwise burn the daily Gmail quota / send phishing mail).
 // ==============================================================================
 
 var OFFICIAL_HQ_EMAIL = 'maaashapura.gogas@gmail.com';
+
+function isAuthorizedRelay(data) {
+  var expected = PropertiesService.getScriptProperties().getProperty('RELAY_SHARED_SECRET');
+  if (!expected) return false; // fail closed until the owner sets the secret
+  return String((data && data.secret) || '') === String(expected);
+}
 
 function doGet() {
   return ContentService
@@ -32,6 +43,16 @@ function doPost(e) {
     var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var data = JSON.parse(raw);
     var action = data.action || 'otp';
+
+    if (!isAuthorizedRelay(data)) {
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: false,
+          provider: 'google_apps_script',
+          error: 'Unauthorized: missing or invalid relay secret.'
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
 
     if (action === 'ping') {
       return ContentService
