@@ -35,8 +35,12 @@ export interface SupabaseConfig {
 
 export function getSupabaseConfig(): SupabaseConfig {
   if (typeof window === 'undefined') return { url: '', anonKey: '', configured: false };
-  const url = (localStorage.getItem(SB_URL_KEY) || '').trim();
-  const anonKey = (localStorage.getItem(SB_KEY_KEY) || '').trim();
+  // Per-browser saved config wins; otherwise fall back to build-time env
+  // (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) so deployed builds can be
+  // pre-connected without pasting keys on every device.
+  const viteEnv = (import.meta as { env?: { VITE_SUPABASE_URL?: string; VITE_SUPABASE_ANON_KEY?: string } }).env;
+  const url = (localStorage.getItem(SB_URL_KEY) || viteEnv?.VITE_SUPABASE_URL || '').trim();
+  const anonKey = (localStorage.getItem(SB_KEY_KEY) || viteEnv?.VITE_SUPABASE_ANON_KEY || '').trim();
   const configured = Boolean(url.startsWith('https://') && anonKey.length > 15);
   return { url, anonKey, configured };
 }
