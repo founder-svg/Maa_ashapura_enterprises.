@@ -1,5 +1,5 @@
 import { Invoice, AgencyProfile, Customer } from '../types';
-import { getSalesPitchBlock, SALES_PITCH_LINES } from './salesPitch';
+import { getWixfoxPitchBlock, WIXFOX_BRAND, WIXFOX_PITCH, getWixfoxWhatsAppLink } from './wixfoxPitch';
 
 /** Money formatting that never prints "NaN" for legacy/missing fields. */
 const amt = (value: unknown): string => {
@@ -89,12 +89,13 @@ ${downloadUrl}
 _Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch_
 📞 *Dealer Helpline:* ${agencyPhone}
 
-✨ *${agencyName} — Why one more family trusts us:*
-🇬🇧 ${getSalesPitchBlock('en')}
-🇮🇳 ${SALES_PITCH_LINES.hi.headline}
-${SALES_PITCH_LINES.hi.offer}
-🪔 ${SALES_PITCH_LINES.gu.headline}
-${SALES_PITCH_LINES.gu.offer}`;
+✨ *This smart billing software is built by ${WIXFOX_BRAND.name}:*
+${getWixfoxPitchBlock('en')}
+🇮🇳 ${WIXFOX_PITCH.hi.headline}
+${WIXFOX_PITCH.hi.offer}
+🪔 ${WIXFOX_PITCH.gu.headline}
+${WIXFOX_PITCH.gu.offer}
+💬 *Free growth audit:* ${getWixfoxWhatsAppLink('en')}`;
 }
 
 export function formatWhatsAppStatementPdfMessage(
@@ -119,10 +120,11 @@ export function formatWhatsAppStatementPdfMessage(
 _For payment verification or cylinder refill bookings:_
 📞 *Helpline:* ${agencyPhone} | Anjar - Kutch
 
-✨ *Order your next refill with ${agencyName}:*
-${getSalesPitchBlock('en')}
-🇮🇳 ${SALES_PITCH_LINES.hi.headline}
-${SALES_PITCH_LINES.hi.offer}
-🪔 ${SALES_PITCH_LINES.gu.headline}
-${SALES_PITCH_LINES.gu.offer}`;
+✨ *This billing software is built by ${WIXFOX_BRAND.name}:*
+${getWixfoxPitchBlock('en')}
+🇮🇳 ${WIXFOX_PITCH.hi.headline}
+${WIXFOX_PITCH.hi.offer}
+🪔 ${WIXFOX_PITCH.gu.headline}
+${WIXFOX_PITCH.gu.offer}
+💬 *Free growth audit:* ${getWixfoxWhatsAppLink('en')}`;
 }

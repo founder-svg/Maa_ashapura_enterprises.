@@ -1,5 +1,5 @@
 import { Invoice } from '../types';
-import { getSalesPitchBlock, SALES_PITCH_LINES } from './salesPitch';
+import { getWixfoxPitchBlock, WIXFOX_BRAND, WIXFOX_PITCH, getWixfoxWhatsAppLink } from './wixfoxPitch';
 
 /** Money formatting that never prints "NaN" for legacy/missing fields. */
 const amt = (value: unknown): string => {
@@ -36,12 +36,13 @@ _Authorized Dealer for Go Gas_
 Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch
 📞 Helpline: ${dealerPhone}
 
-✨ *Why families trust us:*
-${getSalesPitchBlock('en')}
-🇮🇳 ${SALES_PITCH_LINES.hi.headline}
-${SALES_PITCH_LINES.hi.offer}
-🪔 ${SALES_PITCH_LINES.gu.headline}
-${SALES_PITCH_LINES.gu.offer}`;
+✨ *This smart billing software is built by ${WIXFOX_BRAND.name}:*
+${getWixfoxPitchBlock('en')}
+🇮🇳 ${WIXFOX_PITCH.hi.headline}
+${WIXFOX_PITCH.hi.offer}
+🪔 ${WIXFOX_PITCH.gu.headline}
+${WIXFOX_PITCH.gu.offer}
+💬 *Free growth audit:* ${getWixfoxWhatsAppLink('en')}`;
 }
 
 export function createWhatsAppInvoiceLink(invoice: Invoice, dealerName: string = 'Maa Ashapura Enterprise', dealerPhone: string = '7801921514', customPhone?: string): string {

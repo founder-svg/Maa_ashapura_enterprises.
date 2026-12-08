@@ -25,7 +25,8 @@ const amt = (value: unknown): string => {
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 import { WhatsAppModal } from './WhatsAppModal';
 import logoCylinders from '../assets/logo-cylinders.png';
-import { SALES_PITCH_LINES } from '../utils/salesPitch';
+import wixfoxLogo from '../assets/wixfox-logo.png';
+import { WIXFOX_BRAND, WIXFOX_PITCH, getWixfoxWhatsAppLink } from '../utils/wixfoxPitch';
 
 interface InvoicePrintModalProps {
   invoice: Invoice | null;
@@ -337,43 +338,53 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
               </div>
             </div>
 
-            {/* Maa Ashapura Branding + professional multilingual sales pitch */}
+            {/* WixFox vendor branding + professional multilingual sales pitch */}
             <div className="mt-4 pt-3 border-t-2 border-amber-300">
-              <div className="bg-gradient-to-r from-[#fff6e8] via-[#fffaf2] to-[#eef4ff] border border-amber-300 rounded-xl px-4 py-3 shadow-sm">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-white border-2 border-amber-200 shadow flex items-center justify-center shrink-0">
-                    <img src={logoCylinders} alt={`${agency.name} emblem`} className="w-10 h-10 object-contain" />
+              <div className="bg-gradient-to-r from-[#fff7ea] via-[#fffdf8] to-[#eef4ff] border border-amber-300 rounded-xl px-4 py-3 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-xl bg-white border-2 border-amber-200 shadow flex items-center justify-center shrink-0">
+                      <img src={wixfoxLogo} alt="WixFox Digital Solutions logo" className="w-10 h-10 object-contain" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] uppercase tracking-[0.18em] font-extrabold text-amber-700">{WIXFOX_BRAND.name}</p>
+                      <p className="text-[10px] font-bold text-slate-500">{WIXFOX_BRAND.tagline}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-[0.2em] font-extrabold text-amber-700">{agency.name}</p>
-                    <p className="text-[13px] sm:text-[15px] font-black text-[#061A48] leading-tight">
-                      {SALES_PITCH_LINES.en.headline}
-                    </p>
-                    <p className="text-[11px] sm:text-xs font-extrabold text-emerald-700 mt-0.5">
-                      {SALES_PITCH_LINES.en.offer}
-                    </p>
-                  </div>
+                  <p className="text-[12px] sm:text-[13px] font-black text-[#061A48] leading-tight sm:ml-2 sm:border-l sm:border-amber-200 sm:pl-3">
+                    {WIXFOX_PITCH.en.headline}
+                  </p>
                 </div>
+
+                <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wide text-emerald-700 mt-2">
+                  {WIXFOX_PITCH.en.services}
+                </p>
 
                 <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] sm:text-[11px] leading-snug text-slate-700">
                   <p className="bg-white/70 border border-amber-200 rounded-lg px-2.5 py-1.5">
                     <span className="font-extrabold text-amber-700">हिंदी · </span>
-                    {SALES_PITCH_LINES.hi.headline} <span className="font-bold text-emerald-700">{SALES_PITCH_LINES.hi.offer}</span>
+                    {WIXFOX_PITCH.hi.headline}
+                    <span className="block font-bold text-emerald-700 mt-0.5">{WIXFOX_PITCH.hi.offer}</span>
                   </p>
                   <p className="bg-white/70 border border-amber-200 rounded-lg px-2.5 py-1.5">
                     <span className="font-extrabold text-amber-700">ગુજરાતી · </span>
-                    {SALES_PITCH_LINES.gu.headline} <span className="font-bold text-emerald-700">{SALES_PITCH_LINES.gu.offer}</span>
+                    {WIXFOX_PITCH.gu.headline}
+                    <span className="block font-bold text-emerald-700 mt-0.5">{WIXFOX_PITCH.gu.offer}</span>
                   </p>
                 </div>
 
-                <p className="text-[10px] sm:text-[11px] font-extrabold text-slate-900 mt-2">
-                  Book your cylinder refill on WhatsApp:{' '}
-                  <a href={`https://wa.me/91${(agency.phone || '').replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${agency.name}, I want to book an LPG cylinder refill.`)}`} target="_blank" rel="noreferrer" className="text-[#1e3a8a] underline underline-offset-2">
-                    +91 {agency.phone}
+                <div className="mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <p className="text-[10px] sm:text-[11px] font-extrabold text-slate-900">
+                    {WIXFOX_PITCH.en.offer}
+                  </p>
+                  <a href={getWixfoxWhatsAppLink('en')} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#1e3a8a] text-white text-[10.5px] font-extrabold shadow hover:bg-[#172f6f] transition-colors whitespace-nowrap border border-[#2b4ea8]">
+                    💬 Book FREE Growth Audit
                   </a>
-                  <span className="text-slate-500 font-semibold"> · {agency.tagline}</span>
-                </p>
+                </div>
               </div>
+              <p className="mt-2 text-center text-[9px] text-slate-400">
+                {WIXFOX_BRAND.location} · {WIXFOX_BRAND.email} · {WIXFOX_BRAND.website}
+              </p>
             </div>
           </div>
         </div>
