@@ -19,6 +19,7 @@ import { generateTallyXML, generateTallyCSV, downloadTallyExcel, downloadFile } 
 import { formatINR } from '../utils/gstCalculator';
 import { Invoice, TallyMapping } from '../types';
 import wixfoxLogo from '../assets/wixfox-logo.png';
+import { WIXFOX_PITCH, getWixfoxWhatsAppLink } from '../utils/wixfoxPitch';
 
 type Preset = 'all' | 'today' | 'yesterday' | 'month' | 'last_month' | 'custom';
 
@@ -635,31 +636,31 @@ export const TallyCenterView: React.FC = () => {
         </ol>
       </div>
 
-      {/* Wixfox branding (lead-gen) */}
+      {/* WixFox branding (lead-gen) */}
       <div className="pt-3 border-t-2 border-amber-300">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-gradient-to-r from-[#fff6e8] via-[#fffaf2] to-[#eef4ff] border border-amber-300 rounded-xl px-4 py-3 shadow-sm">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-gradient-to-r from-[#fff7ea] via-[#fffdf8] to-[#eef4ff] border border-amber-300 rounded-xl px-4 py-3 shadow-sm">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-white border-2 border-amber-200 shadow flex items-center justify-center shrink-0">
-              <img src={wixfoxLogo} alt="Wixfox Technologies logo" className="w-9 h-9 object-contain" />
+              <img src={wixfoxLogo} alt="WixFox Digital Solutions logo" className="w-9 h-9 object-contain" />
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-[0.2em] font-extrabold text-amber-700">Wixfox Technologies</p>
+              <p className="text-[10px] uppercase tracking-[0.18em] font-extrabold text-amber-700">WixFox Digital Solutions</p>
               <p className="text-[13px] sm:text-[16px] font-black text-slate-900 leading-tight">
-                Billing CRM + WhatsApp Automation for Growing Businesses
+                {WIXFOX_PITCH.en.headline}
               </p>
               <p className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5">
-                Get a custom system like this to manage billing, customers &amp; tally.{' '}
-                <span className="font-semibold text-[#1e3a8a]">Visit www.wixfox.com</span>
+                {WIXFOX_PITCH.en.services}{' '}
+                <span className="font-semibold text-[#1e3a8a]">From Idea to Impact — We Make It Happen!</span>
               </p>
             </div>
           </div>
           <a
-            href="https://www.wixfox.com"
+            href={getWixfoxWhatsAppLink('en')}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1e3a8a] text-white text-[11px] font-extrabold shadow hover:bg-[#172f6f] transition-colors whitespace-nowrap border border-[#2b4ea8]"
           >
-            Get Free Demo <span className="text-amber-300">www.wixfox.com ↗</span>
+            💬 Book FREE Growth Audit <span className="text-amber-300">www.wixfox.com ↗</span>
           </a>
         </div>
       </div>

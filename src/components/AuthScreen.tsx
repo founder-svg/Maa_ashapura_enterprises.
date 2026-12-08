@@ -815,7 +815,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           >
             <img src={wixfoxLogo} alt="Wixfox" className="w-4 h-4 rounded-full object-contain" />
             <span>
-              Powered by <strong className="text-amber-300">Wixfox Technologies</strong>
+              Powered by <strong className="text-amber-300">WixFox Digital Solutions</strong>
             </span>
             <ExternalLink className="w-3 h-3 opacity-70" />
           </a>

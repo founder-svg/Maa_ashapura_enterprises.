@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { 
   LayoutDashboard, 
   ReceiptText, 
@@ -112,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="min-w-0">
               <p className="text-[9px] font-bold text-amber-300 tracking-wider uppercase leading-none mb-1">
-                || जय श्री आशापुरा माँ ||
+                || à¤œà¤¯ à¤¶à¥à¤°à¥€ à¤†à¤¶à¤¾à¤ªà¥à¤°à¤¾ à¤®à¤¾à¤ ||
               </p>
               <h1 className="font-black text-white text-sm tracking-tight leading-tight drop-shadow-xs">
                 MAA ASHAPURA
@@ -122,7 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
               <span className="text-[9px] text-amber-100/80 flex items-center gap-1 mt-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>
-                Anjar – Kutch | FY 26-27
+                Anjar â€“ Kutch | FY 26-27
               </span>
             </div>
           </div>
@@ -206,25 +206,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          {/* Engineered by Wixfox Technologies */}
+          {/* Engineered by WixFox Digital Solutions */}
           <a
             href="https://www.wixfox.com"
             target="_blank"
             rel="noreferrer"
             className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800/90 border border-slate-800 transition-all group"
-            title="Visit Wixfox Technologies Official Website"
+            title="Visit WixFox Digital Solutions Official Website"
           >
             <div className="w-8 h-8 rounded-lg bg-slate-950 p-0.5 border border-slate-700/80 flex items-center justify-center shrink-0 overflow-hidden group-hover:border-orange-500/50 transition-colors">
               <img
                 src={wixfoxLogo}
-                alt="Wixfox Technologies Logo"
+                alt="WixFox Digital Solutions Logo"
                 className="w-full h-full object-contain"
               />
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Engineered By</p>
               <p className="text-xs font-extrabold text-white group-hover:text-orange-400 transition-colors truncate">
-                Wixfox Technologies
+                WixFox Digital Solutions
               </p>
               <p className="text-[10px] text-slate-500 truncate flex items-center gap-1">
                 <span>www.wixfox.com</span>
@@ -233,7 +233,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </a>
 
-          <p className="text-center text-[9px] text-slate-600 font-medium" title="Running build — use this to confirm the latest deploy">
+          <p className="text-center text-[9px] text-slate-600 font-medium" title="Running build â€” use this to confirm the latest deploy">
             Build {typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : 'dev'}
           </p>
         </div>
