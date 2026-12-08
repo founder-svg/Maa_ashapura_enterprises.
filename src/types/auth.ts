@@ -36,6 +36,8 @@ export interface AuthUser {
   createdAt?: string;
   updatedAt?: string;
   loggedInAt?: string;
+  /** Phase-1 demo session marker (set only by demoLoginByEmail). */
+  demoLogin?: boolean;
 }
 
 export const OFFICIAL_BOSS_EMAIL = 'maaashapura.gogas@gmail.com';

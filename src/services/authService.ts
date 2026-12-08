@@ -201,12 +201,15 @@ function sanitizeStoredPassword(u: AuthUser): boolean {
   if (!u.password) return false;
   if (isRetiredSharedCredential(u.password) || (!isHashedPassword(u.password) && isSeededDefaultEmail(u.email))) {
     u.password = undefined;
+    markRetiredCredential(u.email);
     return true;
   }
   if (!isHashedPassword(u.password)) {
     u.password = hashPasswordSync(u.password);
+    clearRetiredCredential(u.email);
     return true;
   }
+  clearRetiredCredential(u.email);
   return false;
 }
 
@@ -265,6 +268,38 @@ function removeRevokedEmail(email: string): void {
   if (!clean) return;
   const filtered = getRevokedEmails().filter((e) => e !== clean);
   localStorage.setItem(REVOKED_USERS_KEY, JSON.stringify(filtered));
+}
+
+const RETIRED_CREDENTIALS_KEY = 'mae_retired_credentials_v1';
+
+function getRetiredCredentialEmails(): Set<string> {
+  try {
+    const raw = localStorage.getItem(RETIRED_CREDENTIALS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.map((e) => String(e).toLowerCase()) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function markRetiredCredential(email: string): void {
+  try {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) return;
+    const set = getRetiredCredentialEmails();
+    set.add(clean);
+    localStorage.setItem(RETIRED_CREDENTIALS_KEY, JSON.stringify(Array.from(set).slice(-50)));
+  } catch {}
+}
+
+function clearRetiredCredential(email: string): void {
+  try {
+    const clean = (email || '').trim().toLowerCase();
+    const set = getRetiredCredentialEmails();
+    if (set.delete(clean)) {
+      localStorage.setItem(RETIRED_CREDENTIALS_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch {}
 }
 
 function hashOtpChallenge(email: string, code: string): string {
@@ -370,10 +405,17 @@ export const authService = {
               clearStoredSession();
               return null;
             }
-            const registered = findStoredRegisteredUser(parsed.email);
-            if (registered && isSeededDefaultEmail(parsed.email) && !registered.password) {
-              clearStoredSession();
-              return null;
+            // Terminate stale real sessions whose credential was retired.
+            // Demo sessions (demoLogin flag) are exempt — otherwise the
+            // Phase-1 demo login would be killed on reload/background sync
+            // whenever a cloud row still carries the old shared hash.
+            if (!parsed.demoLogin) {
+              const registered = findStoredRegisteredUser(parsed.email);
+              const wasRetired = getRetiredCredentialEmails().has(parsed.email.toLowerCase());
+              if (wasRetired && (!registered || !registered.password)) {
+                clearStoredSession();
+                return null;
+              }
             }
             // Never expose a stored password through the session object.
             const { password: _storedPassword, ...safeUser } = parsed;
@@ -667,9 +709,11 @@ export const authService = {
     const found = DEFAULT_AUTHORIZED_USERS.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!found) throw new Error('Demo account not found.');
     const { password: _demoPassword, ...safeUser } = found;
+    clearRetiredCredential(cleanEmail);
     const sessionUser: AuthUser = {
       ...safeUser,
       accountType: found.accountType,
+      demoLogin: true,
       loggedInAt: new Date().toISOString()
     };
     this.setActiveUser(sessionUser, rememberMe);
