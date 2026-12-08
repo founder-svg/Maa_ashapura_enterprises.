@@ -2,60 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="./assets/logo-cylinders-dUsEBEae.png" />
+    <link rel="icon" type="image/png" href="./logo-cylinders.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#061A48" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Maa Ashapura CRM" />
-    <link rel="manifest" href="./assets/manifest-CeqxMjdu.webmanifest" />
-    <link rel="apple-touch-icon" href="./assets/logo-cylinders-dUsEBEae.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./logo-cylinders.png" />
     <title>Maa Ashapura Enterprise | LPG Agency SaaS & GST CRM</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="./assets/index-DgI9kowe.js"></script>
+    <script type="module" crossorigin src="./assets/index-B25nI1qS.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-Dv8mL_gX.css">
   </head>
   <body class="bg-[#FDF9F0] text-slate-900 font-sans antialiased selection:bg-amber-500 selection:text-slate-950">
     <div id="root"></div>
-    <script>
-      /* Boot-time update guard.
-         GitHub Pages caches HTML for up to 10 minutes, so a device can boot an
-         old document that points at an old bundle. `version.json` is probed with
-         no-store; if it names a different bundle we navigate to a cache-busted
-         URL so the newest code (and newest PDF branding) always loads.
-         Skipped on localhost (vite dev). */
-      (function () {
-        try {
-          if (/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname)) return;
-          function currentBundle() {
-            var script = document.querySelector('script[src*="assets/index-"]');
-            var match = script && (script.src || '').match(/assets\/index-[A-Za-z0-9_-]+\.js/);
-            return match ? match[0] : null;
-          }
-          function check() {
-            var running = currentBundle();
-            if (!running) return;
-            fetch('version.json?boot-probe=' + Date.now(), { cache: 'no-store' })
-              .then(function (res) { return res.ok ? res.json() : null; })
-              .then(function (info) {
-                if (!info || !info.bundle || info.bundle === running) return;
-                var url = new URL(location.href);
-                if (url.searchParams.get('v') === info.bundle) return;
-                url.searchParams.set('v', info.bundle);
-                location.replace(url.toString());
-              })
-              .catch(function () {});
-          }
-          if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', check);
-          } else {
-            check();
-          }
-        } catch (e) { /* best-effort */ }
-      })();
-    </script>
   </body>
 </html>

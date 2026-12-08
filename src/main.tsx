@@ -2,22 +2,45 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { checkForAppUpdate } from './utils/appUpdate';
 import './index.css';
 
-// Auto-update: if a newer bundle is deployed, navigate to a cache-busted URL so
-// the device immediately runs the latest code (and thus latest PDF branding).
+/**
+ * Auto-update check: if GitHub Pages has deployed a newer bundle (different
+ * hashed JS file in index.html) than the one this tab is running, reload once
+ * so users always see the latest build without a manual hard refresh.
+ */
+const checkForAppUpdate = async () => {
+  try {
+    const isDev = (import.meta as { env?: { DEV?: boolean } }).env?.DEV;
+    if (isDev) return;
+    const res = await fetch(`./index.html?app-update-check=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const html = await res.text();
+    const latest = html.match(/index-[A-Za-z0-9_-]+\.js/)?.[0];
+    const current = document.documentElement.innerHTML.match(/index-[A-Za-z0-9_-]+\.js/)?.[0];
+    if (latest && current && latest !== current) {
+      const key = `mae_app_bundle_${latest}`;
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        window.location.reload();
+      }
+    }
+  } catch {
+    /* Network check is best-effort only. */
+  }
+};
+
 void checkForAppUpdate();
 window.setInterval(() => void checkForAppUpdate(), 60 * 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void checkForAppUpdate();
 });
 window.addEventListener('focus', () => void checkForAppUpdate());
-window.addEventListener('online', () => void checkForAppUpdate());
 
 // PWA service worker (installable on Android/Windows; production only).
-// The worker never intercepts cross-origin API calls (Supabase/GitHub) and is
-// network-first for assets, so a new deploy always wins over a cached bundle.
+// The worker never intercepts cross-origin API calls (Supabase/GitHub).
+// `updateViaCache: 'none'` + an explicit update() ensures a fresh sw.js is
+// fetched and old cached bundles cannot keep serving stale bill branding.
 try {
   const isDev = (import.meta as { env?: { DEV?: boolean } }).env?.DEV;
   if (!isDev && 'serviceWorker' in navigator) {
@@ -31,33 +54,12 @@ try {
       window.location.reload();
     });
 
-    const activateWaiting = (worker?: ServiceWorker | null) => {
-      if (!worker) return;
-      try {
-        worker.postMessage({ type: 'SKIP_WAITING' });
-      } catch {
-        /* ignore */
-      }
-    };
-
     window.addEventListener('load', () => {
       navigator.serviceWorker
         .register('sw.js', { updateViaCache: 'none' })
         .then((reg) => {
-          if (reg.waiting) activateWaiting(reg.waiting);
-
-          reg.addEventListener('updatefound', () => {
-            const installing = reg.installing;
-            if (!installing) return;
-            installing.addEventListener('statechange', () => {
-              if (installing.state === 'installed') {
-                activateWaiting(reg.waiting || installing);
-              }
-            });
-          });
-
           void reg.update().catch(() => {});
-          window.setInterval(() => void reg.update().catch(() => {}), 60 * 1000);
+          window.setInterval(() => void reg.update().catch(() => {}), 30 * 60 * 1000);
         })
         .catch(() => {
           // Registration is best-effort (e.g. unsupported contexts).

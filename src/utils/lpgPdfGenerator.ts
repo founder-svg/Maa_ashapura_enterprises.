@@ -2,7 +2,7 @@ import { Invoice, AgencyProfile, Customer } from '../types';
 import { todayLocalISO } from './dateUtils';
 import { COMPANY_LOGO_JPEG_DATA_URL } from '../assets/companyLogo';
 import { WIXFOX_LOGO_JPEG_DATA_URL } from '../assets/wixfoxLogo';
-import { WIXFOX_BRAND, WIXFOX_PDF_HEADLINE, WIXFOX_PITCH } from './wixfoxPitch';
+import { WIXFOX_BRAND, WIXFOX_PITCH } from './wixfoxPitch';
 
 /**
  * Client-Side Ultra-Lightweight Vector PDF Generator for Maa Ashapura Enterprise
@@ -363,7 +363,7 @@ class LpgPdfGenerator {
     streamCommands.push(`0.85 0.45 0.05 rg`);
     streamCommands.push(`BT /F2 8.5 Tf 446 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
     streamCommands.push(`0.12 0.16 0.28 rg`);
-    streamCommands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PDF_HEADLINE)}) Tj ET`);
+    streamCommands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PITCH.en.headline.slice(0, 125))}) Tj ET`);
     streamCommands.push(`0.25 0.28 0.35 rg`);
     streamCommands.push(`BT /F1 6.6 Tf 94 ${stripTop - 38} Td (${this.escapePdfText(WIXFOX_PITCH.en.services.replace(/\s*\|\s*/g, ' | '))}) Tj ET`);
     streamCommands.push(`0.07 0.13 0.25 rg`);
@@ -373,7 +373,7 @@ class LpgPdfGenerator {
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`0 0 595.28 22 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F1 7.2 Tf 40 7 Td (Computer Generated GST Tax Invoice | ${this.escapePdfText(agencyName)} | Helpline: ${this.escapePdfText(agencyPhone)} | Software by ${this.escapePdfText(WIXFOX_BRAND.shortName)} - ${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
+    streamCommands.push(`BT /F1 7.2 Tf 40 7 Td (Computer Generated GST Tax Invoice - ${this.escapePdfText(agencyName)} | ${this.escapePdfText(agencyTagline || 'Authorized Dealer For Go Gas')} | Helpline: ${this.escapePdfText(agencyPhone)} | Software by ${this.escapePdfText(WIXFOX_BRAND.name)} - ${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
     const contentStream = streamCommands.join('\n');
     const pdfImages: Array<{ name: string; base64: string; width: number; height: number }> = [];
     if (logo) pdfImages.push({ name: 'Im0', ...logo });
@@ -483,7 +483,7 @@ class LpgPdfGenerator {
     streamCommands.push(`0.85 0.45 0.05 rg`);
     streamCommands.push(`BT /F2 8.5 Tf 446 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
     streamCommands.push(`0.12 0.16 0.28 rg`);
-    streamCommands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PDF_HEADLINE)}) Tj ET`);
+    streamCommands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PITCH.en.headline.slice(0, 125))}) Tj ET`);
     streamCommands.push(`0.25 0.28 0.35 rg`);
     streamCommands.push(`BT /F1 6.6 Tf 94 ${stripTop - 38} Td (${this.escapePdfText(WIXFOX_PITCH.en.services.replace(/\s*\|\s*/g, ' | '))}) Tj ET`);
     streamCommands.push(`0.07 0.13 0.25 rg`);
@@ -493,7 +493,7 @@ class LpgPdfGenerator {
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`0 0 595.28 20 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F1 7.2 Tf 40 6 Td (${this.escapePdfText(agencyName)} | Authorized Dealer For Go Gas | Helpline: ${this.escapePdfText(agencyPhone)} | Software by ${this.escapePdfText(WIXFOX_BRAND.shortName)} - ${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
+    streamCommands.push(`BT /F1 7.2 Tf 40 6 Td (${this.escapePdfText(agencyName)} - Authorized Dealer For Go Gas | Helpline: ${this.escapePdfText(agencyPhone)} | Software by ${this.escapePdfText(WIXFOX_BRAND.name)} - ${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
 
     const contentStream = streamCommands.join('\n');
     const pdfImages: Array<{ name: string; base64: string; width: number; height: number }> = [];

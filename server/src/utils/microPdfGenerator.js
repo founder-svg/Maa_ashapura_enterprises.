@@ -22,7 +22,7 @@ const WIXFOX_BRAND = {
 const WIXFOX_PITCH_EN = {
   brand: 'WIXFOX DIGITAL SOLUTIONS',
   headline:
-    'Grow faster with high-converting websites, AI development & digital marketing - by WixFox Digital Solutions.',
+    'Grow faster with high-converting websites, AI development & digital marketing - built by the team behind this smart billing software.',
   services: 'Websites | AI Agents | Android Apps | Custom ERP | SEO & Google Ads',
   offer: 'Get a FREE growth audit: WhatsApp +91 85110 83277 | www.wixfox.com'
 };
@@ -111,7 +111,7 @@ class ServerMicroPdfGenerator {
     commands.push(`0.85 0.45 0.05 rg`);
     commands.push(`BT /F2 8.5 Tf 446 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
     commands.push(`0.12 0.16 0.28 rg`);
-    commands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PITCH_EN.headline)}) Tj ET`);
+    commands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PITCH_EN.headline.slice(0, 125))}) Tj ET`);
     commands.push(`0.25 0.28 0.35 rg`);
     commands.push(`BT /F1 6.6 Tf 94 ${stripTop - 38} Td (${this.escapePdfText(WIXFOX_PITCH_EN.services)}) Tj ET`);
     commands.push(`0.07 0.13 0.25 rg`);
