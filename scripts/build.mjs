@@ -39,9 +39,13 @@ try {
   fs.mkdirSync(rootAssets, { recursive: true });
   fs.mkdirSync(docsDir, { recursive: true });
 
-  // 4. Copy compiled dist/* to docs/ and assets/
+  // 4. Copy compiled dist/* to docs/ AND the repo root.
+  //    GitHub Pages may serve this repo from `main / (root)`, `main /docs`, or
+  //    the Actions artifact. Copying the complete build (not just assets/)
+  //    ensures sw.js, manifest.webmanifest and images exist on every path -
+  //    a missing sw.js silently disabled the PWA update mechanism.
   fs.cpSync(distDir, docsDir, { recursive: true, force: true });
-  fs.cpSync(path.join(distDir, 'assets'), rootAssets, { recursive: true, force: true });
+  fs.cpSync(distDir, root, { recursive: true, force: true });
 
   // 5. Place compiled production HTML into root index.html, 404.html, and docs/404.html
   //    so GitHub Pages ("main / root" OR "gh-pages" OR GitHub Actions) always serves compiled assets!
