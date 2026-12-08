@@ -908,15 +908,56 @@ export function useLPGStore() {
   };
 
   const addBooking = (b: Booking) => {
-    setBookings(prev => {
-      const next = [b, ...prev];
+    // Phase-1: salesman walk-in / Sales-App bookings must ALSO be registered
+    // in the Boss CRM Customer Management module. Auto-register the party as a
+    // customer when no real customer is linked (walk-in / Sales App source).
+    let bookingToStore = b;
+    if (
+      (b.source === 'Sales App' || b.source === 'Walk-in') &&
+      (b.customerId || '').startsWith('walkin-')
+    ) {
+      const nameKey = (b.customerName || '').trim().toLowerCase();
+      const existing = customers.find((c) => (c.name || '').trim().toLowerCase() === nameKey);
+      if (existing) {
+        bookingToStore = { ...b, customerId: existing.id };
+      } else {
+        const created: Customer = {
+          id: `cust-${Date.now()}`,
+          code: nextSequentialCode(customers.map((c) => c.code), (n) => `MAE-C-${String(n).padStart(3, '0')}`, 100),
+          name: b.customerName || b.hotelName || 'Walk-in Customer',
+          phone: b.customerPhone || '',
+          category: 'Walk-in',
+          address: b.customerAddress || b.hotelName || '',
+          city: 'Anjar',
+          state: 'Gujarat',
+          stateCode: '24',
+          pincode: '370110',
+          cylinderHolding: { domestic14kg: 0, commercial19kg: 0, commercial47kg: 0 },
+          securityDeposit: 0,
+          creditLimit: 30000,
+          creditDays: 15,
+          outstandingBalance: 0,
+          status: 'Active',
+          createdAt: new Date().toISOString().replace('T', ' ').slice(0, 10)
+        };
+        bookingToStore = { ...b, customerId: created.id };
+        setCustomers((prev) => {
+          const next = [created, ...prev];
+          saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
+          apiClient.syncCollection('customers', next, `Add customer ${created.name} (from Sales App booking ${b.bookingNumber})`).catch(() => {});
+          return next;
+        });
+      }
+    }
+    setBookings((prev) => {
+      const next = [bookingToStore, ...prev];
       saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
-      apiClient.syncCollection('bookings', next, `New booking ${b.bookingNumber}`).catch(() => {});
+      apiClient.syncCollection('bookings', next, `New booking ${bookingToStore.bookingNumber}`).catch(() => {});
       return next;
     });
-    recordAudit('Bookings', 'BOOKING_CREATED', b.bookingNumber, `${b.customerName} (${b.quantity}x ${b.productName})`);
+    recordAudit('Bookings', 'BOOKING_CREATED', bookingToStore.bookingNumber, `${bookingToStore.customerName} (${bookingToStore.quantity}x ${bookingToStore.productName})`);
     // Phase 1: micro-JSON order snapshot to Cloudinary (maa_ashapura/orders/<id>)
-    uploadMicroJson('orders', b.id, b).catch(() => {});
+    uploadMicroJson('orders', bookingToStore.id, bookingToStore).catch(() => {});
   };
 
   const updateBookingStatus = (id: string, status: Booking['status']) => {

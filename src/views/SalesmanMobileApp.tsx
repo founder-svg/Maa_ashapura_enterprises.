@@ -17,11 +17,13 @@ import {
   Database,
   X,
   Flame,
-  Map as MapIcon
+  Map as MapIcon,
+  Users,
+  UserPlus
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { AuthUser } from '../types/auth';
-import { Booking, SalesAgentLocation, SalesVisitOrder } from '../types';
+import { Booking, Customer, CustomerCategory, SalesAgentLocation, SalesVisitOrder } from '../types';
 import {
   nativeGpsService,
   loadOfflineGpsQueue,
@@ -38,7 +40,7 @@ interface SalesmanMobileAppProps {
   onOpenCloudModal: () => void;
 }
 
-type MobileTab = 'upload' | 'visits' | 'map';
+type MobileTab = 'upload' | 'visits' | 'map' | 'customers';
 
 const QUICK_ORDER_PRESETS = [
   '2 x Go Gas 19kg Commercial',
@@ -57,10 +59,12 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     salesTeam,
     salesVisits,
     products,
+    customers,
     addSalesAgent,
     updateSalesAgentLocation,
     addSalesVisit,
     addBooking,
+    addCustomer,
     syncPullFromCloud
   } = useLPGStore();
 
@@ -151,6 +155,57 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   const [capturingGps, setCapturingGps] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [previewVisit, setPreviewVisit] = useState<SalesVisitOrder | null>(null);
+
+  // Phase-1: salesman-side Customer Management. Salesman can register a
+  // customer found during a visit; the add flows through the same store action
+  // -> cloud `customers` collection -> Boss/Admin Customer module sync.
+  const [showAddCustomer, setShowAddCustomer] = useState(false);
+  const [newCustName, setNewCustName] = useState('');
+  const [newCustPhone, setNewCustPhone] = useState('');
+  const [newCustAddress, setNewCustAddress] = useState('');
+  const [newCustCategory, setNewCustCategory] = useState<CustomerCategory>('Walk-in');
+
+  const handleAddCustomerSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newCustName.trim();
+    const phone = newCustPhone.trim();
+    if (!name) {
+      setStatusBanner({ ok: false, text: 'Customer name is required.' });
+      return;
+    }
+    if (!phone) {
+      setStatusBanner({ ok: false, text: 'Mobile number is required.' });
+      return;
+    }
+    const newCustomer: Customer = {
+      id: `cust-${Date.now()}`,
+      code: nextSequentialCode(customers.map((c) => c.code), (n) => `MAE-C-${String(n).padStart(3, '0')}`, 100),
+      name,
+      phone,
+      category: newCustCategory,
+      address: newCustAddress.trim() || name,
+      city: 'Anjar',
+      state: 'Gujarat',
+      stateCode: '24',
+      pincode: '370110',
+      cylinderHolding: { domestic14kg: 0, commercial19kg: 0, commercial47kg: 0 },
+      securityDeposit: 0,
+      creditLimit: 30000,
+      creditDays: 15,
+      outstandingBalance: 0,
+      status: 'Active',
+      createdAt: new Date().toISOString().replace('T', ' ').slice(0, 10)
+    };
+    addCustomer(newCustomer);
+    setShowAddCustomer(false);
+    setNewCustName('');
+    setNewCustPhone('');
+    setNewCustAddress('');
+    setNewCustCategory('Walk-in');
+    setStatusBanner({ ok: true, text: `Customer "${name}" added — synced to Boss / Admin Customer Management.` });
+  };
+
+  const customerList = customers;
 
   // Flush queued highway GPS pings automatically when back online + cleanup on unmount
   useEffect(() => {
@@ -650,6 +705,134 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
           </form>
         )}
 
+        {/* TAB 2: CUSTOMER DIRECTORY (salesman <-> boss/admin sync) */}
+        {activeTab === 'customers' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-black text-slate-900">
+                Customer Directory ({customers.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAddCustomer(true)}
+                className="px-3 py-2 rounded-xl bg-[#061A48] text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add Customer</span>
+              </button>
+            </div>
+
+            {showAddCustomer && (
+              <form
+                onSubmit={handleAddCustomerSubmit}
+                className="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 space-y-3"
+              >
+                <p className="text-xs font-black text-slate-900">Register New Customer</p>
+                <div>
+                  <label className="block text-[11px] font-black text-slate-800 mb-1">Customer / Party Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newCustName}
+                    onChange={(e) => setNewCustName(e.target.value)}
+                    placeholder="e.g. Shiv Surya Hotel / Ramesh Kumar"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-black text-slate-800 mb-1">Mobile Number *</label>
+                  <input
+                    type="tel"
+                    required
+                    value={newCustPhone}
+                    onChange={(e) => setNewCustPhone(e.target.value)}
+                    placeholder="10-digit Mobile Number"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-black text-slate-800 mb-1">Address (optional)</label>
+                  <input
+                    type="text"
+                    value={newCustAddress}
+                    onChange={(e) => setNewCustAddress(e.target.value)}
+                    placeholder="Hotel / Shop address"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-black text-slate-800 mb-1">Category</label>
+                  <select
+                    value={newCustCategory}
+                    onChange={(e) => setNewCustCategory(e.target.value as CustomerCategory)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
+                  >
+                    <option value="Walk-in">Walk-in</option>
+                    <option value="Domestic">Domestic</option>
+                    <option value="Commercial">Commercial</option>
+                    <option value="Industrial">Industrial</option>
+                    <option value="Bulk">Bulk</option>
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:brightness-105 text-white font-black text-xs uppercase tracking-wider shadow-lg shadow-orange-600/30 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>Save Customer</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCustomer(false)}
+                    className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {customers.length === 0 ? (
+              <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-2">
+                <Users className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-xs font-bold text-slate-600">No customers synced yet.</p>
+                <p className="text-[11px] text-slate-400">Customers added by the Boss / Admin panel will appear here automatically.</p>
+              </div>
+            ) : (
+              customers.map((c) => (
+                <div key={c.id} className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-1.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-black text-slate-900 truncate">{c.name}</h3>
+                      <p className="text-[10px] font-mono font-bold text-slate-500">{c.code}</p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        c.status === 'Active' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    <span>
+                      <strong>Mobile:</strong> {c.phone}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-black">
+                      {c.category}
+                    </span>
+                  </div>
+                  {c.address ? <p className="text-[11px] text-slate-600"><strong>Address:</strong> {c.address}</p> : null}
+                  <p className="text-[11px] text-slate-600">
+                    Outstanding: <strong className={c.outstandingBalance > 0 ? 'text-rose-600' : 'text-emerald-600'}>₹{(Number(c.outstandingBalance) || 0).toLocaleString()}</strong>
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
         {/* TAB 2: MY UPLOADED VISITS */}
         {activeTab === 'visits' && (
           <div className="space-y-3">
@@ -797,6 +980,19 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
         >
           <ClipboardList className="w-4 h-4" />
           <span>My Visits ({myVisits.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('customers')}
+          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+            activeTab === 'customers'
+              ? 'bg-[#061A48] text-amber-300'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Customers</span>
         </button>
 
         <button
