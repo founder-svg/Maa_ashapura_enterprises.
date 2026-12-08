@@ -1,10 +1,12 @@
-/* Maa Ashapura CRM service worker (PWA shell, modelled on Shashwat Group CRM).
+/* Maa Ashapura CRM service worker (PWA shell).
    - Navigations: network-first, cached app-shell fallback (offline launch).
-   - Static assets (scripts/styles/images/fonts): cache-first.
+   - Static assets: network-first with cache fallback. This guarantees a new
+     deploy is picked up on the next load (previously cache-first kept old
+     hashed JS — and therefore old PDF/bill branding — alive on devices).
    - Everything cross-origin (Supabase, GitHub, Google) is NEVER intercepted.
-   Bump CACHE_NAME on shell changes to invalidate old caches. */
-const CACHE_NAME = 'mae-crm-shell-v1';
-const PRECACHE_URLS = ['./', './index.html', './manifest.webmanifest', './logo-cylinders.png'];
+   Bump CACHE_NAME on shell changes to force a clean cache. */
+const CACHE_NAME = 'mae-crm-shell-v3';
+const PRECACHE_URLS = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -28,25 +30,33 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // never touch Supabase/GitHub/Google APIs
 
+  // Never cache update probes.
+  if (url.searchParams.has('app-update-check')) return;
+
   // App-shell navigations: network first, cached shell fallback.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match('./index.html').then((r) => r || caches.match('./')))
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          return response;
+        })
+        .catch(() => caches.match('./index.html').then((r) => r || caches.match('./')))
     );
     return;
   }
 
-  // Static assets: cache-first, then network (and refresh the cache copy).
+  // Static assets: network-first (so new bundles always win), cache fallback offline.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
+    fetch(request)
+      .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }
         return response;
-      });
-    })
+      })
+      .catch(() => caches.match(request))
   );
 });
