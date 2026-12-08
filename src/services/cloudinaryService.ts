@@ -31,7 +31,8 @@ export const CLOUDINARY_FOLDERS = {
   invoices: 'maa_ashapura/invoices',
   orders: 'maa_ashapura/orders',
   salesmanActivities: 'maa_ashapura/salesman_activities',
-  media: 'maa_ashapura/media'
+  media: 'maa_ashapura/media',
+  data: 'maa_ashapura/data'
 } as const;
 
 export type CloudinaryFolderKey = keyof typeof CLOUDINARY_FOLDERS;

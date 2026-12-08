@@ -17,6 +17,7 @@ import { PaymentsView } from './views/PaymentsView';
 import { ExpensesView } from './views/ExpensesView';
 import { TallyCenterView } from './views/TallyCenterView';
 import { CloudDriveView } from './views/CloudDriveView';
+import { DataView } from './views/DataView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
 import { CloudBackendModal } from './components/CloudBackendModal';
@@ -34,7 +35,7 @@ const TAB_LABELS: Partial<Record<NavTab, string>> = {
   dashboard: 'Dashboard', billing: 'New Billing', invoices: 'Invoices', bookings: 'Bookings',
   deliveries: 'Deliveries', sales_tracking: 'Sales Tracking', inventory: 'Inventory',
   customers: 'Customers', add_customer: 'Add New Customer', payments: 'Payments',
-  expenses: 'Expenses', tally: 'Tally Center', drives: 'Cloud Drive', reports: 'Reports',
+  expenses: 'Expenses', tally: 'Tally Center', drives: 'Cloud Drive', data: 'Data Manager', reports: 'Reports',
   settings: 'Settings'
 };
 
@@ -314,6 +315,8 @@ export const App: React.FC = () => {
         return renderProtectedTab('drives', <CloudDriveView onOpenBackendModal={() => setShowBackendModal(true)} />);
       case 'reports':
         return renderProtectedTab('reports', <ReportsView />);
+      case 'data':
+        return renderProtectedTab('data', <DataView />);
       case 'settings':
         return renderProtectedTab('settings', <SettingsView currentUser={currentUser} />);
       default:

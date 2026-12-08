@@ -16,6 +16,7 @@ import {
   Package,
   ExternalLink,
   HardDrive,
+  DatabaseBackup,
   Navigation,
   LogOut,
   UserPlus
@@ -75,6 +76,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'CLOUD & INSIGHTS',
       items: [
         { id: 'drives' as NavTab, label: 'Cloud Drives & Vault', icon: HardDrive, badge: '75GB' },
+        { id: 'data' as NavTab, label: 'Data Manager', icon: DatabaseBackup, badge: 'NEW' },
         { id: 'reports' as NavTab, label: 'Reports & GST (GSTR-1)', icon: BarChart3 },
         { id: 'settings' as NavTab, label: 'Agency Settings', icon: Settings },
       ]

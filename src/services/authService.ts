@@ -330,6 +330,21 @@ function notifyAuthChange(): void {
   }
 }
 
+/**
+ * Phase-1 demo access (client continuity): one-tap demo sign-in for the
+ * seeded demo accounts while real per-user passwords are rolled out.
+ * Enabled by default in this phase; disable with VITE_DEMO_LOGIN=false.
+ * Remove/gate off before the production auth cutover (Step 6).
+ */
+export function isDemoLoginEnabled(): boolean {
+  try {
+    const v = (import.meta as { env?: { VITE_DEMO_LOGIN?: string } }).env?.VITE_DEMO_LOGIN;
+    return v !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 export const authService = {
   isBossUser(user: AuthUser | null): boolean {
     if (!user) return false;
@@ -638,6 +653,27 @@ export const authService = {
     }
 
     throw new Error('Account not registered yet. Click "Create Account" and verify with Boss OTP first.');
+  },
+
+  /** One-tap demo sign-in for a seeded demo account (Phase 1 only). */
+  demoLoginByEmail(email: string, rememberMe = true): AuthUser {
+    if (!isDemoLoginEnabled()) {
+      throw new Error('Demo login is disabled on this build (VITE_DEMO_LOGIN=false). Sign in with your account password.');
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (getRevokedEmails().includes(cleanEmail)) {
+      throw new Error('This demo account has been revoked by the Proprietor.');
+    }
+    const found = DEFAULT_AUTHORIZED_USERS.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!found) throw new Error('Demo account not found.');
+    const { password: _demoPassword, ...safeUser } = found;
+    const sessionUser: AuthUser = {
+      ...safeUser,
+      accountType: found.accountType,
+      loggedInAt: new Date().toISOString()
+    };
+    this.setActiveUser(sessionUser, rememberMe);
+    return sessionUser;
   },
 
   async dispatchOtp(params: {

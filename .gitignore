@@ -17,6 +17,9 @@ dist-ssr
 .env.*
 !.env.example
 
+# Local recovery snapshots / exports (business data — never commit)
+backups/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

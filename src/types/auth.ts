@@ -16,6 +16,7 @@ export type NavTab =
   | 'expenses'
   | 'tally'
   | 'drives'
+  | 'data'
   | 'reports'
   | 'settings';
 
@@ -64,6 +65,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'expenses',
     'tally',
     'drives',
+    'data',
     'reports',
     'settings'
   ],
@@ -78,7 +80,8 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'customers',
     'add_customer',
     'payments',
-    'tally'
+    'tally',
+    'data'
   ],
   godown: [
     'dashboard',
@@ -103,6 +106,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'expenses',
     'tally',
     'reports',
+    'data',
     'customers',
     'add_customer'
   ]

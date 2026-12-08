@@ -33,7 +33,7 @@ import { defaultTallyMapping } from '../utils/tallyExporter';
 import { driveService, initialDriveFiles } from '../services/driveService';
 import { apiClient } from '../services/apiClient';
 import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClient';
-import { uploadMicroJson } from '../services/cloudinaryService';
+import { uploadMicroJson, isCloudinaryConfigured } from '../services/cloudinaryService';
 import { githubDbService } from '../services/githubDbService';
 import { MasterVaultPayload, verifyVaultChecksum } from '../utils/disasterRecovery';
 import { nextSequentialCode } from '../utils/numbering';
@@ -165,6 +165,9 @@ export function useLPGStore() {
   const pullInFlightRef = useRef(false);
   const syncPullRef = useRef<(options?: { silent?: boolean }) => Promise<{ ok: boolean; source: string; updatedCount: number }>>(
     async () => ({ ok: false, source: 'uninitialized', updatedCount: 0 })
+  );
+  const autoBackupRef = useRef<() => Promise<{ push: { ok: boolean; synced: number; errors: string[] }; snap: { uploaded: number; failed: number; configured: boolean } }>>(
+    async () => ({ push: { ok: false, synced: 0, errors: ['uninitialized'] }, snap: { uploaded: 0, failed: 0, configured: false } })
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => localStorage.getItem(STORAGE_KEYS.LAST_SYNCED) || '');
 
@@ -1373,6 +1376,60 @@ export function useLPGStore() {
     return { ok: errors.length === 0 && synced > 0, synced, errors };
   };
 
+  // Phase 1 Data Manager: upload a minified micro-JSON snapshot of EVERY
+  // collection to Cloudinary (maa_ashapura/data/<collection>). Fail-soft per
+  // collection; returns counts. Used by manual upload + auto-backup.
+  const uploadCloudinarySnapshots = async (): Promise<{ uploaded: number; failed: number; configured: boolean }> => {
+    const configured = isCloudinaryConfigured();
+    if (!configured) return { uploaded: 0, failed: 0, configured };
+    const collections: Array<[string, unknown]> = [
+      ['agency', agency], ['customers', customers], ['products', products], ['invoices', invoices],
+      ['bookings', bookings], ['deliveries', deliveries], ['movements', movements], ['receipts', receipts],
+      ['expenses', expenses], ['sales_team', salesTeam], ['sales_visits', salesVisits],
+      ['tally_mapping', tallyMapping], ['drive_files', driveFiles], ['audit_logs', auditLogs]
+    ];
+    let uploaded = 0;
+    let failed = 0;
+    for (const [name, payload] of collections) {
+      const r = await uploadMicroJson('data', name, payload).catch(() => ({ ok: false }));
+      if (r.ok) uploaded++;
+      else failed++;
+    }
+    return { uploaded, failed, configured };
+  };
+
+  // One full backup cycle: push everything to the cloud backend, then
+  // snapshot to Cloudinary, then stamp the auto-backup time.
+  const runAutoBackupNow = async (): Promise<{ push: { ok: boolean; synced: number; errors: string[] }; snap: { uploaded: number; failed: number; configured: boolean } }> => {
+    const push = await syncPushAllToCloud();
+    const snap = await uploadCloudinarySnapshots();
+    try { localStorage.setItem('mae_auto_backup_last', new Date().toISOString()); } catch {}
+    return { push, snap };
+  };
+  autoBackupRef.current = runAutoBackupNow;
+
+  // Auto-backup scheduler (Data Manager setting `mae_auto_backup_config`):
+  // checked every minute while the app is open; runs when due.
+  useEffect(() => {
+    const check = () => {
+      try {
+        const raw = localStorage.getItem('mae_auto_backup_config');
+        if (!raw) return;
+        const cfg = JSON.parse(raw) as { enabled?: boolean; hours?: number };
+        if (!cfg.enabled) return;
+        const hours = Number(cfg.hours) || 24;
+        const lastRaw = localStorage.getItem('mae_auto_backup_last');
+        const last = lastRaw ? Date.parse(lastRaw) : 0;
+        if (Date.now() - last >= hours * 3600 * 1000) {
+          void autoBackupRef.current().catch(() => {});
+        }
+      } catch {}
+    };
+    check();
+    const id = window.setInterval(check, 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
   // Restore full system from Disaster Recovery Vault JSON.
   // Validates BEFORE applying anything: checksum (v2 vaults), array/object
   // shape per collection, and snapshots current data first. Previously any
@@ -1547,6 +1604,8 @@ export function useLPGStore() {
     lastSyncedAt,
     syncPullFromCloud,
     syncPushAllToCloud,
+    uploadCloudinarySnapshots,
+    runAutoBackupNow,
     restoreFromVault,
     resetDemoData,
     factoryResetAllData
