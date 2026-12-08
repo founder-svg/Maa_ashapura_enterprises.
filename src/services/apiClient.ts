@@ -17,6 +17,11 @@ export function getBackendMode(): BackendMode {
   if (typeof window === 'undefined') return 'github';
   const saved = localStorage.getItem(BACKEND_MODE_KEY) as BackendMode | null;
   if (saved) return saved;
+  // Live-sharing default (Phase 1): when Supabase is configured (env-baked
+  // or saved per-browser), sync through it automatically on every device —
+  // no manual Cloud Backend mode selection needed for admin↔admin and
+  // salesman↔admin sharing to be active.
+  if (getSupabaseConfig().configured) return 'supabase';
   return 'github';
 }
 

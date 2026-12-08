@@ -16,6 +16,8 @@ dist-ssr
 .env
 .env.*
 !.env.example
+# Committed on purpose: publishable Supabase URL/anon key + Phase-1 demo credentials ONLY
+!.env.production
 
 # Local recovery snapshots / exports (business data — never commit)
 backups/

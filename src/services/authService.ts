@@ -717,6 +717,20 @@ export const authService = {
       loggedInAt: new Date().toISOString()
     };
     this.setActiveUser(sessionUser, rememberMe);
+    // Phase-1 live sync: quietly establish a real Supabase Auth session
+    // (demo account) so RLS-authenticated sync reads/writes actually pass
+    // on this device. Fire-and-forget; local session above already works.
+    try {
+      if (getSupabaseConfig().configured) {
+        const viteEnv = (import.meta as { env?: { VITE_DEMO_SUPABASE_EMAIL?: string; VITE_DEMO_SUPABASE_PASSWORD?: string } }).env;
+        const demoEmail = viteEnv?.VITE_DEMO_SUPABASE_EMAIL;
+        const demoPassword = viteEnv?.VITE_DEMO_SUPABASE_PASSWORD;
+        const sbClient = supabaseRestService.getRealtimeClient();
+        if (sbClient && demoEmail && demoPassword) {
+          void sbClient.auth.signInWithPassword({ email: demoEmail, password: demoPassword }).catch(() => {});
+        }
+      }
+    } catch {}
     return sessionUser;
   },
 

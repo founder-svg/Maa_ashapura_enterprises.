@@ -106,26 +106,37 @@ export const supabaseRestService = {
   async pushCollection(collectionName: string, payload: unknown): Promise<{ ok: boolean; error?: string }> {
     const cfg = getSupabaseConfig();
     if (!cfg.configured) return { ok: false, error: 'Supabase not configured' };
-    try {
-      const res = await fetch(`${cfg.url}/rest/v1/lpg_crm_sync`, {
-        method: 'POST',
-        headers: {
-          apikey: cfg.anonKey,
-          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates'
-        },
-        body: JSON.stringify([{
-          id: `mae_${collectionName}`,
-          collection_name: collectionName,
-          payload,
-          updated_at: new Date().toISOString()
-        }])
-      });
-      return { ok: res.ok, error: res.ok ? undefined : `HTTP ${res.status}` };
-    } catch (err: any) {
-      return { ok: false, error: err?.message };
+    // Retry transient failures (field connectivity drops mid-push) — a lost
+    // push previously meant the change existed only on that one device.
+    const MAX_ATTEMPTS = 3;
+    let lastError = 'Supabase push failed';
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      try {
+        const res = await fetch(`${cfg.url}/rest/v1/lpg_crm_sync`, {
+          method: 'POST',
+          headers: {
+            apikey: cfg.anonKey,
+            Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates'
+          },
+          body: JSON.stringify([{
+            id: `mae_${collectionName}`,
+            collection_name: collectionName,
+            payload,
+            updated_at: new Date().toISOString()
+          }])
+        });
+        if (res.ok) return { ok: true };
+        lastError = `HTTP ${res.status}`;
+        if (res.status < 500 || attempt === MAX_ATTEMPTS) break;
+      } catch (err: any) {
+        lastError = err?.message || 'Network error';
+        if (attempt === MAX_ATTEMPTS) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
     }
+    return { ok: false, error: lastError };
   },
 
   async pullCollection<T>(collectionName: string): Promise<{ data: T | null; ok: boolean }> {
