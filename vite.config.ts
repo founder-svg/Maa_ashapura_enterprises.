@@ -2,6 +2,19 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
+
+// Build stamp shown in the UI so a device can prove which bundle it runs.
+const appBuild = (() => {
+  let ref = 'dev';
+  try {
+    ref = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    ref = Date.now().toString(36);
+  }
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  return `${ref} · ${stamp} UTC`;
+})();
 
 /**
  * In `vite dev` mode, serve `index.vite.html` (/src/main.tsx) so HMR works
@@ -34,6 +47,9 @@ function devEntryHtmlPlugin(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [devEntryHtmlPlugin(), react()],
+  define: {
+    __APP_BUILD__: JSON.stringify(appBuild)
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true

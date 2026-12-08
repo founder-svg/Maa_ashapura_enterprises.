@@ -31,17 +31,39 @@ const checkForAppUpdate = async () => {
 };
 
 void checkForAppUpdate();
-window.setInterval(() => void checkForAppUpdate(), 5 * 60 * 1000);
+window.setInterval(() => void checkForAppUpdate(), 60 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void checkForAppUpdate();
+});
+window.addEventListener('focus', () => void checkForAppUpdate());
 
 // PWA service worker (installable on Android/Windows; production only).
 // The worker never intercepts cross-origin API calls (Supabase/GitHub).
+// `updateViaCache: 'none'` + an explicit update() ensures a fresh sw.js is
+// fetched and old cached bundles cannot keep serving stale bill branding.
 try {
   const isDev = (import.meta as { env?: { DEV?: boolean } }).env?.DEV;
   if (!isDev && 'serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadingForNewWorker = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // Only reload when an *existing* worker is replaced (not first install).
+      if (!hadController || reloadingForNewWorker) return;
+      reloadingForNewWorker = true;
+      window.location.reload();
+    });
+
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js').catch(() => {
-        // Registration is best-effort (e.g. unsupported contexts).
-      });
+      navigator.serviceWorker
+        .register('sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          void reg.update().catch(() => {});
+          window.setInterval(() => void reg.update().catch(() => {}), 30 * 60 * 1000);
+        })
+        .catch(() => {
+          // Registration is best-effort (e.g. unsupported contexts).
+        });
     });
   }
 } catch {

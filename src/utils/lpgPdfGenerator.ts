@@ -350,7 +350,7 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F1 7.5 Tf 410 ${bottomY - 25} Td (Authorised Signatory) Tj ET`);
 
     // WixFox vendor branding + professional conversion pitch strip
-    const stripTop = bottomY - 32;
+    const stripTop = Math.max(bottomY - 32, 96);
     const stripHeight = 58;
     const stripY = stripTop - stripHeight;
     streamCommands.push(`0.965 0.975 0.995 rg`);

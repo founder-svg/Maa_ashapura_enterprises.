@@ -232,6 +232,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </p>
             </div>
           </a>
+
+          <p className="text-center text-[9px] text-slate-600 font-medium" title="Running build — use this to confirm the latest deploy">
+            Build {typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : 'dev'}
+          </p>
         </div>
       </aside>
     </>
