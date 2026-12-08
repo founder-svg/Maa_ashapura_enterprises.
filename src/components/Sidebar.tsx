@@ -19,11 +19,13 @@ import {
   DatabaseBackup,
   Navigation,
   LogOut,
-  UserPlus
+  UserPlus,
+  RefreshCw
 } from 'lucide-react';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
 import { AuthUser, NavTab, canUserAccessTab } from '../types/auth';
+import { reloadLatestVersion } from '../utils/appUpdate';
 
 export type { NavTab };
 
@@ -233,9 +235,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </a>
 
-          <p className="text-center text-[9px] text-slate-600 font-medium" title="Running build â€” use this to confirm the latest deploy">
-            Build {typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : 'dev'}
-          </p>
+          <div className="flex items-center justify-center gap-1.5">
+            <p className="text-[9px] text-slate-600 font-medium" title="Running build - use this to confirm the latest deploy">
+              Build {typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : 'dev'}
+            </p>
+            <button
+              type="button"
+              onClick={reloadLatestVersion}
+              title="Reload the latest version. Safe: your saved invoices, customers and stock are NOT deleted."
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold text-slate-300 bg-slate-800/80 hover:bg-slate-700 hover:text-white border border-slate-700 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-2.5 h-2.5" />
+              Refresh
+            </button>
+          </div>
         </div>
       </aside>
     </>

@@ -20,6 +20,19 @@ try {
   // 2. Run TypeScript check + Vite build via npm script
   execSync('npm run build:raw', { stdio: 'inherit' });
 
+  // 2b. Publish a tiny version manifest used by the boot-time update guard.
+  //     It lets a device detect a new bundle even when GitHub Pages serves a
+  //     cached HTML document (Cache-Control: max-age=600).
+  const compiledIndexPath = path.join(distDir, 'index.html');
+  const compiledIndexHtml = fs.readFileSync(compiledIndexPath, 'utf8');
+  const bundle = (compiledIndexHtml.match(/assets\/index-[A-Za-z0-9_-]+\.js/) || [null])[0];
+  const versionInfo = {
+    bundle,
+    builtAt: new Date().toISOString(),
+    build: process.env.GITHUB_SHA ? process.env.GITHUB_SHA.slice(0, 7) : null
+  };
+  fs.writeFileSync(path.join(distDir, 'version.json'), `${JSON.stringify(versionInfo, null, 2)}\n`);
+
   // 3. Clean stale hashed assets in root assets/ and docs/assets/
   fs.rmSync(rootAssets, { recursive: true, force: true });
   fs.rmSync(docsAssets, { recursive: true, force: true });
@@ -36,6 +49,7 @@ try {
   fs.copyFileSync(compiledHtml, rootHtml);
   fs.copyFileSync(compiledHtml, root404);
   fs.copyFileSync(compiledHtml, path.join(docsDir, '404.html'));
+  fs.copyFileSync(path.join(distDir, 'version.json'), path.join(root, 'version.json'));
   fs.writeFileSync(path.join(root, '.nojekyll'), '');
   fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
 
