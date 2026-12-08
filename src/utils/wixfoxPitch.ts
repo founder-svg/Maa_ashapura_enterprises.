@@ -38,6 +38,13 @@ export const WIXFOX_BRAND = {
   tagline: 'From Idea to Impact - We Make It Happen!'
 };
 
+/**
+ * Complete, single-line headline that fits the PDF strip without clipping.
+ * (The long marketing headline is used in HTML/WhatsApp where it can wrap.)
+ */
+export const WIXFOX_PDF_HEADLINE =
+  'Grow faster with high-converting websites, AI development & digital marketing - by WixFox Digital Solutions.';
+
 export const WIXFOX_PITCH: Record<BrandPitchLang, BrandPitch> = {
   en: {
     brand: 'WIXFOX DIGITAL SOLUTIONS',
