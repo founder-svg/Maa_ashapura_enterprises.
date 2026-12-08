@@ -1,5 +1,7 @@
 import { Invoice, AgencyProfile, Customer } from '../types';
 import { todayLocalISO } from './dateUtils';
+import { getSalesPitchLine } from './salesPitch';
+import { COMPANY_LOGO_JPEG_DATA_URL } from '../assets/companyLogo';
 
 /**
  * Client-Side Ultra-Lightweight Vector PDF Generator for Maa Ashapura Enterprise
@@ -28,13 +30,32 @@ class LpgPdfGenerator {
   }
 
   /**
-   * Compiles the text stream into a valid PDF 1.4 binary Blob
+   * Compiles the text stream into a valid PDF 1.4 binary Blob.
+   * Optionally embeds a JPEG image (agency logo) as a PDF XObject.
    */
-  private buildPdfBlob(contentStream: string): { blob: Blob; sizeKB: string } {
+  private buildPdfBlob(
+    contentStream: string,
+    image?: { base64: string; width: number; height: number } | null
+  ): { blob: Blob; sizeKB: string } {
     const encoder = new TextEncoder();
     const streamBytes = encoder.encode(contentStream);
     const streamLength = streamBytes.length;
 
+    // Decode the JPEG payload first — the PDF /Length must be the raw byte
+    // count, not the base64 character count.
+    let imageBytes: Uint8Array | null = null;
+    if (image?.base64) {
+      try {
+        const bin = atob(image.base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        imageBytes = bytes;
+      } catch {
+        imageBytes = null;
+      }
+    }
+
+    const contentObjId = imageBytes ? 7 : 6;
     const objects: string[] = [];
     const offsets: number[] = [];
 
@@ -42,12 +63,20 @@ class LpgPdfGenerator {
     objects.push(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
     objects.push(`2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`);
     // Page: A4 size = 595.28 x 841.89 points
-    objects.push(`3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 6 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> >>\nendobj\n`);
+    objects.push(
+      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents ${contentObjId} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >>${imageBytes ? ' /XObject << /Im0 6 0 R >>' : ''} >> >>\nendobj\n`
+    );
     // Fonts: Helvetica and Helvetica-Bold
     objects.push(`4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`);
     objects.push(`5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`);
+    if (imageBytes && image) {
+      // Embedded JPEG (DCTDecode) — agency logo.
+      objects.push(
+        `6 0 obj\n<< /Type /XObject /Subtype /Image /Width ${Math.max(1, Math.round(image.width))} /Height ${Math.max(1, Math.round(image.height))} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imageBytes.length} >>\nstream\n${image.base64}\nendstream\nendobj\n`
+      );
+    }
     // Content Stream
-    objects.push(`6 0 obj\n<< /Length ${streamLength} >>\nstream\n${contentStream}\nendstream\nendobj\n`);
+    objects.push(`${contentObjId} 0 obj\n<< /Length ${streamLength} >>\nstream\n${contentStream}\nendstream\nendobj\n`);
 
     let body = `%PDF-1.4\n%\xE2\xE3\xCF\xD3\n`;
     offsets.push(0);
@@ -74,6 +103,23 @@ class LpgPdfGenerator {
     return { blob, sizeKB };
   }
 
+  /** Normalizes the agency logo into a JPEG payload the PDF builder can embed. */
+  private logoImage(agency?: AgencyProfile): { base64: string; width: number; height: number } | null {
+    // Use the configured agency logo if present, otherwise fall back to the
+    // bundled Maa Ashapura emblem so every printed bill carries the brand.
+    const configured = agency?.logoDataUrl?.trim();
+    const raw = configured || COMPANY_LOGO_JPEG_DATA_URL;
+    if (!raw) return null;
+    const match = /^data:image\/jpe?g;base64,(.+)$/i.exec(raw);
+    const base64 = (match ? match[1] : raw).replace(/\s+/g, '');
+    if (!base64 || !/^[A-Za-z0-9+/=]+$/.test(base64)) return null;
+    return {
+      base64,
+      width: Math.max(20, Math.round(agency?.logoWidth || 34)),
+      height: Math.max(12, Math.round(agency?.logoHeight || 34))
+    };
+  }
+
   /**
    * Generates a valid PDF Blob for an LPG GST Tax Invoice
    */
@@ -94,6 +140,14 @@ class LpgPdfGenerator {
     // Top Auspicious line
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F2 9 Tf 240 820 Td (|| Shree Ganeshay Namah ||) Tj ET`);
+
+    // Company logo (top-right, above the banner) — embedded when configured.
+    const logo = this.logoImage(agency);
+    if (logo) {
+      const logoX = 555 - logo.width;
+      const logoY = 804;
+      streamCommands.push(`q ${logo.width} 0 0 ${logo.height} ${logoX} ${logoY} cm /Im0 Do Q`);
+    }
 
     // Top Banner Box
     streamCommands.push(`${darkNavy} rg`);
@@ -280,27 +334,25 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F2 8 Tf 380 ${bottomY} Td (For, ${this.escapePdfText(agencyName)}) Tj ET`);
     streamCommands.push(`BT /F1 7.5 Tf 410 ${bottomY - 25} Td (Authorised Signatory) Tj ET`);
 
-    // Wixfox Branding (prominent, sales-friendly)
+    // Maa Ashapura Enterprise branding + professional conversion pitch strip
     streamCommands.push(`0.99 0.95 0.88 rg`);
     streamCommands.push(`40 ${bottomY - 62} 515 28 re f`);
     streamCommands.push(`0.85 0.55 0.10 RG 0.8 w`);
     streamCommands.push(`40 ${bottomY - 62} 515 28 re S`);
     streamCommands.push(`0.12 0.23 0.54 rg`);
-    streamCommands.push(`BT /F2 8.5 Tf 52 ${bottomY - 45} Td (Wixfox Technologies) Tj ET`);
-    streamCommands.push(`0.10 0.10 0.10 rg`);
-    streamCommands.push(`BT /F1 7 Tf 145 ${bottomY - 45} Td (|  Get Paid Faster. Win More Customers. Grow Sales!) Tj ET`);
+    streamCommands.push(`BT /F2 8.5 Tf 52 ${bottomY - 45} Td (${this.escapePdfText(agencyName)}) Tj ET`);
     streamCommands.push(`0.85 0.45 0.05 rg`);
-    streamCommands.push(`BT /F2 8 Tf 400 ${bottomY - 45} Td (www.wixfox.com) Tj ET`);
-    streamCommands.push(`0.35 0.35 0.35 rg`);
-    streamCommands.push(`BT /F1 6.5 Tf 52 ${bottomY - 56} Td (Book FREE Demo: Call / WhatsApp +91 85110 83277  |  www.wixfox.com - Your Own Smart GST Billing System Like This!) Tj ET`);
+    streamCommands.push(`BT /F2 8 Tf 230 ${bottomY - 45} Td (${this.escapePdfText(agencyTagline || 'Authorized Dealer For Go Gas')}) Tj ET`);
+    streamCommands.push(`0.10 0.10 0.10 rg`);
+    streamCommands.push(`BT /F1 7 Tf 52 ${bottomY - 56} Td (${this.escapePdfText(getSalesPitchLine('en'))}) Tj ET`);
 
     // Bottom Footer Strip
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`0 0 595.28 22 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F1 7.2 Tf 45 7 Td (Computer Generated GST Tax Invoice - ${this.escapePdfText(agencyName)} | Software by Wixfox Technologies  www.wixfox.com  Call +91 85110 83277) Tj ET`);
+    streamCommands.push(`BT /F1 7.2 Tf 45 7 Td (Computer Generated GST Tax Invoice - ${this.escapePdfText(agencyName)} | ${this.escapePdfText(agencyTagline || 'Authorized Dealer For Go Gas')} | Helpline: ${this.escapePdfText(agencyPhone)}) Tj ET`);
     const contentStream = streamCommands.join('\n');
-    const { blob, sizeKB } = this.buildPdfBlob(contentStream);
+    const { blob, sizeKB } = this.buildPdfBlob(contentStream, logo);
     const cleanInvNo = (invoice.invoiceNumber || 'INV').replace(/[^a-zA-Z0-9-_]/g, '_');
     const fileName = `Invoice_${cleanInvNo}.pdf`;
 
@@ -323,6 +375,14 @@ class LpgPdfGenerator {
     // Top Header
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F2 9 Tf 240 820 Td (|| Shree Ganeshay Namah ||) Tj ET`);
+
+    // Company logo (top-right, above the banner) — embedded when configured.
+    const logo = this.logoImage(agency);
+    if (logo) {
+      const logoX = 555 - logo.width;
+      const logoY = 804;
+      streamCommands.push(`q ${logo.width} 0 0 ${logo.height} ${logoX} ${logoY} cm /Im0 Do Q`);
+    }
 
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`40 750 515 58 re f`);
@@ -382,14 +442,20 @@ class LpgPdfGenerator {
       currentY -= 20;
     });
 
+    // Professional conversion pitch (only when there is room above the footer)
+    if (currentY > 120) {
+      streamCommands.push(`0.85 0.45 0.05 rg`);
+      streamCommands.push(`BT /F2 8 Tf 45 ${currentY - 30} Td (${this.escapePdfText(getSalesPitchLine('en'))}) Tj ET`);
+    }
+
     // Bottom Strip
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`0 0 595.28 20 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F1 7.5 Tf 130 6 Td (Maa Ashapura Enterprise - Authorized Dealer For Go Gas | Helpline: ${this.escapePdfText(agencyPhone)}) Tj ET`);
+    streamCommands.push(`BT /F1 7.5 Tf 130 6 Td (${this.escapePdfText(agencyName)} - Authorized Dealer For Go Gas | Helpline: ${this.escapePdfText(agencyPhone)}) Tj ET`);
 
     const contentStream = streamCommands.join('\n');
-    const { blob, sizeKB } = this.buildPdfBlob(contentStream);
+    const { blob, sizeKB } = this.buildPdfBlob(contentStream, logo);
     const fileName = `Statement_${customer.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
 
     return { blob, sizeKB, fileName };

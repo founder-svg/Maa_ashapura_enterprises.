@@ -25,7 +25,7 @@ const amt = (value: unknown): string => {
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 import { WhatsAppModal } from './WhatsAppModal';
 import logoCylinders from '../assets/logo-cylinders.png';
-import wixfoxLogo from '../assets/wixfox-logo.png';
+import { SALES_PITCH_LINES } from '../utils/salesPitch';
 
 interface InvoicePrintModalProps {
   invoice: Invoice | null;
@@ -337,28 +337,42 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
               </div>
             </div>
 
-            {/* Wixfox Branding - prominent & sales-friendly */}
+            {/* Maa Ashapura Branding + professional multilingual sales pitch */}
             <div className="mt-4 pt-3 border-t-2 border-amber-300">
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-gradient-to-r from-[#fff6e8] via-[#fffaf2] to-[#eef4ff] border border-amber-300 rounded-xl px-4 py-3 shadow-sm">
+              <div className="bg-gradient-to-r from-[#fff6e8] via-[#fffaf2] to-[#eef4ff] border border-amber-300 rounded-xl px-4 py-3 shadow-sm">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-xl bg-white border-2 border-amber-200 shadow flex items-center justify-center shrink-0">
-                    <img src={wixfoxLogo} alt="Wixfox Technologies logo" className="w-9 h-9 object-contain" />
+                    <img src={logoCylinders} alt={`${agency.name} emblem`} className="w-10 h-10 object-contain" />
                   </div>
                   <div>
-                    <p className="text-[10px] uppercase tracking-[0.2em] font-extrabold text-amber-700">Wixfox Technologies</p>
-                    <p className="text-[13px] sm:text-[16px] font-black text-slate-900 leading-tight">GST Billing + WhatsApp CRM Software That Wins More Customers &amp; Grows Sales Faster!</p>
-                    <p className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5">Send GST bills on WhatsApp in 1 click, track dues, manage customers &amp; export to Tally. Get a smart system like this for YOUR business — <span className="font-semibold text-[#1e3a8a]">Book FREE Demo Today!</span></p>
-                    <p className="text-[11px] sm:text-xs font-extrabold text-slate-900 mt-1">
-                      Call / WhatsApp to Book:{' '}
-                      <a href="tel:+918511083277" className="text-[#1e3a8a] underline underline-offset-2">+91 85110 83277</a>
-                      <span className="text-slate-500 font-semibold"> · www.wixfox.com</span>
+                    <p className="text-[10px] uppercase tracking-[0.2em] font-extrabold text-amber-700">{agency.name}</p>
+                    <p className="text-[13px] sm:text-[15px] font-black text-[#061A48] leading-tight">
+                      {SALES_PITCH_LINES.en.headline}
+                    </p>
+                    <p className="text-[11px] sm:text-xs font-extrabold text-emerald-700 mt-0.5">
+                      {SALES_PITCH_LINES.en.offer}
                     </p>
                   </div>
                 </div>
-                <a href="https://wa.me/918511083277?text=Hi%20Wixfox%2C%20I%20want%20a%20FREE%20demo%20of%20your%20GST%20Billing%20%2B%20WhatsApp%20CRM%20system." target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1e3a8a] text-white text-[11px] font-extrabold shadow hover:bg-[#172f6f] transition-colors whitespace-nowrap border border-[#2b4ea8]">
-                  Book FREE Demo
-                  <span className="text-amber-300">+91 85110 83277</span>
-                </a>
+
+                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] sm:text-[11px] leading-snug text-slate-700">
+                  <p className="bg-white/70 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    <span className="font-extrabold text-amber-700">हिंदी · </span>
+                    {SALES_PITCH_LINES.hi.headline} <span className="font-bold text-emerald-700">{SALES_PITCH_LINES.hi.offer}</span>
+                  </p>
+                  <p className="bg-white/70 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    <span className="font-extrabold text-amber-700">ગુજરાતી · </span>
+                    {SALES_PITCH_LINES.gu.headline} <span className="font-bold text-emerald-700">{SALES_PITCH_LINES.gu.offer}</span>
+                  </p>
+                </div>
+
+                <p className="text-[10px] sm:text-[11px] font-extrabold text-slate-900 mt-2">
+                  Book your cylinder refill on WhatsApp:{' '}
+                  <a href={`https://wa.me/91${(agency.phone || '').replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${agency.name}, I want to book an LPG cylinder refill.`)}`} target="_blank" rel="noreferrer" className="text-[#1e3a8a] underline underline-offset-2">
+                    +91 {agency.phone}
+                  </a>
+                  <span className="text-slate-500 font-semibold"> · {agency.tagline}</span>
+                </p>
               </div>
             </div>
           </div>

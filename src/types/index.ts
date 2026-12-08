@@ -231,6 +231,11 @@ export interface AgencyProfile {
   bankIfsc: string;
   upiId: string;
   terms: string[];
+  /** Optional base64 (JPEG) logo data URL for PDF branding. */
+  logoDataUrl?: string;
+  /** Optional explicit logo width/height (pt) for PDF rendering. */
+  logoWidth?: number;
+  logoHeight?: number;
 }
 
 export interface TallyMapping {

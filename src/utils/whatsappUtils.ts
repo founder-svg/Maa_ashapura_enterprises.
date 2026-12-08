@@ -1,4 +1,5 @@
 import { Invoice, AgencyProfile, Customer } from '../types';
+import { getSalesPitchBlock, SALES_PITCH_LINES } from './salesPitch';
 
 /** Money formatting that never prints "NaN" for legacy/missing fields. */
 const amt = (value: unknown): string => {
@@ -86,7 +87,14 @@ ${downloadUrl}
 
 📎 *Attached Document:* ${fileName} (Vector PDF Bill)
 _Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch_
-📞 *Dealer Helpline:* ${agencyPhone}`;
+📞 *Dealer Helpline:* ${agencyPhone}
+
+✨ *${agencyName} — Why one more family trusts us:*
+🇬🇧 ${getSalesPitchBlock('en')}
+🇮🇳 ${SALES_PITCH_LINES.hi.headline}
+${SALES_PITCH_LINES.hi.offer}
+🪔 ${SALES_PITCH_LINES.gu.headline}
+${SALES_PITCH_LINES.gu.offer}`;
 }
 
 export function formatWhatsAppStatementPdfMessage(
@@ -109,5 +117,12 @@ export function formatWhatsAppStatementPdfMessage(
 
 📎 *Attached Document:* ${fileName} (Official Account Ledger PDF)
 _For payment verification or cylinder refill bookings:_
-📞 *Helpline:* ${agencyPhone} | Anjar - Kutch`;
+📞 *Helpline:* ${agencyPhone} | Anjar - Kutch
+
+✨ *Order your next refill with ${agencyName}:*
+${getSalesPitchBlock('en')}
+🇮🇳 ${SALES_PITCH_LINES.hi.headline}
+${SALES_PITCH_LINES.hi.offer}
+🪔 ${SALES_PITCH_LINES.gu.headline}
+${SALES_PITCH_LINES.gu.offer}`;
 }

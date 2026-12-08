@@ -1,4 +1,5 @@
 import { Invoice } from '../types';
+import { getSalesPitchBlock, SALES_PITCH_LINES } from './salesPitch';
 
 /** Money formatting that never prints "NaN" for legacy/missing fields. */
 const amt = (value: unknown): string => {
@@ -33,7 +34,14 @@ ${itemLines || '• LPG cylinder refill'}
 *MAA ASHAPURA ENTERPRISE*
 _Authorized Dealer for Go Gas_
 Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch
-📞 Helpline: ${dealerPhone}`;
+📞 Helpline: ${dealerPhone}
+
+✨ *Why families trust us:*
+${getSalesPitchBlock('en')}
+🇮🇳 ${SALES_PITCH_LINES.hi.headline}
+${SALES_PITCH_LINES.hi.offer}
+🪔 ${SALES_PITCH_LINES.gu.headline}
+${SALES_PITCH_LINES.gu.offer}`;
 }
 
 export function createWhatsAppInvoiceLink(invoice: Invoice, dealerName: string = 'Maa Ashapura Enterprise', dealerPhone: string = '7801921514', customPhone?: string): string {
