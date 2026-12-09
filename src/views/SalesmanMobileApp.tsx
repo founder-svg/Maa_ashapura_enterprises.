@@ -28,7 +28,8 @@ import {
   nativeGpsService,
   loadOfflineGpsQueue,
   enqueueOfflineGpsPing,
-  clearOfflineGpsQueue
+  clearOfflineGpsQueue,
+  GpsPositionUpdate
 } from '../services/nativeGpsService';
 import { getSupabaseConfig, supabaseRestService } from '../services/supabaseClient';
 import { LiveSalesMap } from '../components/LiveSalesMap';
@@ -143,6 +144,10 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     acc: matchedAgent.accuracyMeters || 15
   });
   const stopWatcherRef = useRef<(() => Promise<void>) | null>(null);
+  const gpsWatchdogRef = useRef<number | null>(null);
+  const gpsPosHandlerRef = useRef<((pos: GpsPositionUpdate) => void) | null>(null);
+  const lastFixAtRef = useRef<number>(0);
+  const [lastFixAt, setLastFixAt] = useState<string>('');
 
   // ONLY the 5 requested Salesman Upload Fields:
   // 1. Order details  2. Hotel name  3. Address  4. Mobile number  5. Location
@@ -268,8 +273,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       });
       void refreshBattery();
 
-      stopWatcherRef.current = await nativeGpsService.startContinuousTracking(
-        (pos) => {
+      const handlePos = (pos: GpsPositionUpdate) => {
+          lastFixAtRef.current = Date.now();
+          setLastFixAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
           setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
           const gpsArea = `GPS ${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)}`;
 
@@ -298,13 +304,31 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
               areaName: gpsArea, status: 'Live Tracking', batteryPercent: batteryRef.current
             }, { syncCloud: false });
           }
-        },
+      };
+      gpsPosHandlerRef.current = handlePos;
+
+      stopWatcherRef.current = await nativeGpsService.startContinuousTracking(
+        handlePos,
         (errMsg) => {
           trackingActiveRef.current = false;
           setIsGpsTracking(false);
           setStatusBanner({ ok: false, text: errMsg });
         }
       );
+
+      // Browser watchdog (temporary live-GPS mode): watchPosition can go quiet
+      // when the salesman is stationary or the browser throttles a background
+      // tab. Every 60s, if no fix arrived in the last ~55s, fetch a fresh one
+      // and run it through the same heartbeat path. Also refreshes battery.
+      if (gpsWatchdogRef.current) window.clearInterval(gpsWatchdogRef.current);
+      gpsWatchdogRef.current = window.setInterval(() => {
+        if (!trackingActiveRef.current) return;
+        void refreshBattery();
+        if (Date.now() - lastFixAtRef.current < 55000) return;
+        nativeGpsService.getCurrentPosition()
+          .then((p) => { if (trackingActiveRef.current) handlePos(p); })
+          .catch(() => { /* transient GPS miss — next tick retries */ });
+      }, 60000);
       return true;
     } catch (err: any) {
       trackingActiveRef.current = false;
@@ -315,6 +339,8 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   };
 
   const stopGpsTracking = async (silent = false) => {
+    if (gpsWatchdogRef.current) { window.clearInterval(gpsWatchdogRef.current); gpsWatchdogRef.current = null; }
+    gpsPosHandlerRef.current = null;
     if (stopWatcherRef.current) {
       await stopWatcherRef.current().catch(() => {});
       stopWatcherRef.current = null;
@@ -360,32 +386,48 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     window.addEventListener('online', handleOnlineFlush);
     return () => {
       window.removeEventListener('online', handleOnlineFlush);
+      if (gpsWatchdogRef.current) { window.clearInterval(gpsWatchdogRef.current); gpsWatchdogRef.current = null; }
       if (stopWatcherRef.current) stopWatcherRef.current().catch(() => {});
       trackingActiveRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchedAgent.id]);
 
-  // Auto-start tracking on login: always in the Android APK (foreground
-  // service keeps it alive); in a browser only if permission was already granted.
+  // Auto-start tracking on salesman login — temporary live mode (salesman is
+  // on the browser version until the final Windows/Android builds):
+  //  - Android APK: foreground service keeps it alive in the background.
+  //  - Browser: attempts to start every load; the browser shows its location
+  //    permission prompt on first use (Site settings → grant once, and it will
+  //    auto-start silently on later visits). The Start GPS button is the
+  //    fallback if the prompt was dismissed/denied.
   const autoStartAttemptedRef = useRef(false);
   useEffect(() => {
     if (autoStartAttemptedRef.current || trackingActiveRef.current) return;
     autoStartAttemptedRef.current = true;
-    if (isNativeApk) {
-      void startGpsTracking();
-      return;
-    }
-    try {
-      const nav: any = typeof navigator !== 'undefined' ? navigator : undefined;
-      if (nav?.permissions?.query) {
-        nav.permissions.query({ name: 'geolocation' })
-          .then((st: any) => { if (st?.state === 'granted') void startGpsTracking(); })
-          .catch(() => {});
-      }
-    } catch { /* manual Start GPS button remains available */ }
+    void startGpsTracking();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isNativeApk, matchedAgent.id]);
+
+  // Fresh fix the moment the salesman returns to the tab/app (browsers throttle
+  // watchPosition in background tabs, so the first visible moment re-acquires).
+  useEffect(() => {
+    const freshFix = () => {
+      if (!trackingActiveRef.current || !gpsPosHandlerRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void refreshBattery();
+      nativeGpsService.getCurrentPosition()
+        .then((p) => { if (trackingActiveRef.current) gpsPosHandlerRef.current?.(p); })
+        .catch(() => {});
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') freshFix(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', freshFix);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', freshFix);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Toggle Continuous Native Background GPS Tracking
   const handleToggleGpsTracking = async () => {
@@ -606,7 +648,11 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
             </div>
             <p className="text-[10px] font-mono text-amber-200/90 mt-0.5 truncate">
               {liveCoords.lat.toFixed(5)}, {liveCoords.lng.toFixed(5)} (±{liveCoords.acc}m)
+              {lastFixAt ? <> · fix {lastFixAt}</> : null}
             </p>
+            {!isNativeApk && isGpsTracking && (
+              <p className="text-[9px] text-slate-300/80 mt-0.5">Browser mode: keep this tab open for continuous tracking.</p>
+            )}
             {offlineCount > 0 && (
               <p className="text-[10px] text-rose-300 font-bold mt-0.5">
                 {offlineCount} offline GPS ping(s) queued
