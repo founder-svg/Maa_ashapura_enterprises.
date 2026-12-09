@@ -17,6 +17,14 @@ function hasValidCoords(lat: unknown, lng: unknown): boolean {
     && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180;
 }
 
+/** Minutes since the agent's last ping (null if unparseable). >15m = treat as offline/stale. */
+export function agentStalenessMinutes(lastUpdatedAt?: string): number | null {
+  if (!lastUpdatedAt) return null;
+  const t = Date.parse(String(lastUpdatedAt).replace(' ', 'T'));
+  if (Number.isNaN(t)) return null;
+  return Math.max(0, Math.round((Date.now() - t) / 60000));
+}
+
 function createBadgeIcon(label: string, colorHex: string, subText: string): L.DivIcon {
   return L.divIcon({
     className: 'mae-map-pin',
@@ -96,17 +104,23 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
       // Agents synced from cloud may carry missing/non-finite coords —
       // Leaflet throws "Invalid LatLng" for those. Skip the marker.
       if (!hasValidCoords(agent.latitude, agent.longitude)) return;
-      const color =
-        agent.status === 'Live Tracking'
+      const staleMins = agentStalenessMinutes(agent.lastUpdatedAt);
+      const isStale = staleMins !== null && staleMins > 15;
+      const color = isStale
+        ? '#94A3B8'
+        : agent.status === 'Live Tracking'
           ? '#059669'
           : agent.status === 'On Field Visit'
             ? '#2563EB'
             : agent.status === 'Idle'
               ? '#D97706'
               : '#64748B';
+      const badgeSub = isStale
+        ? `OFFLINE · seen ${staleMins}m ago`
+        : agent.status;
 
       const marker = L.marker([agent.latitude, agent.longitude], {
-        icon: createBadgeIcon((agent.name || 'Staff').split(' ')[0], color, agent.status)
+        icon: createBadgeIcon((agent.name || 'Staff').split(' ')[0], color, badgeSub)
       });
 
       marker.bindPopup(
@@ -114,7 +128,7 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
           <strong>${agent.name}</strong> (${agent.role})<br/>
           📞 ${agent.phone} • 🚚 ${agent.vehicleNo || 'Field Bike'}<br/>
           📍 ${agent.areaName}<br/>
-          🕒 Updated: ${agent.lastUpdatedAt}<br/>
+          🕒 Updated: ${agent.lastUpdatedAt}${isStale ? ` <strong>(offline — last seen ${staleMins}m ago)</strong>` : ''}<br/>
           <a href="https://maps.google.com/?q=${agent.latitude},${agent.longitude}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;font-weight:700;">Open Google Maps Pin ↗</a>
         </div>`
       );

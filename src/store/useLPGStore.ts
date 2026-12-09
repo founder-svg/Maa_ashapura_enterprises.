@@ -1254,7 +1254,8 @@ export function useLPGStore() {
 
   const updateSalesAgentLocation = (
     agentId: string,
-    coords: { latitude: number; longitude: number; accuracyMeters?: number; areaName?: string; status?: SalesAgentLocation['status'] }
+    coords: { latitude: number; longitude: number; accuracyMeters?: number; areaName?: string; status?: SalesAgentLocation['status']; batteryPercent?: number },
+    opts?: { syncCloud?: boolean }
   ) => {
     const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
     setSalesTeam(prev => {
@@ -1267,12 +1268,18 @@ export function useLPGStore() {
               accuracyMeters: coords.accuracyMeters ?? a.accuracyMeters,
               areaName: coords.areaName || a.areaName,
               status: coords.status || 'Live Tracking',
+              batteryPercent: coords.batteryPercent ?? a.batteryPercent,
               lastUpdatedAt: timestamp
             }
           : a
       );
       saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
-      apiClient.syncCollection('sales_team', next, `GPS Ping ${agentId} @ ${coords.latitude.toFixed(4)},${coords.longitude.toFixed(4)}`).catch(() => {});
+      // GPS beacons fire every few seconds: callers throttle the cloud write
+      // (syncCloud:false) between heartbeats so every ping doesn't upsert the
+      // full roster + trigger a full pull on every admin device.
+      if (opts?.syncCloud !== false) {
+        apiClient.syncCollection('sales_team', next, `GPS Ping ${agentId} @ ${coords.latitude.toFixed(4)},${coords.longitude.toFixed(4)}`).catch(() => {});
+      }
       return next;
     });
   };
@@ -1474,6 +1481,27 @@ export function useLPGStore() {
         // is safe: a legitimate full clear can be done explicitly in-app.
         if (!isObjectCollection && Array.isArray(res.data) && res.data.length === 0 && (localLengths[col] || 0) > 0) {
           console.warn(`[sync] Skipping empty remote "${col}" — local data (${localLengths[col]} records) preserved.`);
+          continue;
+        }
+        // sales_team merge (GPS roster): full-array last-writer-wins made one
+        // device's roster overwrite another's (seen live: cloud payload had 1
+        // agent while the sales_team table had 2). Union by id, newest wins.
+        if (col === 'sales_team' && Array.isArray(res.data)) {
+          const localRoster: SalesAgentLocation[] = (() => {
+            try { const v = getStored<SalesAgentLocation[]>(STORAGE_KEYS.SALES_TEAM, []); return Array.isArray(v) ? v : []; } catch { return []; }
+          })();
+          const byId = new Map<string, SalesAgentLocation>();
+          localRoster.forEach(a => { if (a?.id) byId.set(a.id, a); });
+          (res.data as SalesAgentLocation[]).forEach(a => {
+            if (!a?.id) return;
+            const prev = byId.get(a.id);
+            if (!prev || String(a.lastUpdatedAt || '') >= String(prev.lastUpdatedAt || '')) byId.set(a.id, a);
+          });
+          const merged = Array.from(byId.values());
+          (setter as (v: SalesAgentLocation[]) => void)(merged);
+          saveAndBroadcast(lsKey, merged);
+          updatedCount++;
+          lastSource = res.source;
           continue;
         }
         setter(res.data);

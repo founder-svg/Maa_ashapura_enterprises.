@@ -213,6 +213,11 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
               status: 'Live Tracking',
               lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
             }).catch(() => {});
+            supabaseRestService.pushSalesPing({
+              salesAgentId: targetAgent.id, salesmanName: targetAgent.name,
+              latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
+              areaName: areaLabel
+            }).catch(() => {});
           }
           setMapFocus({ lat: pos.latitude, lng: pos.longitude, label: `${targetAgent.name} (LIVE ±${pos.accuracyMeters}m)` });
         },

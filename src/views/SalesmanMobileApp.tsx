@@ -207,58 +207,58 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
   const customerList = customers;
 
-  // Flush queued highway GPS pings automatically when back online + cleanup on unmount
-  useEffect(() => {
-    const handleOnlineFlush = async () => {
-      const queued = loadOfflineGpsQueue();
-      if (queued.length === 0) return;
-      const latest = queued[0];
-      updateSalesAgentLocation(matchedAgent.id, {
-        latitude: latest.latitude,
-        longitude: latest.longitude,
-        accuracyMeters: latest.accuracyMeters,
-        areaName: `Live Highway GPS (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`,
-        status: 'Live Tracking'
-      });
-      await supabaseRestService.pushSalesLocationRow({
-        ...matchedAgent,
-        latitude: latest.latitude,
-        longitude: latest.longitude,
-        accuracyMeters: latest.accuracyMeters,
-        areaName: `Live Highway GPS (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`,
-        status: 'Live Tracking',
-        lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
-      });
-      clearOfflineGpsQueue();
-      setOfflineCount(0);
-      setStatusBanner({
-        ok: true,
-        text: `Back online! Synced ${queued.length} queued highway GPS ping(s) to Boss.`
-      });
-    };
+  // --- GPS cloud-push throttle + trail (sales_pings) + real battery level ---
+  const lastCloudPushRef = useRef<{ at: number; lat: number; lng: number }>({ at: 0, lat: 0, lng: 0 });
+  const batteryRef = useRef<number | undefined>(undefined);
+  const trackingActiveRef = useRef(false);
 
-    window.addEventListener('online', handleOnlineFlush);
-    return () => {
-      window.removeEventListener('online', handleOnlineFlush);
-      if (stopWatcherRef.current) {
-        stopWatcherRef.current().catch(() => {});
-      }
-    };
-  }, [matchedAgent.id]);
-
-  // Toggle Continuous Native Background GPS Tracking
-  const handleToggleGpsTracking = async () => {
-    if (isGpsTracking) {
-      if (stopWatcherRef.current) {
-        await stopWatcherRef.current().catch(() => {});
-        stopWatcherRef.current = null;
-      }
-      setIsGpsTracking(false);
-      setStatusBanner({ ok: true, text: 'Live GPS tracking paused.' });
-      return;
-    }
-
+  const refreshBattery = async () => {
     try {
+      const nav: any = typeof navigator !== 'undefined' ? navigator : undefined;
+      if (nav?.getBattery) {
+        const batt = await nav.getBattery();
+        if (typeof batt?.level === 'number') batteryRef.current = Math.round(batt.level * 100);
+      }
+    } catch { /* Battery API unavailable — last known value is kept. */ }
+  };
+
+  const distanceMeters = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+    const R = 6371000;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLng = ((lng2 - lng1) * Math.PI) / 180;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  };
+
+  /** Pushes one heartbeat to sales_team (live position) AND sales_pings (trail). */
+  const pushGpsHeartbeat = (agent: SalesAgentLocation, pos: { latitude: number; longitude: number; accuracyMeters: number }) => {
+    const gpsArea = `GPS ${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)}`;
+    const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    supabaseRestService.pushSalesLocationRow({
+      ...agent,
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+      accuracyMeters: pos.accuracyMeters,
+      areaName: gpsArea,
+      status: 'Live Tracking',
+      batteryPercent: batteryRef.current,
+      lastUpdatedAt: nowStr
+    }).catch(() => {});
+    supabaseRestService.pushSalesPing({
+      salesAgentId: agent.id,
+      salesmanName: agent.name,
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+      accuracyMeters: pos.accuracyMeters,
+      areaName: gpsArea,
+      batteryPercent: batteryRef.current
+    }).catch(() => {});
+  };
+
+  const startGpsTracking = async () => {
+    if (trackingActiveRef.current) return true;
+    try {
+      trackingActiveRef.current = true;
       setIsGpsTracking(true);
       setStatusBanner({
         ok: true,
@@ -266,56 +266,133 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
           ? 'Background GPS Active — Continues tracking even when phone screen is locked!'
           : 'Live GPS Tracking Started — Sharing coordinates with Boss CRM!'
       });
+      void refreshBattery();
 
       stopWatcherRef.current = await nativeGpsService.startContinuousTracking(
         (pos) => {
-          setLiveCoords({
-            lat: pos.latitude,
-            lng: pos.longitude,
-            acc: pos.accuracyMeters
-          });
+          setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
           const gpsArea = `GPS ${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)}`;
 
           if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            const nextQueue = enqueueOfflineGpsPing({
-              ...pos,
-              agentId: matchedAgent.id,
-              queuedAt: new Date().toISOString()
-            });
+            const nextQueue = enqueueOfflineGpsPing({ ...pos, agentId: matchedAgent.id, queuedAt: new Date().toISOString() });
             setOfflineCount(nextQueue.length);
             return;
           }
 
-          const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
-          updateSalesAgentLocation(matchedAgent.id, {
-            latitude: pos.latitude,
-            longitude: pos.longitude,
-            accuracyMeters: pos.accuracyMeters,
-            areaName: gpsArea,
-            status: 'Live Tracking'
-          });
-          supabaseRestService
-            .pushSalesLocationRow({
-              ...matchedAgent,
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-              accuracyMeters: pos.accuracyMeters,
-              areaName: gpsArea,
-              status: 'Live Tracking',
-              lastUpdatedAt: nowStr
-            })
-            .catch(() => {});
+          // Cloud heartbeat at most every ~25s (or on a >250m move); between
+          // heartbeats only local state updates, so pings don't storm the cloud.
+          const now = Date.now();
+          const last = lastCloudPushRef.current;
+          const moved = last.at ? distanceMeters(last.lat, last.lng, pos.latitude, pos.longitude) : Infinity;
+          const due = now - last.at >= 25000 || moved > 250;
+          if (due) {
+            lastCloudPushRef.current = { at: now, lat: pos.latitude, lng: pos.longitude };
+            updateSalesAgentLocation(matchedAgent.id, {
+              latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
+              areaName: gpsArea, status: 'Live Tracking', batteryPercent: batteryRef.current
+            });
+            pushGpsHeartbeat(matchedAgent, pos);
+          } else {
+            updateSalesAgentLocation(matchedAgent.id, {
+              latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
+              areaName: gpsArea, status: 'Live Tracking', batteryPercent: batteryRef.current
+            }, { syncCloud: false });
+          }
         },
         (errMsg) => {
+          trackingActiveRef.current = false;
+          setIsGpsTracking(false);
           setStatusBanner({ ok: false, text: errMsg });
         }
       );
+      return true;
     } catch (err: any) {
+      trackingActiveRef.current = false;
       setIsGpsTracking(false);
-      setStatusBanner({
-        ok: false,
-        text: err?.message || 'Unable to start GPS. Enable Location permission on phone.'
+      setStatusBanner({ ok: false, text: err?.message || 'Unable to start GPS. Enable Location permission on phone.' });
+      return false;
+    }
+  };
+
+  const stopGpsTracking = async (silent = false) => {
+    if (stopWatcherRef.current) {
+      await stopWatcherRef.current().catch(() => {});
+      stopWatcherRef.current = null;
+    }
+    trackingActiveRef.current = false;
+    setIsGpsTracking(false);
+    if (!silent) setStatusBanner({ ok: true, text: 'Live GPS tracking paused.' });
+  };
+
+  // Flush queued highway GPS pings automatically when back online + cleanup on unmount.
+  // Queue is cleared ONLY after the cloud accepts the latest ping.
+  useEffect(() => {
+    const handleOnlineFlush = async () => {
+      const queued = loadOfflineGpsQueue();
+      if (queued.length === 0) return;
+      const latest = queued[0];
+      const area = `Live Highway GPS (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`;
+      const agentNow = salesTeam.find(a => a.id === matchedAgent.id) || matchedAgent;
+      const res = await supabaseRestService.pushSalesLocationRow({
+        ...agentNow,
+        latitude: latest.latitude, longitude: latest.longitude, accuracyMeters: latest.accuracyMeters,
+        areaName: area, status: 'Live Tracking', batteryPercent: batteryRef.current,
+        lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+      }).catch(() => ({ ok: false }));
+      if (!res.ok) {
+        setOfflineCount(loadOfflineGpsQueue().length);
+        return; // keep the queue — retry on the next 'online' event
+      }
+      updateSalesAgentLocation(matchedAgent.id, {
+        latitude: latest.latitude, longitude: latest.longitude, accuracyMeters: latest.accuracyMeters,
+        areaName: area, status: 'Live Tracking', batteryPercent: batteryRef.current
       });
+      void supabaseRestService.pushSalesPing({
+        salesAgentId: matchedAgent.id, salesmanName: agentNow.name,
+        latitude: latest.latitude, longitude: latest.longitude, accuracyMeters: latest.accuracyMeters,
+        areaName: area, batteryPercent: batteryRef.current
+      }).catch(() => {});
+      clearOfflineGpsQueue();
+      setOfflineCount(0);
+      setStatusBanner({ ok: true, text: `Back online! Synced ${queued.length} queued highway GPS ping(s) to Boss.` });
+    };
+
+    window.addEventListener('online', handleOnlineFlush);
+    return () => {
+      window.removeEventListener('online', handleOnlineFlush);
+      if (stopWatcherRef.current) stopWatcherRef.current().catch(() => {});
+      trackingActiveRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchedAgent.id]);
+
+  // Auto-start tracking on login: always in the Android APK (foreground
+  // service keeps it alive); in a browser only if permission was already granted.
+  const autoStartAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (autoStartAttemptedRef.current || trackingActiveRef.current) return;
+    autoStartAttemptedRef.current = true;
+    if (isNativeApk) {
+      void startGpsTracking();
+      return;
+    }
+    try {
+      const nav: any = typeof navigator !== 'undefined' ? navigator : undefined;
+      if (nav?.permissions?.query) {
+        nav.permissions.query({ name: 'geolocation' })
+          .then((st: any) => { if (st?.state === 'granted') void startGpsTracking(); })
+          .catch(() => {});
+      }
+    } catch { /* manual Start GPS button remains available */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNativeApk, matchedAgent.id]);
+
+  // Toggle Continuous Native Background GPS Tracking
+  const handleToggleGpsTracking = async () => {
+    if (trackingActiveRef.current || stopWatcherRef.current) {
+      await stopGpsTracking();
+    } else {
+      await startGpsTracking();
     }
   };
 
@@ -332,8 +409,15 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
         longitude: pos.longitude,
         accuracyMeters: pos.accuracyMeters,
         areaName: formatted,
-        status: 'On Field Visit'
+        status: 'On Field Visit',
+        batteryPercent: batteryRef.current
       });
+      void refreshBattery();
+      supabaseRestService.pushSalesPing({
+        salesAgentId: matchedAgent.id, salesmanName: matchedAgent.name,
+        latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
+        areaName: formatted, batteryPercent: batteryRef.current
+      }).catch(() => {});
       setStatusBanner({
         ok: true,
         text: `Location captured (±${pos.accuracyMeters}m): ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`
