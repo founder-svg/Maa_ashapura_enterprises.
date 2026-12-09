@@ -123,6 +123,17 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Link this Supabase login to the roster agent id (profiles.sales_agent_id).
+  // sales_pings RLS only accepts pings when sales_agent_id matches the profile;
+  // salesman/demo profiles ship with null there (verified live: HTTP 42501),
+  // so link once per agent id — own-row profile update is policy-allowed.
+  const linkedAgentRef = useRef<string>('');
+  useEffect(() => {
+    if (!matchedAgent.id || linkedAgentRef.current === matchedAgent.id) return;
+    linkedAgentRef.current = matchedAgent.id;
+    supabaseRestService.linkOwnSalesAgentId(matchedAgent.id).catch(() => {});
+  }, [matchedAgent.id]);
+
   // Auto-register salesman into salesTeam roster if newly signed up
   const ensuredAgentRef = useRef(false);
   useEffect(() => {

@@ -107,6 +107,25 @@ function readSavedBankAccounts(): SavedBankAccount[] {
   } catch { return []; }
 }
 
+/** Union two salesman rosters by id; the row with the newest lastUpdatedAt wins per agent. */
+function mergeSalesRoster(local: SalesAgentLocation[], remote: SalesAgentLocation[]): SalesAgentLocation[] {
+  const byId = new Map<string, SalesAgentLocation>();
+  (Array.isArray(local) ? local : []).forEach(a => { if (a?.id) byId.set(a.id, a); });
+  (Array.isArray(remote) ? remote : []).forEach(a => {
+    if (!a?.id) return;
+    const prev = byId.get(a.id);
+    if (!prev || String(a.lastUpdatedAt || '') >= String(prev.lastUpdatedAt || '')) byId.set(a.id, a);
+  });
+  return Array.from(byId.values());
+}
+
+function readSalesRoster(): SalesAgentLocation[] {
+  try {
+    const v = getStored<SalesAgentLocation[]>(STORAGE_KEYS.SALES_TEAM, []);
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+
 function getStored<T>(key: string, fallback: T): T {
   try {
     const val = localStorage.getItem(key);
@@ -1487,17 +1506,7 @@ export function useLPGStore() {
         // device's roster overwrite another's (seen live: cloud payload had 1
         // agent while the sales_team table had 2). Union by id, newest wins.
         if (col === 'sales_team' && Array.isArray(res.data)) {
-          const localRoster: SalesAgentLocation[] = (() => {
-            try { const v = getStored<SalesAgentLocation[]>(STORAGE_KEYS.SALES_TEAM, []); return Array.isArray(v) ? v : []; } catch { return []; }
-          })();
-          const byId = new Map<string, SalesAgentLocation>();
-          localRoster.forEach(a => { if (a?.id) byId.set(a.id, a); });
-          (res.data as SalesAgentLocation[]).forEach(a => {
-            if (!a?.id) return;
-            const prev = byId.get(a.id);
-            if (!prev || String(a.lastUpdatedAt || '') >= String(prev.lastUpdatedAt || '')) byId.set(a.id, a);
-          });
-          const merged = Array.from(byId.values());
+          const merged = mergeSalesRoster(readSalesRoster(), res.data as SalesAgentLocation[]);
           (setter as (v: SalesAgentLocation[]) => void)(merged);
           saveAndBroadcast(lsKey, merged);
           updatedCount++;
@@ -1526,6 +1535,34 @@ export function useLPGStore() {
       return { ok: false, source: 'error', updatedCount: 0 };
     } finally {
       pullInFlightRef.current = false;
+    }
+  };
+
+  /**
+   * Lightweight GPS-only pull for the admin live map: sales_team (merged
+   * roster) + sales_visits only — instead of a full 15-collection pull on
+   * every Realtime ping event. Falls back gracefully when offline/unconfigured.
+   */
+  const pullSalesGpsFromCloud = async (): Promise<{ ok: boolean; team: number; visits: number }> => {
+    try {
+      let teamCount = 0;
+      let visitCount = 0;
+      const teamRes = await apiClient.pullCollection<SalesAgentLocation[]>('sales_team');
+      if (Array.isArray(teamRes.data) && teamRes.data.length > 0) {
+        const merged = mergeSalesRoster(readSalesRoster(), teamRes.data);
+        setSalesTeam(merged);
+        saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, merged);
+        teamCount = merged.length;
+      }
+      const visitsRes = await apiClient.pullCollection<SalesVisitOrder[]>('sales_visits');
+      if (Array.isArray(visitsRes.data) && visitsRes.data.length > 0) {
+        setSalesVisits(visitsRes.data);
+        saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, visitsRes.data);
+        visitCount = visitsRes.data.length;
+      }
+      return { ok: teamCount > 0 || visitCount > 0, team: teamCount, visits: visitCount };
+    } catch {
+      return { ok: false, team: 0, visits: 0 };
     }
   };
 
@@ -1846,6 +1883,7 @@ export function useLPGStore() {
     syncStatus,
     lastSyncedAt,
     syncPullFromCloud,
+    pullSalesGpsFromCloud,
     syncPushAllToCloud,
     uploadCloudinarySnapshots,
     runAutoBackupNow,

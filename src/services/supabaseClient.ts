@@ -369,6 +369,39 @@ export const supabaseRestService = {
     }
   },
 
+  /**
+   * Links the signed-in user's profile to their salesman roster id
+   * (profiles.sales_agent_id). Required by sales_pings RLS
+   * ("boss OR sales_agent_id = auth_own_agent_id()") — salesman/demo
+   * profiles ship with sales_agent_id = null, which made every ping insert
+   * fail with 42501 (verified live). Own-row update is allowed by policy.
+   */
+  async linkOwnSalesAgentId(agentId: string): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !agentId) return { ok: false };
+    try {
+      const client = this.getRealtimeClient();
+      if (!client) return { ok: false };
+      const { data } = await client.auth.getSession();
+      const uid = data?.session?.user?.id;
+      const token = data?.session?.access_token;
+      if (!uid || !token) return { ok: false };
+      const res = await fetch(`${cfg.url}/rest/v1/profiles?id=eq.${uid}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal'
+        },
+        body: JSON.stringify({ sales_agent_id: agentId })
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
   /** Fetch the auth-linked profile row for an email (role source of truth). */
   async fetchProfileByEmail(email: string): Promise<Record<string, any> | null> {
     const cfg = getSupabaseConfig();

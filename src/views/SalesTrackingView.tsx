@@ -58,8 +58,14 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
     deleteSalesVisit,
     bookings,
     addBooking,
-    syncPullFromCloud
+    syncPullFromCloud,
+    pullSalesGpsFromCloud
   } = useLPGStore();
+
+  // Latest lightweight GPS pull in a ref so the realtime effect (mounted once)
+  // never calls a stale closure.
+  const pullGpsRef = useRef(pullSalesGpsFromCloud);
+  pullGpsRef.current = pullSalesGpsFromCloud;
 
   const isSalesmanLocked = currentUser?.accountType === 'salesman';
   const matchedSalesman = currentUser
@@ -131,11 +137,18 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
     ? { lat: selectedAgent.latitude, lng: selectedAgent.longitude, label: `${selectedAgent.name} — ${selectedAgent.areaName}` }
     : { lat: 23.1182, lng: 70.0391, label: 'Maa Ashapura Enterprise (Karmdhara Godown)' });
 
-  // Subscribe to Supabase Realtime updates + auto-flush Offline GPS queue when back online
+  // Subscribe to Supabase Realtime updates + auto-flush Offline GPS queue when back online.
+  // Realtime events trigger a LIGHTWEIGHT GPS pull (sales_team + sales_visits only);
+  // a 10s interval repeats it as a fallback if the realtime channel/publication is down.
   useEffect(() => {
     const unsubRealtime = supabaseRestService.subscribeToSalesGps(() => {
-      syncPullFromCloud().catch(() => {});
+      void pullGpsRef.current().catch(() => {});
     });
+    void pullGpsRef.current().catch(() => {});
+    const gpsPollId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void pullGpsRef.current().catch(() => {});
+    }, 10000);
 
     const handleOnlineFlush = async () => {
       const queued = loadOfflineGpsQueue();
@@ -155,6 +168,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
 
     window.addEventListener('online', handleOnlineFlush);
     return () => {
+      window.clearInterval(gpsPollId);
       unsubRealtime();
       window.removeEventListener('online', handleOnlineFlush);
       if (stopBeaconRef.current) {
@@ -252,7 +266,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
         lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
       }).catch(() => {});
       setSelectedAgentId(agent.id);
-      setMapFocus({ lat: pos.latitude, lng: pos.longitude, label: `${agent.name} (±${pos.accuracyMeters}m)` });
+      setMapFocus(null); // follow this agent live from store coords
       setBannerMsg(`Updated live GPS pin for ${agent.name}: ${pos.latitude}, ${pos.longitude}`);
     } catch {
       setBannerMsg(`Unable to read device GPS for ${agent.name} — showing last recorded coordinates.`);
@@ -629,7 +643,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                 key={agent.id}
                 onClick={() => {
                   setSelectedAgentId(agent.id);
-                  setMapFocus({ lat: agent.latitude, lng: agent.longitude, label: `${agent.name} — ${agent.areaName}` });
+                  // Clear the static snapshot so the map FOLLOWS this agent live.
+                  setMapFocus(null);
                 }}
                 className={`p-4 rounded-2xl border transition-all cursor-pointer space-y-2.5 ${
                   isSelected
@@ -770,7 +785,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
               focusPoint={activeMapPoint}
               onSelectAgent={(agent) => {
                 setSelectedAgentId(agent.id);
-                setMapFocus({ lat: agent.latitude, lng: agent.longitude, label: `${agent.name} — ${agent.areaName}` });
+                setMapFocus(null); // follow live
               }}
             />
             <div className="pointer-events-none absolute bottom-3 left-3 z-20 bg-slate-900/85 text-white px-3 py-1.5 rounded-xl text-[11px] font-mono backdrop-blur-xs shadow-lg">
