@@ -83,6 +83,17 @@ export interface InvoiceBankDetails {
   upiId?: string;
 }
 
+/** A bank account saved once and reused on future bills (Settings/agency default is seeded as the first one). */
+export interface SavedBankAccount extends InvoiceBankDetails {
+  id: string;
+  /** Friendly label e.g. "HDFC Current ··1234". */
+  label: string;
+  isDefault?: boolean;
+  createdAt: string;
+  lastUsedAt?: string;
+  usageCount?: number;
+}
+
 export interface Invoice {
   id: string;
   invoiceNumber: string; // e.g. MAE/2026-27/00001
@@ -118,6 +129,10 @@ export interface Invoice {
   createdAt: string;
   showBankDetails?: boolean;
   bankDetails?: InvoiceBankDetails;
+  /** Booking this invoice was billed from (set when converting an order to a bill). */
+  bookingId?: string;
+  /** Saved bank account used for this bill, if any. */
+  savedBankAccountId?: string;
 }
 
 export interface Booking {

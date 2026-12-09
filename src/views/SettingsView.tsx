@@ -17,7 +17,7 @@ interface SettingsViewProps {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }) => {
-  const { agency, setAgency, resetDemoData, factoryResetAllData } = useLPGStore();
+  const { agency, setAgency, resetDemoData, factoryResetAllData, addSavedBankAccount } = useLPGStore();
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>(() => authService.getRegisteredUsers());
   const [copiedLink, setCopiedLink] = useState(false);
   const [staffStatus, setStaffStatus] = useState('');
@@ -64,6 +64,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
 
   const handleSaveAgency = () => {
     setAgency(agencyDraft);
+    // Keep the billing saved-bank list in step with the agency bank (additive, deduped).
+    if ((agencyDraft.bankAccountNo || '').trim() && (agencyDraft.bankIfsc || '').trim()) {
+      addSavedBankAccount({
+        accountName: agencyDraft.name || '',
+        bankName: agencyDraft.bankName || '',
+        accountNo: agencyDraft.bankAccountNo || '',
+        ifsc: agencyDraft.bankIfsc || '',
+        upiId: agencyDraft.upiId || undefined
+      });
+    }
     setAgencySavedMsg('Agency profile saved and synced to cloud.');
     setTimeout(() => setAgencySavedMsg(''), 3000);
   };

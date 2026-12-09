@@ -461,11 +461,14 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       notes: `From Field Visit ${v.visitNumber}: ${v.notes || v.locationText}`
     };
 
+    // ALWAYS save the Confirmed booking first — previously the bill path
+    // skipped addBooking(), so the confirmed order never appeared in Bookings.
+    addBooking(newBooking);
     if (toBill && onConvertVisitToBill) {
       onConvertVisitToBill(newBooking);
+      setBannerMsg(`Visit ${v.visitNumber} converted: Confirmed Booking ${newBooking.bookingNumber} saved — now billing it.`);
     } else {
-      addBooking(newBooking);
-      setBannerMsg(`Converted visit ${v.visitNumber} (${v.hotelName}) to Refill Booking ${newBooking.bookingNumber}!`);
+      setBannerMsg(`Converted visit ${v.visitNumber} (${v.hotelName}) to Confirmed Refill Booking ${newBooking.bookingNumber}!`);
     }
     // Mark the visit converted so further clicks cannot duplicate it.
     updateSalesVisit({ ...v, convertedBookingId: newBooking.id });

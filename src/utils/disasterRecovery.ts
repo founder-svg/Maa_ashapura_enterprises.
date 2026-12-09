@@ -13,6 +13,7 @@ import {
   Product,
   SalesAgentLocation,
   SalesVisitOrder,
+  SavedBankAccount,
   TallyMapping
 } from '../types';
 
@@ -41,6 +42,7 @@ export interface MasterVaultPayload {
   auditLogs?: AuditLogEntry[];
   driveFiles: DriveFileRecord[];
   tallyMapping: TallyMapping;
+  savedBankAccounts?: SavedBankAccount[];
 }
 
 export type MasterVaultState = Omit<MasterVaultPayload, 'meta'>;
@@ -206,6 +208,7 @@ export const disasterRecovery = {
       (state.salesTeam?.length || 0) +
       (state.salesVisits?.length || 0) +
       (state.auditLogs?.length || 0) +
+      (state.savedBankAccounts?.length || 0) +
       state.driveFiles.length;
 
     const rawBody = JSON.stringify(state);
@@ -252,6 +255,7 @@ export const disasterRecovery = {
       { name: 'csv/sales_visits.csv', content: convertToCSV(state.salesVisits || []) },
       { name: 'csv/audit_logs.csv', content: convertToCSV(state.auditLogs || []) },
       { name: 'csv/cloud_drive_files.csv', content: convertToCSV(state.driveFiles) },
+      { name: 'csv/saved_bank_accounts.csv', content: convertToCSV(state.savedBankAccounts || []) },
       {
         name: 'README_RESTORE.txt',
         content: `MAA ASHAPURA ENTERPRISE - DISASTER RECOVERY VAULT\nCreated: ${vault.meta.created_at}\nChecksum: ${vault.meta.checksum}\nTotal Records: ${vault.meta.total_records_count}\n\nTo restore: Open Cloud Drives & Vault -> Upload MASTER_DATABASE_VAULT.json.`

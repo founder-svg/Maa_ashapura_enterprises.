@@ -40,7 +40,7 @@ function loadAutoBackupConfig(): AutoBackupConfig {
 export const DataView: React.FC = () => {
   const {
     agency, customers, products, invoices, bookings, deliveries, movements, receipts, expenses,
-    salesTeam, salesVisits, tallyMapping, driveFiles, auditLogs,
+    salesTeam, salesVisits, tallyMapping, driveFiles, auditLogs, savedBankAccounts,
     syncPushAllToCloud, syncPullFromCloud, restoreFromVault,
     uploadCloudinarySnapshots, runAutoBackupNow, lastSyncedAt, syncStatus
   } = useLPGStore();
@@ -67,11 +67,11 @@ export const DataView: React.FC = () => {
   const totalRecords =
     customers.length + products.length + invoices.length + bookings.length + deliveries.length +
     movements.length + receipts.length + expenses.length + salesTeam.length + salesVisits.length +
-    driveFiles.length + auditLogs.length;
+    driveFiles.length + auditLogs.length + savedBankAccounts.length;
 
   const buildVaultState = (): MasterVaultState => ({
     agency, customers, products, invoices, bookings, deliveries, movements, receipts, expenses,
-    salesTeam, salesVisits, auditLogs, driveFiles, tallyMapping
+    salesTeam, salesVisits, auditLogs, driveFiles, tallyMapping, savedBankAccounts
   });
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -130,7 +130,8 @@ export const DataView: React.FC = () => {
         ['agency', 'agency'], ['customers', 'customers'], ['products', 'products'], ['invoices', 'invoices'],
         ['bookings', 'bookings'], ['deliveries', 'deliveries'], ['movements', 'movements'], ['receipts', 'receipts'],
         ['expenses', 'expenses'], ['sales_team', 'salesTeam'], ['sales_visits', 'salesVisits'],
-        ['tally_mapping', 'tallyMapping'], ['drive_files', 'driveFiles'], ['audit_logs', 'auditLogs']
+        ['tally_mapping', 'tallyMapping'], ['drive_files', 'driveFiles'], ['audit_logs', 'auditLogs'],
+        ['saved_bank_accounts', 'savedBankAccounts']
       ];
       const vault: Record<string, unknown> = {};
       for (const [name, key] of mapping) {
@@ -198,7 +199,8 @@ export const DataView: React.FC = () => {
     ['Salesmen', salesTeam.length],
     ['Sales Visits', salesVisits.length],
     ['Drive Files', driveFiles.length],
-    ['Audit Logs', auditLogs.length]
+    ['Audit Logs', auditLogs.length],
+    ['Saved Bank Accounts', savedBankAccounts.length]
   ];
 
   const actionBtn = 'inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 shadow-xs';

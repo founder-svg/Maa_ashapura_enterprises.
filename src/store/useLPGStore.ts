@@ -12,6 +12,8 @@ import {
   Invoice,
   PaymentReceipt,
   Product,
+  SavedBankAccount,
+  InvoiceBankDetails,
   SalesAgentLocation,
   SalesVisitOrder,
   TallyMapping
@@ -53,8 +55,57 @@ const STORAGE_KEYS = {
   TALLY_MAP: 'mae_lpg_tally_map',
   DRIVE_FILES: 'mae_lpg_drive_files',
   AUDIT_LOGS: 'mae_lpg_audit_logs',
+  BANK_ACCOUNTS: 'mae_lpg_saved_banks',
   LAST_SYNCED: 'mae_lpg_last_synced'
 };
+
+/** Normalise a bank account number/IFSC for duplicate detection. */
+const bankKey = (d: Pick<InvoiceBankDetails, 'accountNo' | 'ifsc'>) =>
+  `${(d.accountNo || '').replace(/\s+/g, '')}|${(d.ifsc || '').replace(/\s+/g, '').toUpperCase()}`;
+
+const makeBankLabel = (d: InvoiceBankDetails) => {
+  const last4 = (d.accountNo || '').replace(/\D/g, '').slice(-4);
+  const bank = (d.bankName || 'Bank').trim();
+  return last4 ? `${bank} ··${last4}` : bank;
+};
+
+/**
+ * Initial saved-bank list: whatever is already stored, else seed ONE default
+ * entry from the agency profile bank (additive only — never removes data).
+ */
+function initialSavedBankAccounts(): SavedBankAccount[] {
+  try {
+    const stored = getStored<SavedBankAccount[]>(STORAGE_KEYS.BANK_ACCOUNTS, []);
+    if (Array.isArray(stored) && stored.length > 0) return stored;
+  } catch {}
+  try {
+    const ag = getStored<AgencyProfile>(STORAGE_KEYS.AGENCY, initialAgencyProfile);
+    if (ag && (ag.bankAccountNo || '').trim() && (ag.bankIfsc || '').trim()) {
+      const details: InvoiceBankDetails = {
+        accountName: ag.name || '',
+        bankName: ag.bankName || '',
+        accountNo: ag.bankAccountNo || '',
+        ifsc: ag.bankIfsc || '',
+        upiId: ag.upiId || undefined
+      };
+      return [{
+        ...details,
+        id: 'bank-agency-default',
+        label: makeBankLabel(details) || 'Agency Bank (Settings)',
+        isDefault: true,
+        createdAt: new Date().toISOString().slice(0, 10)
+      }];
+    }
+  } catch {}
+  return [];
+}
+
+function readSavedBankAccounts(): SavedBankAccount[] {
+  try {
+    const v = getStored<SavedBankAccount[]>(STORAGE_KEYS.BANK_ACCOUNTS, []);
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
 
 function getStored<T>(key: string, fallback: T): T {
   try {
@@ -161,6 +212,7 @@ export function useLPGStore() {
   const [tallyMapping, setTallyMappingState] = useState<TallyMapping>(() => getStored(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping));
   const [driveFiles, setDriveFiles] = useState<DriveFileRecord[]>(() => getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => getStored(STORAGE_KEYS.AUDIT_LOGS, []));
+  const [savedBankAccounts, setSavedBankAccounts] = useState<SavedBankAccount[]>(() => initialSavedBankAccounts());
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const pullInFlightRef = useRef(false);
   const syncPullRef = useRef<(options?: { silent?: boolean }) => Promise<{ ok: boolean; source: string; updatedCount: number }>>(
@@ -190,6 +242,7 @@ export function useLPGStore() {
       if (!key || key === STORAGE_KEYS.TALLY_MAP) setTallyMappingState(getStored(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping));
       if (!key || key === STORAGE_KEYS.DRIVE_FILES) setDriveFiles(getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
       if (!key || key === STORAGE_KEYS.AUDIT_LOGS) setAuditLogs(getStored(STORAGE_KEYS.AUDIT_LOGS, []));
+      if (!key || key === STORAGE_KEYS.BANK_ACCOUNTS) setSavedBankAccounts(readSavedBankAccounts());
     };
     window.addEventListener('mae-store-updated', onStoreEvent);
     return () => window.removeEventListener('mae-store-updated', onStoreEvent);
@@ -224,6 +277,75 @@ export function useLPGStore() {
     setTallyMappingState(nextMap);
     saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, nextMap);
     apiClient.syncCollection('tally_mapping', nextMap, 'Update Tally ledger mappings').catch(() => {});
+  };
+
+  // --- Saved bank accounts (reused on bills; existing invoices keep their snapshot) ---
+  const persistSavedBanks = (next: SavedBankAccount[], msg: string) => {
+    setSavedBankAccounts(next);
+    saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, next);
+    apiClient.syncCollection('saved_bank_accounts', next, msg).catch(() => {});
+  };
+
+  /** Adds (or returns the existing duplicate) bank account. Returns the stored record. */
+  const addSavedBankAccount = (details: InvoiceBankDetails, opts?: { label?: string; makeDefault?: boolean }): SavedBankAccount => {
+    const clean: InvoiceBankDetails = {
+      accountName: (details.accountName || '').trim(),
+      bankName: (details.bankName || '').trim(),
+      accountNo: (details.accountNo || '').replace(/\s+/g, ''),
+      ifsc: (details.ifsc || '').replace(/\s+/g, '').toUpperCase(),
+      upiId: (details.upiId || '').trim() || undefined
+    };
+    const current = readSavedBankAccounts();
+    const existing = current.find(b => bankKey(b) === bankKey(clean));
+    if (existing) {
+      if (opts?.makeDefault && !existing.isDefault) {
+        persistSavedBanks(current.map(b => ({ ...b, isDefault: b.id === existing.id })), `Set default bank account ${existing.label}`);
+        return { ...existing, isDefault: true };
+      }
+      return existing;
+    }
+    const account: SavedBankAccount = {
+      ...clean,
+      id: `bank-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      label: (opts?.label || '').trim() || makeBankLabel(clean),
+      isDefault: current.length === 0 ? true : Boolean(opts?.makeDefault),
+      createdAt: new Date().toISOString().slice(0, 10),
+      usageCount: 0
+    };
+    const next = current.map(b => account.isDefault ? { ...b, isDefault: false } : b);
+    next.unshift(account);
+    persistSavedBanks(next, `Save bank account ${account.label}`);
+    recordAudit('Billing', 'BANK_ACCOUNT_SAVED', account.label, `Saved bank account for reuse on bills${account.isDefault ? ' (default)' : ''}`);
+    return account;
+  };
+
+  const deleteSavedBankAccount = (id: string) => {
+    const current = readSavedBankAccounts();
+    const target = current.find(b => b.id === id);
+    if (!target) return;
+    let next = current.filter(b => b.id !== id);
+    if (target.isDefault && next.length > 0) {
+      next = next.map((b, i) => ({ ...b, isDefault: i === 0 }));
+    }
+    persistSavedBanks(next, `Delete saved bank account ${target.label}`);
+    recordAudit('Billing', 'BANK_ACCOUNT_DELETED', target.label, 'Removed saved bank account (past invoices keep their printed details)');
+  };
+
+  const setDefaultSavedBankAccount = (id: string) => {
+    const current = readSavedBankAccounts();
+    if (!current.some(b => b.id === id)) return;
+    persistSavedBanks(current.map(b => ({ ...b, isDefault: b.id === id })), 'Set default bank account');
+  };
+
+  const markSavedBankUsed = (id?: string) => {
+    if (!id) return;
+    const current = readSavedBankAccounts();
+    const target = current.find(b => b.id === id);
+    if (!target) return;
+    const next = current.map(b => b.id === id
+      ? { ...b, usageCount: (Number(b.usageCount) || 0) + 1, lastUsedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') }
+      : b);
+    persistSavedBanks(next, `Bank account used on bill (${target.label})`);
   };
 
   // Create new invoice + trigger inventory/ledger updates + auto-archive PDF + sync backend
@@ -360,6 +482,39 @@ export function useLPGStore() {
         });
       }
     }).catch(() => {});
+
+    // 5. Order confirmation: billing an order CONFIRMS it immediately.
+    // Previously converting a booking to a bill never touched the booking, so
+    // it stayed "New" forever. Link the exact booking when known, otherwise
+    // auto-match the customer's most recent open (New/Assigned) order.
+    markSavedBankUsed(newInv.savedBankAccountId);
+    {
+      const digits = (s?: string) => (s || '').replace(/\D/g, '').slice(-10);
+      const byId = newInv.bookingId ? bookings.find(b => b.id === newInv.bookingId) : undefined;
+      const candidate = byId || bookings.find(b =>
+        !b.convertedToInvoiceId &&
+        (b.status === 'New' || b.status === 'Assigned') &&
+        (b.customerId === newInv.customerId ||
+          (digits(b.customerPhone) && digits(b.customerPhone) === digits(newInv.customerPhone)))
+      );
+      if (candidate && candidate.status !== 'Cancelled' && candidate.status !== 'Delivered' && !candidate.convertedToInvoiceId) {
+        const confirmed: Booking = {
+          ...candidate,
+          status: 'Confirmed',
+          convertedToInvoiceId: newInv.id,
+          notes: candidate.notes
+            ? `${candidate.notes} | Billed ${newInv.invoiceNumber} — order confirmed`
+            : `Billed ${newInv.invoiceNumber} — order confirmed`
+        };
+        setBookings(prev => {
+          const next = prev.map(b => (b.id === candidate.id ? confirmed : b));
+          saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
+          apiClient.syncCollection('bookings', next, `Order ${candidate.bookingNumber} confirmed by bill ${newInv.invoiceNumber}`).catch(() => {});
+          return next;
+        });
+        uploadMicroJson('orders', confirmed.id, confirmed).catch(() => {});
+      }
+    }
 
     // Phase 1: also persist a minified micro-JSON snapshot to Cloudinary
     // (maa_ashapura/invoices/<id>) when configured — fail-soft, never blocks billing.
@@ -961,12 +1116,17 @@ export function useLPGStore() {
   };
 
   const updateBookingStatus = (id: string, status: Booking['status']) => {
+    const target = bookings.find(b => b.id === id);
     setBookings(prev => {
       const next = prev.map(b => b.id === id ? { ...b, status } : b);
       saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
       apiClient.syncCollection('bookings', next, `Booking ${id} -> ${status}`).catch(() => {});
       return next;
     });
+    if (target && status === 'Confirmed') {
+      uploadMicroJson('orders', target.id, { ...target, status }).catch(() => {});
+      recordAudit('Bookings', 'BOOKING_CONFIRMED', target.bookingNumber, `Order confirmed for ${target.customerName}`);
+    }
   };
 
   const updateBooking = (updated: Booking) => {
@@ -1283,14 +1443,16 @@ export function useLPGStore() {
         ['sales_visits', setSalesVisits, STORAGE_KEYS.SALES_VISITS],
         ['tally_mapping', setTallyMappingState, STORAGE_KEYS.TALLY_MAP],
         ['drive_files', setDriveFiles, STORAGE_KEYS.DRIVE_FILES],
-        ['audit_logs', setAuditLogs, STORAGE_KEYS.AUDIT_LOGS]
+        ['audit_logs', setAuditLogs, STORAGE_KEYS.AUDIT_LOGS],
+        ['saved_bank_accounts', setSavedBankAccounts, STORAGE_KEYS.BANK_ACCOUNTS]
       ];
 
       const localLengths: Record<string, number> = {
         customers: customers.length, products: products.length, invoices: invoices.length,
         bookings: bookings.length, deliveries: deliveries.length, movements: movements.length,
         receipts: receipts.length, expenses: expenses.length, sales_team: salesTeam.length,
-        sales_visits: salesVisits.length, drive_files: driveFiles.length, audit_logs: auditLogs.length
+        sales_visits: salesVisits.length, drive_files: driveFiles.length, audit_logs: auditLogs.length,
+        saved_bank_accounts: savedBankAccounts.length
       };
 
       let updatedCount = 0;
@@ -1389,7 +1551,8 @@ export function useLPGStore() {
       ['sales_visits', salesVisits],
       ['tally_mapping', tallyMapping],
       ['drive_files', driveFiles],
-      ['audit_logs', auditLogs]
+      ['audit_logs', auditLogs],
+      ['saved_bank_accounts', savedBankAccounts]
     ];
 
     let synced = 0;
@@ -1427,7 +1590,8 @@ export function useLPGStore() {
       ['agency', agency], ['customers', customers], ['products', products], ['invoices', invoices],
       ['bookings', bookings], ['deliveries', deliveries], ['movements', movements], ['receipts', receipts],
       ['expenses', expenses], ['sales_team', salesTeam], ['sales_visits', salesVisits],
-      ['tally_mapping', tallyMapping], ['drive_files', driveFiles], ['audit_logs', auditLogs]
+      ['tally_mapping', tallyMapping], ['drive_files', driveFiles], ['audit_logs', auditLogs],
+      ['saved_bank_accounts', savedBankAccounts]
     ];
     let uploaded = 0;
     let failed = 0;
@@ -1491,7 +1655,8 @@ export function useLPGStore() {
       ['bookings', vault.bookings], ['deliveries', vault.deliveries], ['movements', vault.movements],
       ['receipts', vault.receipts], ['expenses', vault.expenses],
       ['salesTeam', (vault as any).salesTeam], ['salesVisits', (vault as any).salesVisits],
-      ['driveFiles', vault.driveFiles], ['auditLogs', (vault as any).auditLogs]
+      ['driveFiles', vault.driveFiles], ['auditLogs', (vault as any).auditLogs],
+      ['savedBankAccounts', (vault as any).savedBankAccounts]
     ];
     for (const [name, value] of arrayCollections) {
       if (value !== undefined && !Array.isArray(value)) {
@@ -1529,6 +1694,7 @@ export function useLPGStore() {
     if (vault.tallyMapping) { setTallyMappingState(vault.tallyMapping); saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, vault.tallyMapping); }
     if (Array.isArray(vault.driveFiles)) { setDriveFiles(vault.driveFiles); saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, vault.driveFiles); }
     if (Array.isArray((vault as any).auditLogs)) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
+    if (Array.isArray((vault as any).savedBankAccounts)) { setSavedBankAccounts((vault as any).savedBankAccounts); saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, (vault as any).savedBankAccounts); }
     recordAudit('Disaster Recovery', 'VAULT_RESTORED', 'Master Database Backup', `Restored ${vault.invoices?.length || 0} invoices & ${vault.customers?.length || 0} customers`);
   };
 
@@ -1549,7 +1715,9 @@ export function useLPGStore() {
     setTallyMappingState(defaultTallyMapping);
     setDriveFiles(initialDriveFiles);
     setAuditLogs([]);
+    setSavedBankAccounts(initialSavedBankAccounts());
     saveAndBroadcast(STORAGE_KEYS.INVOICES, initialInvoices);
+    saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, initialSavedBankAccounts());
   };
 
   // Factory reset for go-live: clears ALL business data (keeps cloud/backend connection keys + product catalog)
@@ -1570,6 +1738,7 @@ export function useLPGStore() {
     setTallyMappingState(defaultTallyMapping);
     setDriveFiles([]);
     setAuditLogs([]);
+    setSavedBankAccounts([]);
     saveAndBroadcast(STORAGE_KEYS.AGENCY, emptyAgency);
     saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, []);
     saveAndBroadcast(STORAGE_KEYS.PRODUCTS, initialProducts);
@@ -1584,6 +1753,7 @@ export function useLPGStore() {
     saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping);
     saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, []);
     saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
+    saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, []);
   };
 
   return {
@@ -1633,6 +1803,10 @@ export function useLPGStore() {
     deleteSalesVisit,
     tallyMapping,
     setTallyMapping,
+    savedBankAccounts,
+    addSavedBankAccount,
+    deleteSavedBankAccount,
+    setDefaultSavedBankAccount,
     driveFiles,
     addDriveFile,
     updateDriveFile,

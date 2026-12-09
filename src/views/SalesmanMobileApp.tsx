@@ -387,6 +387,8 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     const visitNo = nextSequentialCode(salesVisits.map(v => v.visitNumber), n => `SV-${String(n).padStart(4, '0')}`, 100);
     const defaultProd = products[0];
 
+    const linkedBookingId = `bk-sales-${Date.now()}`;
+
     const newVisit: SalesVisitOrder = {
       id: `sv-${Date.now()}`,
       visitNumber: visitNo,
@@ -403,11 +405,12 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       productId: defaultProd?.id || 'prod-01',
       quantity: 1,
       visitOutcome: 'Order Confirmed',
-      visitTime: nowTime
+      visitTime: nowTime,
+      convertedBookingId: linkedBookingId
     };
 
     const linkedBooking: Booking = {
-      id: `bk-sales-${Date.now()}`,
+      id: linkedBookingId,
       bookingNumber: `BK-${visitNo}`,
       customerId: `walkin-${Date.now()}`,
       customerName: hotelName.trim(),

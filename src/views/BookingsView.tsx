@@ -15,7 +15,9 @@ import {
   Navigation,
   ExternalLink,
   Building2,
-  ClipboardList
+  ClipboardList,
+  CheckCircle2,
+  BadgeCheck
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { Booking } from '../types';
@@ -29,6 +31,27 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingBooking, setEditingBooking] = useState<Booking | null>(null);
   const [previewBooking, setPreviewBooking] = useState<Booking | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'All' | Booking['status']>('All');
+
+  const statusCounts = React.useMemo(() => {
+    const counts: Record<string, number> = { All: bookings.length };
+    bookings.forEach(b => { counts[b.status] = (counts[b.status] || 0) + 1; });
+    return counts;
+  }, [bookings]);
+
+  const visibleBookings = statusFilter === 'All'
+    ? bookings
+    : bookings.filter(b => b.status === statusFilter);
+
+  const filterTabs: Array<{ key: 'All' | Booking['status']; label: string }> = [
+    { key: 'All', label: 'All Orders' },
+    { key: 'New', label: 'New' },
+    { key: 'Confirmed', label: '✅ Confirmed Orders' },
+    { key: 'Assigned', label: 'Assigned' },
+    { key: 'Out for Delivery', label: 'Out for Delivery' },
+    { key: 'Delivered', label: 'Delivered' },
+    { key: 'Cancelled', label: 'Cancelled' }
+  ];
 
   // Booking form state (Create / Edit)
   const [customerId, setCustomerId] = useState(customers[0]?.id || '');
@@ -181,6 +204,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     }
     setShowFormModal(false);
     setEditingBooking(null);
+    // Land on the confirmation list instantly when the saved order is confirmed.
+    if (status === 'Confirmed') setStatusFilter('Confirmed');
   };
 
   const handleDelete = (b: Booking) => {
@@ -198,8 +223,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
             LPG Refill Bookings & Orders
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Incoming customer cylinder bookings via WhatsApp, Phone, and Walk-in counter
+            Incoming customer cylinder bookings via WhatsApp, Phone, and Walk-in counter. Billing an order — or confirming it here — moves it to Confirmed Orders instantly.
           </p>
+          {(statusCounts['Confirmed'] || 0) > 0 && (
+            <span className="inline-flex items-center gap-1 mt-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold px-2.5 py-1 rounded-full">
+              <BadgeCheck className="w-3.5 h-3.5" /> {statusCounts['Confirmed']} Confirmed Order{(statusCounts['Confirmed'] || 0) === 1 ? '' : 's'}
+            </span>
+          )}
         </div>
 
         <button
@@ -209,6 +239,35 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
           <Plus className="w-4 h-4" />
           <span>New Refill Booking</span>
         </button>
+      </div>
+
+      {/* Status filter tabs — Confirmed Orders list updates the moment an order is confirmed/billed */}
+      <div className="flex flex-wrap items-center gap-2">
+        {filterTabs.map(tab => {
+          const active = statusFilter === tab.key;
+          const isConfirmedTab = tab.key === 'Confirmed';
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setStatusFilter(tab.key)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                active
+                  ? isConfirmedTab
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-[#061A48] text-white border-[#061A48] shadow-xs'
+                  : isConfirmedTab
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {tab.label}
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                {statusCounts[tab.key] || 0}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Bookings Table */}
@@ -228,14 +287,18 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {bookings.length === 0 ? (
+              {visibleBookings.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-400">
-                    No refill bookings recorded.
+                    {statusFilter === 'Confirmed'
+                      ? 'No confirmed orders yet. Confirm a New order (or bill it) and it appears here instantly.'
+                      : statusFilter === 'All'
+                        ? 'No refill bookings recorded.'
+                        : `No ${statusFilter} orders right now.`}
                   </td>
                 </tr>
               ) : (
-                bookings.map(b => (
+                visibleBookings.map(b => (
                   <tr key={b.id} className="hover:bg-slate-50">
                     <td className="py-3 px-4 font-mono font-bold text-blue-900">
                       {b.bookingNumber}
@@ -271,22 +334,40 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                       </span>
                     </td>
                     <td className="py-3 px-4 text-center">
-                      <select
-                        value={b.status}
-                        onChange={(e) => updateBookingStatus(b.id, e.target.value as any)}
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border outline-none ${
-                          b.status === 'Delivered' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                          b.status === 'Out for Delivery' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                          'bg-blue-50 text-blue-700 border-blue-200'
-                        }`}
-                      >
-                        <option value="New">New</option>
-                        <option value="Confirmed">Confirmed</option>
-                        <option value="Assigned">Assigned</option>
-                        <option value="Out for Delivery">Out for Delivery</option>
-                        <option value="Delivered">Delivered</option>
-                        <option value="Cancelled">Cancelled</option>
-                      </select>
+                      <div className="inline-flex flex-col items-center gap-1">
+                        <select
+                          value={b.status}
+                          onChange={(e) => updateBookingStatus(b.id, e.target.value as any)}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold border outline-none cursor-pointer ${
+                            b.status === 'Confirmed' ? 'bg-emerald-600 text-white border-emerald-600' :
+                            b.status === 'Delivered' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                            b.status === 'Cancelled' ? 'bg-rose-50 text-rose-700 border-rose-200' :
+                            b.status === 'Out for Delivery' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                            'bg-blue-50 text-blue-700 border-blue-200'
+                          }`}
+                        >
+                          <option value="New">New</option>
+                          <option value="Confirmed">Confirmed</option>
+                          <option value="Assigned">Assigned</option>
+                          <option value="Out for Delivery">Out for Delivery</option>
+                          <option value="Delivered">Delivered</option>
+                          <option value="Cancelled">Cancelled</option>
+                        </select>
+                        {b.status === 'Confirmed' && (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-black text-emerald-700 uppercase tracking-wide">
+                            <CheckCircle2 className="w-3 h-3" /> Order Confirmed
+                          </span>
+                        )}
+                        {b.status === 'New' && (
+                          <button
+                            type="button"
+                            onClick={() => updateBookingStatus(b.id, 'Confirmed')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs cursor-pointer"
+                          >
+                            <BadgeCheck className="w-3 h-3" /> Confirm Order
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-slate-600">
                       {b.assignedDeliveryStaff || <span className="text-slate-400 italic">Unassigned</span>}
@@ -588,6 +669,25 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     <option value="Sales App">Sales APK App</option>
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Order Status:</label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as Booking['status'])}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                >
+                  <option value="New">New</option>
+                  <option value="Confirmed">Confirmed</option>
+                  <option value="Assigned">Assigned</option>
+                  <option value="Out for Delivery">Out for Delivery</option>
+                  <option value="Delivered">Delivered</option>
+                  <option value="Cancelled">Cancelled</option>
+                </select>
+                {status === 'Confirmed' && (
+                  <p className="text-[10px] font-bold text-emerald-700 mt-1">This order will appear instantly in the Confirmed Orders list.</p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
