@@ -190,6 +190,8 @@ export interface InventoryMovement {
   productName: string;
   type: 'Purchase Receipt' | 'Sales Dispatch' | 'Empty Return' | 'Defective Tagged' | 'Adjustment' | 'Refill Sent';
   quantity: number;
+  /** Signed stock delta recorded at creation for Adjustment/manual entries (+add / −remove in the statusType bucket). Absent on legacy movements. */
+  stockDelta?: number;
   statusType: 'Filled' | 'Empty' | 'Damaged' | 'In-Transit';
   fromLocation: string;
   toLocation: string;

@@ -119,6 +119,45 @@ function mergeSalesRoster(local: SalesAgentLocation[], remote: SalesAgentLocatio
   return Array.from(byId.values());
 }
 
+type StockBucketKey = 'stockFilled' | 'stockEmpty' | 'stockInTransit' | 'stockDamaged';
+
+function bucketKeyFor(statusType: InventoryMovement['statusType']): StockBucketKey {
+  switch (statusType) {
+    case 'Empty': return 'stockEmpty';
+    case 'In-Transit': return 'stockInTransit';
+    case 'Damaged': return 'stockDamaged';
+    default: return 'stockFilled';
+  }
+}
+
+/**
+ * Signed stock effect of a movement AT CREATION, per bucket.
+ * Unambiguous types derive direction from the type (Sales Dispatch removes
+ * from its bucket; Empty Return / Purchase Receipt / Defective Tagged add).
+ * Adjustment + manual entries carry an explicit signed stockDelta.
+ * Legacy Adjustment/Refill-Sent movements (no stockDelta) have NO reconcilable
+ * effect (sign was never recorded) — editing/deleting them is row-only, as before.
+ */
+function movementStockEffect(m: InventoryMovement): Partial<Record<StockBucketKey, number>> {
+  const qty = Math.abs(Number(m.quantity) || 0);
+  if (!qty) return {};
+  const bucket = bucketKeyFor(m.statusType);
+  if (typeof m.stockDelta === 'number' && Number.isFinite(m.stockDelta)) {
+    return { [bucket]: m.stockDelta };
+  }
+  switch (m.type) {
+    case 'Sales Dispatch':
+    case 'Refill Sent':
+      return { [bucket]: -qty };
+    case 'Empty Return':
+    case 'Purchase Receipt':
+    case 'Defective Tagged':
+      return { [bucket]: qty };
+    default:
+      return {};
+  }
+}
+
 function readSalesRoster(): SalesAgentLocation[] {
   try {
     const v = getStored<SalesAgentLocation[]>(STORAGE_KEYS.SALES_TEAM, []);
@@ -880,6 +919,70 @@ export function useLPGStore() {
     recordAudit('Inventory', 'PRODUCT_DELETED', target?.name || productId, 'Deleted product SKU');
   };
 
+  /** Applies a signed bucket delta map to one product (clamped at 0). */
+  const applyMovementEffect = (productId: string, effect: Partial<Record<StockBucketKey, number>>, msg: string) => {
+    if (!Object.keys(effect).length) return;
+    setProducts(prev => {
+      const next = prev.map(p => {
+        if (p.id !== productId) return p;
+        const updated: Product = { ...p };
+        (Object.keys(effect) as StockBucketKey[]).forEach(bucket => {
+          updated[bucket] = Math.max(0, (Number(updated[bucket]) || 0) + (effect[bucket] || 0));
+        });
+        return updated;
+      });
+      saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+      apiClient.syncCollection('products', next, msg).catch(() => {});
+      return next;
+    });
+  };
+
+  /** Manual stock entry (Inventory → New Entry): records the movement + applies its stock effect. */
+  const addMovement = (movement: InventoryMovement) => {
+    setMovements(prev => {
+      const next = [movement, ...prev];
+      saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+      apiClient.syncCollection('movements', next, `Stock entry ${movement.type} ${movement.productName}`).catch(() => {});
+      return next;
+    });
+    applyMovementEffect(movement.productId, movementStockEffect(movement), `Stock entry effect for ${movement.productName}`);
+    recordAudit('Inventory', 'STOCK_ENTRY', movement.productName, `${movement.type} · ${movement.quantity} Nos ${movement.statusType}`);
+  };
+
+  /**
+   * Edit a ledger movement (quantity / bottle type / type / locations / remarks).
+   * Stock is reconciled by reversing the OLD movement's effect and applying
+   * the NEW one, so Filled↔Empty flips and quantity fixes stay consistent.
+   */
+  const updateMovement = (input: InventoryMovement) => {
+    const old = movements.find(m => m.id === input.id);
+    if (!old) return;
+    // Normalise the signed delta for Adjustment rows: rescale to the edited
+    // quantity (sign preserved); drop it when the type changed away from
+    // Adjustment (type-derived direction then applies); default to +qty when
+    // a row is edited INTO an Adjustment.
+    const updated: InventoryMovement = { ...input };
+    if (updated.type === 'Adjustment') {
+      const sign = typeof updated.stockDelta === 'number' && updated.stockDelta < 0 ? -1 : 1;
+      updated.stockDelta = sign * Math.abs(Number(updated.quantity) || 0);
+    } else {
+      updated.stockDelta = undefined;
+    }
+    setMovements(prev => {
+      const next = prev.map(m => (m.id === updated.id ? updated : m));
+      saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+      apiClient.syncCollection('movements', next, `Edit stock movement ${updated.productName}`).catch(() => {});
+      return next;
+    });
+    const oldEffect = movementStockEffect(old);
+    const newEffect = movementStockEffect(updated);
+    const combined: Partial<Record<StockBucketKey, number>> = {};
+    (Object.keys(oldEffect) as StockBucketKey[]).forEach(b => { combined[b] = (combined[b] || 0) - (oldEffect[b] || 0); });
+    (Object.keys(newEffect) as StockBucketKey[]).forEach(b => { combined[b] = (combined[b] || 0) + (newEffect[b] || 0); });
+    applyMovementEffect(updated.productId, combined, `Stock reconciliation for edited movement ${updated.productName}`);
+    recordAudit('Inventory', 'STOCK_MOVEMENT_EDITED', updated.productName, `${updated.type} · ${updated.quantity} Nos ${updated.statusType} (was ${old.quantity} Nos ${old.statusType})`);
+  };
+
   const deleteMovement = (movementId: string) => {
     const target = movements.find(m => m.id === movementId);
     setMovements(prev => {
@@ -888,21 +991,14 @@ export function useLPGStore() {
       apiClient.syncCollection('movements', next, `Delete stock movement ${movementId}`).catch(() => {});
       return next;
     });
-    // Reverse the stock effect for the unambiguous movement types so the
-    // ledger delete cannot leave phantom stock. (Adjustment/purchase
-    // movements have ambiguous direction — only the ledger row is removed.)
-    const qty = target ? (Number(target.quantity) || 0) : 0;
-    if (target && qty > 0 && (target.type === 'Sales Dispatch' || target.type === 'Empty Return')) {
-      setProducts(prev => {
-        const next = prev.map(p => {
-          if (p.id !== target.productId) return p;
-          if (target.type === 'Sales Dispatch') return { ...p, stockFilled: (Number(p.stockFilled) || 0) + qty };
-          return { ...p, stockEmpty: Math.max(0, (Number(p.stockEmpty) || 0) - qty) };
-        });
-        saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
-        apiClient.syncCollection('products', next, `Stock reversal on movement delete ${movementId}`).catch(() => {});
-        return next;
-      });
+    // Reverse the movement's recorded stock effect so the ledger delete
+    // cannot leave phantom stock. (Legacy Adjustment rows carry no
+    // reconcilable effect — row-only removal, as before.)
+    if (target) {
+      const effect = movementStockEffect(target);
+      const reversed: Partial<Record<StockBucketKey, number>> = {};
+      (Object.keys(effect) as StockBucketKey[]).forEach(b => { reversed[b] = -(effect[b] || 0); });
+      applyMovementEffect(target.productId, reversed, `Stock reversal on movement delete ${movementId}`);
     }
   };
 
@@ -1058,25 +1154,37 @@ export function useLPGStore() {
 
     const prod = products.find(p => p.id === productId);
     if (prod) {
-      const movement: InventoryMovement = {
-        id: `mov-${Date.now()}`,
-        date: new Date().toISOString().replace('T', ' ').substring(0, 16),
-        productId,
-        productName: prod.name,
-        type: 'Adjustment',
-        quantity: Math.abs(deltaFilled || deltaEmpty || deltaDamaged),
-        statusType: deltaFilled !== 0 ? 'Filled' : (deltaEmpty !== 0 ? 'Empty' : 'Damaged'),
-        fromLocation: 'Godown Stock',
-        toLocation: 'Godown Stock',
-        performedBy: 'Godown Manager',
-        remarks: remarks || 'Stock physical audit & verification'
-      };
-      setMovements(prev => {
-        const next = [movement, ...prev];
-        saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
-        apiClient.syncCollection('movements', next, `Stock audit movement for ${prod.name}`).catch(() => {});
-        return next;
-      });
+      // One ledger row PER adjusted bucket, each carrying its signed stockDelta
+      // (previously a single row recorded only the first non-zero delta, so
+      // multi-bucket audits were not reconstructable from the ledger).
+      const bucketDeltas: Array<{ delta: number; statusType: InventoryMovement['statusType'] }> = [
+        { delta: deltaFilled, statusType: 'Filled' as const },
+        { delta: deltaEmpty, statusType: 'Empty' as const },
+        { delta: deltaDamaged, statusType: 'Damaged' as const }
+      ].filter(b => b.delta !== 0);
+      if (bucketDeltas.length > 0) {
+        const stamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+        const newMovements: InventoryMovement[] = bucketDeltas.map((b, idx) => ({
+          id: `mov-${Date.now()}-${idx}-${b.statusType}`,
+          date: stamp,
+          productId,
+          productName: prod.name,
+          type: 'Adjustment',
+          quantity: Math.abs(b.delta),
+          stockDelta: b.delta,
+          statusType: b.statusType,
+          fromLocation: 'Godown Stock',
+          toLocation: 'Godown Stock',
+          performedBy: 'Godown Manager',
+          remarks: remarks || 'Stock physical audit & verification'
+        }));
+        setMovements(prev => {
+          const next = [...newMovements, ...prev];
+          saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+          apiClient.syncCollection('movements', next, `Stock audit movement for ${prod.name}`).catch(() => {});
+          return next;
+        });
+      }
       recordAudit('Inventory', 'STOCK_ADJUSTED', prod.name, remarks || 'Manual stock adjustment');
     }
   };
@@ -1849,6 +1957,8 @@ export function useLPGStore() {
     completeDelivery,
     movements,
     deleteMovement,
+    addMovement,
+    updateMovement,
     receipts,
     addPaymentReceipt,
     updatePaymentReceipt,

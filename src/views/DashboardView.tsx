@@ -1,4 +1,4 @@
-import { todayLocalISO } from '../utils/dateUtils';
+﻿import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { 
   TrendingUp, 
@@ -51,9 +51,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalInvoicesCount = invoices.length;
 
   // Inventory totals
-  const totalFilled = products.reduce((acc, p) => acc + p.stockFilled, 0);
-  const totalEmpty = products.reduce((acc, p) => acc + p.stockEmpty, 0);
-  const totalInTransit = products.reduce((acc, p) => acc + p.stockInTransit, 0);
+  const totalFilled = products.reduce((acc, p) => acc + (Number(p.stockFilled) || 0), 0);
+  const totalEmpty = products.reduce((acc, p) => acc + (Number(p.stockEmpty) || 0), 0);
+  const totalDamaged = products.reduce((acc, p) => acc + (Number(p.stockDamaged) || 0), 0);
+  const totalInTransit = products.reduce((acc, p) => acc + (Number(p.stockInTransit) || 0), 0);
+  const filledPct = totalFilled + totalEmpty > 0 ? Math.round((totalFilled / (totalFilled + totalEmpty)) * 100) : 0;
 
   // Active bookings & deliveries
   const pendingDeliveries = deliveries.filter(d => d.status === 'Out for Delivery' || d.status === 'Pending').length;
@@ -80,17 +82,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           `Maa_Ashapura_Tally_Vouchers_${stamp}.xml`,
           'application/xml;charset=utf-8',
         );
-        setTallyMsg(`Tally XML downloaded — ${invoices.length} vouchers.`);
+        setTallyMsg(`Tally XML downloaded â€” ${invoices.length} vouchers.`);
       } else if (kind === 'excel') {
         downloadTallyExcel(invoices, tallyMapping, 'All Time');
-        setTallyMsg(`Tally Excel (.xlsx) downloaded — ${invoices.length} vouchers with professional bordered sheet.`);
+        setTallyMsg(`Tally Excel (.xlsx) downloaded â€” ${invoices.length} vouchers with professional bordered sheet.`);
       } else {
         downloadFile(
           '\uFEFF' + generateTallyCSV(invoices),
           `Maa_Ashapura_Tally_Excel_${stamp}.csv`,
           'text/csv;charset=utf-8',
         );
-        setTallyMsg(`Tally CSV downloaded — ${invoices.length} vouchers.`);
+        setTallyMsg(`Tally CSV downloaded â€” ${invoices.length} vouchers.`);
       }
       setTallyErr('');
     } catch (e) {
@@ -123,11 +125,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Dealer For Go Gas
                 </span>
                 <span className="text-[11px] text-amber-200 font-semibold">
-                  || श्री आशापुरा माताजी || · Anjar – Kutch Hub
+                  || à¤¶à¥à¤°à¥€ à¤†à¤¶à¤¾à¤ªà¥à¤°à¤¾ à¤®à¤¾à¤¤à¤¾à¤œà¥€ || Â· Anjar â€“ Kutch Hub
                 </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-black tracking-tight mt-1.5 text-white">
-                Maa Ashapura Enterprise · GST Billing &amp; SaaS ERP
+                Maa Ashapura Enterprise Â· GST Billing &amp; SaaS ERP
               </h2>
               <p className="text-xs sm:text-sm text-amber-100/85 mt-1 max-w-xl">
                 Instant GST billing, WhatsApp PDF bill sharing, live cylinder stock &amp; godown tracking, and 1-click TallyPrime GOLD export.
@@ -193,8 +195,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Filled Cylinders In Stock */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-emerald-400 transition-all">
+        {/* Filled Cylinders In Stock (clickable -> Inventory) */}
+        <div
+          role={canOpen('inventory') ? 'button' : undefined}
+          onClick={() => canOpen('inventory') && onNavigateTab('inventory')}
+          className={`bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-emerald-400 transition-all ${canOpen('inventory') ? 'cursor-pointer' : ''}`}
+          title={canOpen('inventory') ? 'Open Inventory / Stock' : undefined}
+        >
           <div className="flex items-center justify-between text-slate-500 mb-2">
             <span className="text-xs font-bold uppercase tracking-wider">Filled Cylinders</span>
             <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -209,8 +216,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Empty Cylinders Awaiting Refill */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-indigo-400 transition-all">
+        {/* Empty Cylinders Awaiting Refill (clickable -> Inventory) */}
+        <div
+          role={canOpen('inventory') ? 'button' : undefined}
+          onClick={() => canOpen('inventory') && onNavigateTab('inventory')}
+          className={`bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-indigo-400 transition-all ${canOpen('inventory') ? 'cursor-pointer' : ''}`}
+          title={canOpen('inventory') ? 'Open Inventory / Stock' : undefined}
+        >
           <div className="flex items-center justify-between text-slate-500 mb-2">
             <span className="text-xs font-bold uppercase tracking-wider">Empty Returns</span>
             <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
@@ -226,20 +238,85 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Tally Accounting Module — Dashboard (direct CSV / Excel / XML export) */}
+      {/* Cylinder Quick Preview â€” Filled vs Empty at a glance (click -> Inventory) */}
+      <div
+        role={canOpen('inventory') ? 'button' : undefined}
+        onClick={() => canOpen('inventory') && onNavigateTab('inventory')}
+        className={`bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-amber-400 transition-all ${canOpen('inventory') ? 'cursor-pointer' : ''}`}
+        title={canOpen('inventory') ? 'Open Inventory / Stock' : undefined}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-black text-slate-900 text-sm flex items-center gap-2">
+            <Flame className="w-4 h-4 text-orange-600" /> Cylinder Quick Preview
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Godown stock Â· live</span>
+          </h3>
+          {canOpen('inventory') && (
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600">Open Stock <ArrowRight className="w-3.5 h-3.5" /></span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-3 text-center">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+            <p className="text-[10px] font-black uppercase text-emerald-800">â— Filled Bottles</p>
+            <p className="text-2xl font-black text-emerald-900 mt-0.5">{totalFilled} <span className="text-xs font-bold text-emerald-600">Nos</span></p>
+          </div>
+          <div className="bg-amber-50 border border-amber-300 rounded-xl p-3">
+            <p className="text-[10px] font-black uppercase text-amber-800">â—‹ Empty Bottles</p>
+            <p className="text-2xl font-black text-amber-900 mt-0.5">{totalEmpty} <span className="text-xs font-bold text-amber-600">Nos</span></p>
+          </div>
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-3">
+            <p className="text-[10px] font-black uppercase text-blue-800">In-Transit</p>
+            <p className="text-2xl font-black text-blue-900 mt-0.5">{totalInTransit} <span className="text-xs font-bold text-blue-600">Nos</span></p>
+          </div>
+          <div className="bg-rose-50 border border-rose-200 rounded-xl p-3">
+            <p className="text-[10px] font-black uppercase text-rose-800">Damaged</p>
+            <p className="text-2xl font-black text-rose-900 mt-0.5">{totalDamaged} <span className="text-xs font-bold text-rose-600">Nos</span></p>
+          </div>
+        </div>
+
+        {/* Filled vs Empty proportion bar */}
+        <div className="mt-3">
+          <div className="flex justify-between text-[10px] font-bold text-slate-500 mb-1">
+            <span className="text-emerald-700">â— {filledPct}% ready to sell</span>
+            <span className="text-amber-700">â—‹ {100 - filledPct}% empty awaiting refill</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-amber-200 overflow-hidden flex">
+            <div className="h-full bg-emerald-500 transition-all" style={{ width: `${filledPct}%` }} />
+          </div>
+        </div>
+
+        {/* Per-SKU mini rows */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-3">
+          {products.filter(p => p.category === 'LPG Cylinder').map(p => {
+            const lowFilled = (Number(p.stockFilled) || 0) <= (Number(p.minStockAlert) || 0);
+            return (
+              <div key={p.id} className="flex items-center justify-between gap-2 bg-slate-50/70 border border-slate-200 rounded-xl px-3 py-2">
+                <span className="text-[11px] font-bold text-slate-800 truncate">{p.name}</span>
+                <span className="flex items-center gap-2 shrink-0 text-[11px] font-black">
+                  <span className="text-emerald-700" title="Filled">â— {p.stockFilled}</span>
+                  <span className="text-amber-700" title="Empty">â—‹ {p.stockEmpty}</span>
+                  {lowFilled && <span className="text-[9px] font-black text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded">LOW FILLED</span>}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tally Accounting Module â€” Dashboard (direct CSV / Excel / XML export) */}
       <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-[#3B0764] p-5 sm:p-6 rounded-2xl text-white shadow-lg space-y-4 border border-blue-400/30">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="text-[10px] font-bold text-orange-400 uppercase tracking-wider">Tally Prime Integration</p>
             <h3 className="font-black text-lg leading-tight mt-0.5">Tally Accounting Module</h3>
             <p className="text-xs text-slate-300 mt-1 max-w-xl">
-              Export Tally CSV &amp; professional Excel sheet directly from the Dashboard — or download Tally XML
+              Export Tally CSV &amp; professional Excel sheet directly from the Dashboard â€” or download Tally XML
               for TallyPrime import. For date-wise tally, open the Tally Center calendar.
             </p>
           </div>
           <span className="inline-flex items-center gap-2 text-[11px] font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-400/30 px-3 py-1.5 rounded-full shrink-0">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-            Sync Ready · {invoices.length} Vouchers
+            Sync Ready Â· {invoices.length} Vouchers
           </span>
         </div>
 
@@ -343,14 +420,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {products.filter(p => p.category === 'LPG Cylinder').map(p => (
-                <div key={p.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 transition-colors">
+                <div
+                  key={p.id}
+                  role={canOpen('inventory') ? 'button' : undefined}
+                  onClick={() => canOpen('inventory') && onNavigateTab('inventory')}
+                  className={`p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 transition-colors ${canOpen('inventory') ? 'cursor-pointer' : ''}`}
+                  title={canOpen('inventory') ? 'Open Inventory / Stock' : undefined}
+                >
                   <div className="flex justify-between items-start">
                     <div>
                       <p className="font-bold text-slate-900 text-xs">{p.name}</p>
                       <p className="text-[11px] text-slate-500 font-mono">HSN: {p.hsnCode} | GST: {p.gstRate}%</p>
                     </div>
                     <span className="font-extrabold text-blue-900 text-xs">
-                      ₹{p.sellingPrice.toFixed(2)}
+                      â‚¹{p.sellingPrice.toFixed(2)}
                     </span>
                   </div>
 
@@ -437,7 +520,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectInvoice(inv)}
-                            className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer"
+                            className="inline-flex items-center justify-center h-9 w-9 rounded-lg text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer"
                             title="View / Preview Tax Invoice"
                           >
                             <Eye className="w-3.5 h-3.5" />
@@ -446,7 +529,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onNavigateTab('invoices')}
-                            className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
+                            className="inline-flex items-center justify-center h-9 w-9 rounded-lg text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
                             title="Open Sales Ledger to Edit Invoice"
                           >
                             <Pencil className="w-3.5 h-3.5" />
@@ -459,7 +542,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 deleteInvoice(inv.id);
                               }
                             }}
-                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer"
+                            className="inline-flex items-center justify-center h-9 w-9 rounded-lg text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer"
                             title="Delete Tax Invoice"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -468,7 +551,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSendWhatsApp(inv)}
-                            className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-100 transition-colors inline-flex items-center justify-center cursor-pointer"
+                            className="h-9 w-9 rounded-lg text-emerald-700 hover:bg-emerald-100 transition-colors inline-flex items-center justify-center cursor-pointer"
                             title="Send invoice in PDF file to WhatsApp"
                           >
                             <Share2 className="w-3.5 h-3.5" />
