@@ -1,4 +1,4 @@
-﻿import { nextSequentialCode } from '../utils/numbering';
+import { nextSequentialCode } from '../utils/numbering';
 import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { UserPlus, Save, Phone, MapPin, User, CheckCircle2, ArrowLeft, Users } from 'lucide-react';

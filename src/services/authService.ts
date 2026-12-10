@@ -963,7 +963,7 @@ export const authService = {
     return updated;
   },
 
-  async deleteUserAccount(targetEmail: string): Promise<AuthUser[]> {
+  async deleteUserAccount(targetEmail: string): Promise<{ remaining: AuthUser[]; cloudDeleted: boolean; cloudError?: string }> {
     const cleanEmail = targetEmail.trim().toLowerCase();
     if (!cleanEmail) throw new Error('Email required.');
     if (cleanEmail === OFFICIAL_BOSS_EMAIL) {
@@ -980,11 +980,15 @@ export const authService = {
       this.setActiveUser(null);
     }
 
+    let cloudDeleted = true;
+    let cloudError: string | undefined;
     if (getSupabaseConfig().configured) {
-      await supabaseRestService.deleteCrmUserByEmail(cleanEmail);
+      const res = await supabaseRestService.deleteCrmUserByEmail(cleanEmail);
+      cloudDeleted = res.ok;
+      cloudError = res.error;
     }
     notifyAuthChange();
-    return remaining;
+    return { remaining, cloudDeleted, cloudError };
   },
 
   buildOnboardingShareLink(): string {

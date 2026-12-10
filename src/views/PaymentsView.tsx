@@ -37,6 +37,18 @@ export const PaymentsView: React.FC = () => {
   const [emptyCylindersReturned, setEmptyCylindersReturned] = useState<number>(0);
   const [cylinderProductId, setCylinderProductId] = useState<string>(cylinderProducts[0]?.id || '');
 
+  React.useEffect(() => {
+    if (customers.length > 0 && !customers.some(c => c.id === customerId)) {
+      setCustomerId(customers[0].id);
+    }
+  }, [customers, customerId]);
+
+  React.useEffect(() => {
+    if (cylinderProducts.length > 0 && !cylinderProducts.some(p => p.id === cylinderProductId)) {
+      setCylinderProductId(cylinderProducts[0].id);
+    }
+  }, [cylinderProducts, cylinderProductId]);
+
   // Edit Receipt State
   const [editDate, setEditDate] = useState('');
   const [editCustomerId, setEditCustomerId] = useState('');
@@ -89,9 +101,23 @@ export const PaymentsView: React.FC = () => {
   const overdueCustomers = customers.filter(c => c.outstandingBalance > 0);
 
   const handleRecordReceipt = () => {
-    const cust = customers.find(c => c.id === customerId);
-    if (!cust || amount <= 0) return;
+    const cust = customers.find(c => c.id === customerId) || customers[0];
+    if (!cust) {
+      window.alert('Please add a customer first before recording a payment receipt.');
+      return;
+    }
+    const safeAmt = Number(amount);
+    if (!Number.isFinite(safeAmt) || safeAmt <= 0) {
+      window.alert('Please enter a payment amount greater than ₹0.');
+      return;
+    }
+    if (cust.outstandingBalance > 0 && safeAmt > cust.outstandingBalance) {
+      if (!window.confirm(`Amount ₹${safeAmt} exceeds ${cust.name}'s current due (₹${cust.outstandingBalance}). Record full receipt anyway?`)) {
+        return;
+      }
+    }
 
+    const linkedInv = invoices.find(inv => inv.id === selectedInvoiceId);
     const selectedCyl = cylinderProducts.find(p => p.id === cylinderProductId) || cylinderProducts[0];
     const receipt: PaymentReceipt = {
       id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -99,20 +125,22 @@ export const PaymentsView: React.FC = () => {
       date: todayLocalISO(),
       customerId: cust.id,
       customerName: cust.name,
-      amount,
+      amount: Number(safeAmt.toFixed(2)),
       paymentMode,
       referenceNo: referenceNo || 'Counter Payment',
-      invoiceId: selectedInvoiceId || undefined,
-      emptyCylindersReturned: Number(emptyCylindersReturned) || 0,
+      invoiceId: linkedInv?.id || undefined,
+      invoiceNumber: linkedInv?.invoiceNumber || undefined,
+      emptyCylindersReturned: Math.max(0, Number(emptyCylindersReturned) || 0),
       cylinderProductId: selectedCyl?.id,
       cylinderProductName: selectedCyl?.name,
       receivedBy: 'Billing Cashier'
     };
 
-    addPaymentReceipt(receipt, selectedInvoiceId || undefined);
+    addPaymentReceipt(receipt, linkedInv?.id || undefined);
     setShowModal(false);
     setAmount(0);
     setReferenceNo('');
+    setSelectedInvoiceId('');
     setEmptyCylindersReturned(0);
   };
 
@@ -319,6 +347,7 @@ export const PaymentsView: React.FC = () => {
                   value={customerId}
                   onChange={(e) => {
                     setCustomerId(e.target.value);
+                    setSelectedInvoiceId('');
                     const cust = customers.find(c => c.id === e.target.value);
                     if (cust) setAmount(cust.outstandingBalance);
                   }}
@@ -329,6 +358,29 @@ export const PaymentsView: React.FC = () => {
                       {c.name} (Due: ₹{c.outstandingBalance})
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Link to Unpaid Invoice (Optional):</label>
+                <select
+                  value={selectedInvoiceId}
+                  onChange={(e) => {
+                    const invId = e.target.value;
+                    setSelectedInvoiceId(invId);
+                    const inv = invoices.find(i => i.id === invId);
+                    if (inv && inv.amountDue > 0) setAmount(inv.amountDue);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-800 outline-none"
+                >
+                  <option value="">General On-Account Payment</option>
+                  {invoices
+                    .filter(i => i.customerId === customerId && (Number(i.amountDue) || 0) > 0 && i.status !== 'Cancelled')
+                    .map(i => (
+                      <option key={i.id} value={i.id}>
+                        {i.invoiceNumber} — Due ₹{i.amountDue} ({i.date})
+                      </option>
+                    ))}
                 </select>
               </div>
 
@@ -522,7 +574,8 @@ export const PaymentsView: React.FC = () => {
                   <input
                     type="number"
                     required
-                    min="1"
+                    min="0.01"
+                    step="0.01"
                     value={editAmount}
                     onChange={e => setEditAmount(Number(e.target.value))}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-emerald-800 outline-none"

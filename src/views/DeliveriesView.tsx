@@ -67,20 +67,25 @@ export const DeliveriesView: React.FC = () => {
   };
 
   const handleSaveDelivery = () => {
-    if (!customerName.trim() || !assignedStaff.trim()) return;
+    if (!customerName.trim() || !assignedStaff.trim()) {
+      window.alert('Please enter both Customer / Party Name and Driver Name.');
+      return;
+    }
+    const safeQty = Math.max(1, Number(quantity) || 1);
 
     if (editingDelivery) {
       updateDelivery({
         ...editingDelivery,
-        customerName,
-        address,
-        assignedStaff,
-        vehicleNo,
+        customerName: customerName.trim(),
+        address: address.trim(),
+        assignedStaff: assignedStaff.trim(),
+        vehicleNo: vehicleNo.trim(),
         productName,
-        quantity,
+        quantity: safeQty,
+        filledDelivered: status === 'Delivered' ? (editingDelivery.filledDelivered || safeQty) : editingDelivery.filledDelivered,
         status,
         paymentMethod,
-        remarks: remarks || undefined
+        remarks: remarks.trim() || undefined
       });
     } else {
       const matchedCustomer = customers.find(
@@ -90,21 +95,21 @@ export const DeliveriesView: React.FC = () => {
         id: `del-${Date.now()}`,
         deliveryNumber: nextSequentialCode(deliveries.map(d => d.deliveryNumber), n => `DEL-${String(n).padStart(3, '0')}`, 44),
         customerId: matchedCustomer?.id || `cust-walkin-${Date.now()}`,
-        customerName,
+        customerName: customerName.trim(),
         customerPhone: matchedCustomer?.phone || '9825000000',
-        address,
-        assignedStaff,
+        address: address.trim(),
+        assignedStaff: assignedStaff.trim(),
         driverPhone: '9825100000',
-        vehicleNo,
+        vehicleNo: vehicleNo.trim(),
         deliveryDate: todayLocalISO(),
         productName,
-        quantity,
+        quantity: safeQty,
         status,
-        filledDelivered: status === 'Delivered' ? quantity : 0,
+        filledDelivered: status === 'Delivered' ? safeQty : 0,
         emptyCollected: 0,
         paymentCollected: 0,
         paymentMethod,
-        remarks: remarks || undefined
+        remarks: remarks.trim() || undefined
       });
     }
     setShowFormModal(false);
@@ -113,7 +118,11 @@ export const DeliveriesView: React.FC = () => {
 
   const handleConfirmDelivery = () => {
     if (!activeDelivery) return;
-    completeDelivery(activeDelivery.id, emptyCount, paymentAmount);
+    completeDelivery(
+      activeDelivery.id,
+      Math.max(0, Number(emptyCount) || 0),
+      Math.max(0, Number(paymentAmount) || 0)
+    );
     setActiveDelivery(null);
   };
 
@@ -242,8 +251,8 @@ export const DeliveriesView: React.FC = () => {
 
       {/* Delivery Preview Modal */}
       {previewDelivery && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl text-xs">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl text-xs">
             <div className="bg-[#061A48] text-white px-5 py-4 flex justify-between items-center border-b border-amber-400/30">
               <div>
                 <p className="text-[10px] text-amber-300 font-bold uppercase">Delivery Run Sheet Preview</p>
@@ -389,6 +398,16 @@ export const DeliveriesView: React.FC = () => {
                   </select>
                 </div>
               </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Remarks / Notes:</label>
+                <input
+                  type="text"
+                  value={remarks}
+                  onChange={e => setRemarks(e.target.value)}
+                  placeholder="Optional driver instructions"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 outline-none"
+                />
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t">
               <button onClick={() => setShowFormModal(false)} className="px-4 py-2 border rounded-xl font-semibold text-slate-600 cursor-pointer">
@@ -422,7 +441,7 @@ export const DeliveriesView: React.FC = () => {
                   type="number"
                   min="0"
                   value={emptyCount}
-                  onChange={(e) => setEmptyCount(Number(e.target.value))}
+                  onChange={(e) => setEmptyCount(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900"
                 />
               </div>
@@ -433,8 +452,10 @@ export const DeliveriesView: React.FC = () => {
                 </label>
                 <input
                   type="number"
+                  min="0"
+                  step="0.01"
                   value={paymentAmount}
-                  onChange={(e) => setPaymentAmount(Number(e.target.value))}
+                  onChange={(e) => setPaymentAmount(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900"
                 />
               </div>

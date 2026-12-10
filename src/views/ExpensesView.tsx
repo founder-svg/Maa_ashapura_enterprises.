@@ -70,17 +70,22 @@ export const ExpensesView: React.FC = () => {
     }
   };
 
-  const totalExpense = expenses.reduce((a, e) => a + e.amount, 0);
+  const totalExpense = expenses.reduce((a, e) => a + (Number(e.amount) || 0), 0);
 
   const handleSaveExpense = () => {
-    if (amount <= 0 || !description) return;
+    const cleanDesc = description.trim();
+    const safeAmt = Number(amount);
+    if (!Number.isFinite(safeAmt) || safeAmt <= 0 || !cleanDesc) {
+      window.alert('Please enter a valid description and expense amount greater than ₹0.');
+      return;
+    }
     const newExp: Expense = {
       id: `exp-${Date.now()}`,
       date: todayLocalISO(),
       category,
-      description,
-      amount,
-      paidTo: paidTo || 'Vendor',
+      description: cleanDesc,
+      amount: Number(safeAmt.toFixed(2)),
+      paidTo: paidTo.trim() || 'Vendor',
       paymentMode,
       voucherNo: nextSequentialCode(expenses.map(e => e.voucherNo), n => `VCH-EXP-${String(n).padStart(3, '0')}`, 81)
     };
@@ -408,7 +413,8 @@ export const ExpensesView: React.FC = () => {
                   <input
                     type="number"
                     required
-                    min="1"
+                    min="0.01"
+                    step="0.01"
                     value={editAmount}
                     onChange={e => setEditAmount(Number(e.target.value))}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900 outline-none"

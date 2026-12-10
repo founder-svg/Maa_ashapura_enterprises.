@@ -80,13 +80,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
       state: editForm.state,
       stateCode: editForm.stateCode,
       category: editForm.category,
-      creditLimit: Number(editForm.creditLimit) || 0,
-      securityDeposit: Number(editForm.securityDeposit) || 0,
-      outstandingBalance: Number(editForm.outstandingBalance) || 0,
+      creditLimit: Math.max(0, Number(editForm.creditLimit) || 0),
+      securityDeposit: Math.max(0, Number(editForm.securityDeposit) || 0),
+      outstandingBalance: Math.max(0, Number(editForm.outstandingBalance) || 0),
       cylinderHolding: {
-        domestic14kg: Number(editForm.domestic14kg) || 0,
-        commercial19kg: Number(editForm.commercial19kg) || 0,
-        commercial47kg: Number(editForm.commercial47kg) || 0,
+        domestic14kg: Math.max(0, Number(editForm.domestic14kg) || 0),
+        commercial19kg: Math.max(0, Number(editForm.commercial19kg) || 0),
+        commercial47kg: Math.max(0, Number(editForm.commercial47kg) || 0),
       },
     });
     setEditingCustomer(null);
@@ -122,19 +122,24 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
   });
 
   const handleSaveCustomer = () => {
-    if (!name || !phone) return;
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    if (!cleanName || !cleanPhone) {
+      window.alert('Please enter both Customer Name and Mobile Phone.');
+      return;
+    }
     const newCust: Customer = {
       id: `cust-${Date.now()}`,
       code: nextSequentialCode(customers.map(c => c.code), n => `MAE-${category === 'Commercial' ? 'C' : 'D'}-${n}`, 104),
-      name,
-      phone,
+      name: cleanName,
+      phone: cleanPhone,
       category,
-      address,
+      address: address.trim(),
       city: 'Anjar',
       state: 'Gujarat',
       stateCode: '24',
       pincode: '370110',
-      gstin: gstin || undefined,
+      gstin: gstin.trim() || undefined,
       cylinderHolding: {
         domestic14kg: category === 'Domestic' ? 1 : 0,
         commercial19kg: category === 'Commercial' ? 4 : 0,
@@ -192,10 +197,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto">
-          {(['All', 'Commercial', 'Domestic', 'Industrial', 'Walk-in'] as const).map(tab => (
+          {(['All', 'Commercial', 'Domestic', 'Industrial', 'Bulk', 'Walk-in'] as const).map(tab => (
             <button
               key={tab}
-              onClick={() => setCategoryFilter(tab as any)}
+              onClick={() => setCategoryFilter(tab)}
               className={`px-3 py-1.5 rounded-lg font-semibold transition-all ${
                 categoryFilter === tab 
                   ? 'bg-blue-600 text-white shadow-xs' 
@@ -600,12 +605,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
                   <label className="block font-bold text-slate-700 mb-1">Category:</label>
                   <select
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as any)}
+                    onChange={(e) => setCategory(e.target.value as CustomerCategory)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
                   >
                     <option value="Commercial">Commercial (Hotels/Dhabas)</option>
                     <option value="Domestic">Domestic Consumer</option>
                     <option value="Industrial">Industrial Unit</option>
+                    <option value="Bulk">Bulk / Wholesale</option>
                     <option value="Walk-in">Walk-in</option>
                   </select>
                 </div>

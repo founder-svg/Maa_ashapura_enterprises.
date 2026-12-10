@@ -34,7 +34,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 }) => {
   const [phone, setPhone] = useState('');
   const [copied, setCopied] = useState(false);
-  const [shareStatus, setShareStatus] = useState<'' | 'generating' | 'shared' | 'opened'>('');
+  const [shareStatus, setShareStatus] = useState<'' | 'generating' | 'shared' | 'opened' | 'error'>('');
 
   // Close modal on Escape
   useEffect(() => {
@@ -112,7 +112,6 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
       const { blob } = generateBlobFn();
       const pdfFile = new File([blob], fileName, { type: 'application/pdf' });
 
-      // Check if browser supports Web Share API with Files (Android Chrome, iOS Safari)
       if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
         await navigator.share({
           title: fileName,
@@ -122,13 +121,21 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
         setShareStatus('shared');
         setTimeout(() => setShareStatus(''), 4000);
       } else {
-        // Desktop / Non-WebShare Fallback: Download PDF to device & launch WhatsApp
         handleDownloadAndLaunchWhatsApp();
       }
     } catch (err: any) {
-      if (err.name !== 'AbortError') {
+      if (err?.name !== 'AbortError') {
         console.warn('Direct share fallback triggered:', err);
-        handleDownloadAndLaunchWhatsApp();
+        downloadFn();
+        const targetPhone = getFormattedPhone();
+        const encodedText = encodeURIComponent(whatsappMessage);
+        const rawDigits = (phone || '').replace(/\D/g, '');
+        const isDummy = !rawDigits || /^9{8,}|^0{8,}/.test(rawDigits);
+        const whatsappUrl = targetPhone && targetPhone.length >= 10 && !isDummy
+          ? `https://api.whatsapp.com/send?phone=${targetPhone}&text=${encodedText}`
+          : `https://api.whatsapp.com/send?text=${encodedText}`;
+        const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+        setShareStatus(popup ? 'opened' : 'error');
       } else {
         setShareStatus('');
       }
@@ -139,24 +146,45 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
    * Fallback for desktop: Downloads PDF file directly and launches WhatsApp chat
    */
   const handleDownloadAndLaunchWhatsApp = () => {
-    // 1. Download PDF file directly so user has the .pdf file in Downloads
     downloadFn();
 
-    // 2. Open WhatsApp chat with pre-filled message
     const targetPhone = getFormattedPhone();
     const encodedText = encodeURIComponent(whatsappMessage);
-    const whatsappUrl = targetPhone && targetPhone.length >= 10 && !targetPhone.startsWith('9999999999')
+    const rawDigits = (phone || '').replace(/\D/g, '');
+    const isDummy = !rawDigits || /^9{8,}|^0{8,}/.test(rawDigits);
+    const whatsappUrl = targetPhone && targetPhone.length >= 10 && !isDummy
       ? `https://api.whatsapp.com/send?phone=${targetPhone}&text=${encodedText}`
       : `https://api.whatsapp.com/send?text=${encodedText}`;
 
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
-    setShareStatus('opened');
+    const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    setShareStatus(popup ? 'opened' : 'error');
   };
 
-  const handleCopyText = () => {
-    navigator.clipboard.writeText(whatsappMessage);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  const handleCopyText = async () => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(whatsappMessage);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = whatsappMessage;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      }
+    } catch {}
   };
 
   return (

@@ -34,6 +34,29 @@ class LpgPdfGenerator {
    * Compiles the text stream into a valid PDF 1.4 binary Blob.
    * Optionally embeds JPEG images (dealer emblem, vendor logo) as PDF XObjects.
    */
+  private readJpegDimensions(bytes: Uint8Array, fallbackW: number, fallbackH: number): { width: number; height: number } {
+    // Scan JPEG SOF0/SOF2 markers cleanly for exact pixel dimensions
+    let i = 2;
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) { i++; continue; }
+      const marker = bytes[i + 1];
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        const h = (bytes[i + 5] << 8) | bytes[i + 6];
+        const w = (bytes[i + 7] << 8) | bytes[i + 8];
+        if (w > 0 && h > 0) return { width: w, height: h };
+        break;
+      }
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) {
+        i += 2;
+      } else {
+        const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+        if (segLen < 2) break;
+        i += 2 + segLen;
+      }
+    }
+    return { width: fallbackW, height: fallbackH };
+  }
+
   private buildPdfBlob(
     contentStream: string,
     images: Array<{ name: string; base64: string; width: number; height: number }> = []
@@ -42,70 +65,82 @@ class LpgPdfGenerator {
     const streamBytes = encoder.encode(contentStream);
     const streamLength = streamBytes.length;
 
-    // Decode the JPEG payloads first — the PDF /Length must be the raw byte
-    // count, not the base64 character count.
-    const decoded: Array<{ name: string; base64: string; width: number; height: number; bytes: Uint8Array }> = [];
+    const decoded: Array<{ name: string; width: number; height: number; bytes: Uint8Array }> = [];
     for (const image of images) {
       if (!image?.base64) continue;
       try {
         const bin = atob(image.base64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        decoded.push({ ...image, bytes });
+        const dims = this.readJpegDimensions(bytes, image.width, image.height);
+        decoded.push({ name: image.name, width: dims.width, height: dims.height, bytes });
       } catch {
-        // Skip any image that cannot be decoded — the text PDF still renders.
+        // Skip invalid JPEG cleanly
       }
     }
 
     const firstImageObjId = 6;
     const contentObjId = firstImageObjId + decoded.length;
-    const objects: string[] = [];
-    const offsets: number[] = [];
-
-    // Catalog & Pages
-    objects.push(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
-    objects.push(`2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`);
     const xObjectDict = decoded.length
       ? ` /XObject << ${decoded.map((img, i) => `/${img.name} ${firstImageObjId + i} 0 R`).join(' ')} >>`
       : '';
-    // Page: A4 size = 595.28 x 841.89 points
-    objects.push(
-      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents ${contentObjId} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >>${xObjectDict} >> >>\nendobj\n`
-    );
-    // Fonts: Helvetica and Helvetica-Bold
-    objects.push(`4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`);
-    objects.push(`5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`);
-    // Embedded JPEGs (DCTDecode) — dealer emblem and/or vendor logo.
+
+    const chunks: Uint8Array[] = [];
+    const offsets: number[] = [0];
+    let cursor = 0;
+    const pushStr = (s: string) => {
+      const b = encoder.encode(s);
+      chunks.push(b);
+      cursor += b.length;
+    };
+    const pushBytes = (b: Uint8Array) => {
+      chunks.push(b);
+      cursor += b.length;
+    };
+
+    // Binary PDF header
+    pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
+
+    // Objects 1..5
+    const textObjs = [
+      `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+      `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
+      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents ${contentObjId} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >>${xObjectDict} >> >>\nendobj\n`,
+      `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+      `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`
+    ];
+    for (const o of textObjs) {
+      offsets.push(cursor);
+      pushStr(o);
+    }
+
+    // Embedded JPEG XObjects written as raw binary JPEG bytes (/Filter /DCTDecode)
     decoded.forEach((img, index) => {
-      objects.push(
-        `${firstImageObjId + index} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${Math.max(1, Math.round(img.width))} /Height ${Math.max(1, Math.round(img.height))} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.bytes.length} >>\nstream\n${img.base64}\nendstream\nendobj\n`
+      offsets.push(cursor);
+      pushStr(
+        `${firstImageObjId + index} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.bytes.length} >>\nstream\n`
       );
+      pushBytes(img.bytes);
+      pushStr(`\nendstream\nendobj\n`);
     });
-    // Content Stream
-    objects.push(`${contentObjId} 0 obj\n<< /Length ${streamLength} >>\nstream\n${contentStream}\nendstream\nendobj\n`);
 
-    let body = `%PDF-1.4\n%\xE2\xE3\xCF\xD3\n`;
-    offsets.push(0);
+    // Content stream object
+    offsets.push(cursor);
+    pushStr(`${contentObjId} 0 obj\n<< /Length ${streamLength} >>\nstream\n`);
+    pushBytes(streamBytes);
+    pushStr(`\nendstream\nendobj\n`);
 
-    for (let i = 0; i < objects.length; i++) {
-      offsets.push(encoder.encode(body).length);
-      body += objects[i];
+    const totalObjs = offsets.length - 1;
+    const xrefOffset = cursor;
+    let xref = `xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= totalObjs; i++) {
+      xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
     }
+    const trailer = `trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+    pushStr(xref + trailer);
 
-    const xrefOffset = encoder.encode(body).length;
-    let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-
-    for (let i = 1; i <= objects.length; i++) {
-      const padded = String(offsets[i]).padStart(10, '0');
-      xref += `${padded} 00000 n \n`;
-    }
-
-    const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-    const fullPdfText = body + xref + trailer;
-    const finalBuffer = encoder.encode(fullPdfText);
-    const sizeKB = (finalBuffer.length / 1024).toFixed(2);
-    const blob = new Blob([finalBuffer], { type: 'application/pdf' });
-
+    const blob = new Blob(chunks as BlobPart[], { type: 'application/pdf' });
+    const sizeKB = (blob.size / 1024).toFixed(2);
     return { blob, sizeKB };
   }
 
@@ -146,9 +181,9 @@ class LpgPdfGenerator {
     const borderColor = '0.75 0.80 0.88';
 
     const agencyName = agency?.name || 'MAA ASHAPURA ENTERPRISE';
-    const agencyTagline = agency?.tagline || 'Dealer For Go Gas';
+    const agencyTagline = agency?.tagline || 'Authorized Dealer For Go Gas LPG Cylinders';
     const agencyPhone = agency?.phone || '7801921514';
-    const agencyGstin = agency?.gstin || '24ABCDE1234F1Z5';
+    const agencyGstin = agency?.gstin || '24AAECM4582K1Z9';
     const agencyAddr = agency?.address || 'Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch';
 
     // Top Auspicious line
@@ -173,7 +208,7 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F1 7.5 Tf 55 758 Td (${this.escapePdfText(agencyAddr.slice(0, 75))}) Tj ET`);
 
     // Right side of Header Box
-    const isNonGstBill = invoice.type === 'Cash Memo' && Number(invoice.totalGst) === 0;
+    const isNonGstBill = invoice.type === 'Cash Memo' && (Number(invoice.totalGst) || 0) === 0;
     streamCommands.push(`BT /F2 9.5 Tf 410 788 Td (${isNonGstBill ? 'CASH MEMO (NON-GST)' : 'GST TAX INVOICE'}) Tj ET`);
     streamCommands.push(`BT /F1 8 Tf 410 773 Td (Mo: ${this.escapePdfText(agencyPhone)}) Tj ET`);
     streamCommands.push(`BT /F1 8 Tf 410 758 Td (GSTIN: ${this.escapePdfText(agencyGstin)}) Tj ET`);
@@ -229,9 +264,10 @@ class LpgPdfGenerator {
     let currentY = tableTop - 20;
     const items = Array.isArray(invoice.items) ? invoice.items : [];
 
-    // Shrink row spacing for long invoices so rows never overlap the
-    // totals box (previously clamped at y=340 regardless of item count).
-    const rowHeight = items.length <= 12 ? 22 : Math.max(9, Math.floor(260 / items.length));
+    // Reserve minimum Y=355 before Summary Box so line rows never collide with Totals/Bank boxes
+    const maxItemsToRender = Math.min(items.length, 24);
+    const visibleItems = items.slice(0, maxItemsToRender);
+    const rowHeight = visibleItems.length <= 10 ? 22 : Math.max(9, Math.floor(245 / visibleItems.length));
 
     if (items.length === 0) {
       streamCommands.push(`0 0 0 rg`);
@@ -241,7 +277,7 @@ class LpgPdfGenerator {
       currentY -= 22;
     }
 
-    items.forEach((item, index) => {
+    visibleItems.forEach((item, index) => {
       streamCommands.push(`0 0 0 rg`);
       streamCommands.push(`BT /F1 7.5 Tf 48 ${currentY} Td (${index + 1}) Tj ET`);
       streamCommands.push(`BT /F2 8 Tf 70 ${currentY} Td (${this.escapePdfText(String(item.productName || 'LPG Product').slice(0, 32))}) Tj ET`);
@@ -258,18 +294,24 @@ class LpgPdfGenerator {
 
       currentY -= rowHeight;
     });
+    if (items.length > maxItemsToRender) {
+      streamCommands.push(`0.40 0.45 0.55 rg`);
+      streamCommands.push(`BT /F1 7 Tf 70 ${currentY} Td (... +${items.length - maxItemsToRender} additional item(s) included in Grand Total) Tj ET`);
+      currentY -= 12;
+    }
 
     // Notes & Bank Details Block (Left)
-    const summaryBoxY = Math.max(currentY - 15, 340);
+    const summaryBoxY = Math.min(Math.max(currentY - 15, 290), 355);
     
-    // Left Box: Bank & Terms Details (optional per bill)
+    // Left Box: Bank & Terms Details (never mix custom bank details with agency default UPI)
     const showBank = invoice.showBankDetails !== false;
+    const hasCustomBank = Boolean(invoice.bankDetails && invoice.bankDetails.accountNo);
     const bank = {
-      accountName: invoice.bankDetails?.accountName || agencyName,
-      bankName: invoice.bankDetails?.bankName || agency?.bankName || 'HDFC Bank Ltd., Anjar Branch',
-      accountNo: invoice.bankDetails?.accountNo || agency?.bankAccountNo || '50200084920145',
-      ifsc: invoice.bankDetails?.ifsc || agency?.bankIfsc || 'HDFC0001842',
-      upiId: invoice.bankDetails?.upiId || agency?.upiId || '7801921514@okbizaxis',
+      accountName: (hasCustomBank ? invoice.bankDetails?.accountName : agencyName) || agencyName,
+      bankName: (hasCustomBank ? invoice.bankDetails?.bankName : agency?.bankName) || 'HDFC Bank Ltd., Anjar Branch',
+      accountNo: (hasCustomBank ? invoice.bankDetails?.accountNo : agency?.bankAccountNo) || '50200084920145',
+      ifsc: (hasCustomBank ? invoice.bankDetails?.ifsc : agency?.bankIfsc) || 'HDFC0001842',
+      upiId: hasCustomBank ? (invoice.bankDetails?.upiId || '') : (agency?.upiId || '7801921514@okbizaxis'),
     };
 
     streamCommands.push(`${lightBg} rg`);
@@ -283,7 +325,9 @@ class LpgPdfGenerator {
       streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 34} Td (Bank: ${this.escapePdfText(bank.bankName)}) Tj ET`);
       streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 48} Td (A/C Name: ${this.escapePdfText(bank.accountName)}) Tj ET`);
       streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 62} Td (A/C No: ${this.escapePdfText(bank.accountNo)} | IFSC: ${this.escapePdfText(bank.ifsc)}) Tj ET`);
-      streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 76} Td (UPI Payment ID: ${this.escapePdfText(bank.upiId)}) Tj ET`);
+      if (bank.upiId) {
+        streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 76} Td (UPI Payment ID: ${this.escapePdfText(bank.upiId)}) Tj ET`);
+      }
     } else {
       streamCommands.push(`BT /F2 8 Tf 48 ${summaryBoxY - 18} Td (PAYMENT NOTE:) Tj ET`);
       streamCommands.push(`BT /F1 7.5 Tf 48 ${summaryBoxY - 36} Td (Bank details not shown on this bill as per billing selection.) Tj ET`);
@@ -303,22 +347,26 @@ class LpgPdfGenerator {
     streamCommands.push(`320 ${summaryBoxY - 155} 235 155 re S`);
 
     streamCommands.push(`0 0 0 rg`);
-    streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 16} Td (Taxable Value:) Tj ET`);
+    streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 16} Td (${isNonGstBill ? 'Bill Subtotal (Non-GST):' : 'Taxable Value:'}) Tj ET`);
     streamCommands.push(`BT /F2 8.5 Tf 490 ${summaryBoxY - 16} Td (Rs. ${this.amt(invoice.taxableTotal)}) Tj ET`);
 
-    if (!invoice.isInterState) {
-      streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 32} Td (Central GST (CGST):) Tj ET`);
-      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${this.amt(invoice.cgstTotal)}) Tj ET`);
+    if (!isNonGstBill) {
+      if (!invoice.isInterState) {
+        streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 32} Td (Central GST (CGST):) Tj ET`);
+        streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${this.amt(invoice.cgstTotal)}) Tj ET`);
 
-      streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 48} Td (State GST (SGST):) Tj ET`);
-      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 48} Td (Rs. ${this.amt(invoice.sgstTotal)}) Tj ET`);
+        streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 48} Td (State GST (SGST):) Tj ET`);
+        streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 48} Td (Rs. ${this.amt(invoice.sgstTotal)}) Tj ET`);
+      } else {
+        streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 32} Td (Integrated GST (IGST):) Tj ET`);
+        streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${this.amt(invoice.igstTotal)}) Tj ET`);
+      }
+
+      streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 64} Td (Total GST Tax:) Tj ET`);
+      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 64} Td (Rs. ${this.amt(invoice.totalGst)}) Tj ET`);
     } else {
-      streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 32} Td (Integrated GST (IGST):) Tj ET`);
-      streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 32} Td (Rs. ${this.amt(invoice.igstTotal)}) Tj ET`);
+      streamCommands.push(`BT /F1 7.5 Tf 328 ${summaryBoxY - 34} Td (Non-GST Cash Memo - No GST Charged) Tj ET`);
     }
-
-    streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 64} Td (Total GST Tax:) Tj ET`);
-    streamCommands.push(`BT /F1 8 Tf 490 ${summaryBoxY - 64} Td (Rs. ${this.amt(invoice.totalGst)}) Tj ET`);
 
     const roundOffAmount = Number(invoice.roundOff) || 0;
     if (roundOffAmount !== 0) {
@@ -453,8 +501,11 @@ class LpgPdfGenerator {
 
     let currentY = tableTop - 18;
     const custInvoices = invoices.filter(i => i.customerId === customer.id);
+    const maxStatementRows = 26;
+    const shownInvoices = custInvoices.slice(0, maxStatementRows);
+    const stmtRowStep = shownInvoices.length <= 18 ? 20 : Math.max(12, Math.floor(470 / shownInvoices.length));
 
-    custInvoices.forEach((inv) => {
+    shownInvoices.forEach((inv) => {
       streamCommands.push(`0 0 0 rg`);
       streamCommands.push(`BT /F1 7.5 Tf 45 ${currentY} Td (${inv.date}) Tj ET`);
       streamCommands.push(`BT /F2 7.5 Tf 110 ${currentY} Td (${this.escapePdfText(inv.invoiceNumber)}) Tj ET`);
@@ -466,11 +517,16 @@ class LpgPdfGenerator {
       streamCommands.push(`0.85 0.87 0.90 RG 0.5 w`);
       streamCommands.push(`40 ${currentY - 5} m 555 ${currentY - 5} l S`);
 
-      currentY -= 20;
+      currentY -= stmtRowStep;
     });
+    if (custInvoices.length > maxStatementRows) {
+      streamCommands.push(`0.40 0.45 0.55 rg`);
+      streamCommands.push(`BT /F1 7.5 Tf 45 ${currentY} Td (Showing latest ${maxStatementRows} of ${custInvoices.length} invoices; totals above reflect full ledger.) Tj ET`);
+      currentY -= 14;
+    }
 
-    // WixFox vendor branding + conversion pitch strip (kept above the footer)
-    const stripTop = Math.max(currentY - 8, 100);
+    // WixFox vendor branding + conversion pitch strip (kept cleanly above bottom footer)
+    const stripTop = Math.min(Math.max(currentY - 8, 125), 210);
     const stripHeight = 58;
     const stripY = stripTop - stripHeight;
     streamCommands.push(`0.965 0.975 0.995 rg`);

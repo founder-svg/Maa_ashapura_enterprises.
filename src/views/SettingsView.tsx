@@ -49,9 +49,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
       return;
     }
     try {
-      const remaining = await authService.deleteUserAccount(email);
+      const { remaining, cloudDeleted, cloudError } = await authService.deleteUserAccount(email);
       setStaffUsers(remaining);
-      setStaffStatus(`Revoked access for ${email} across local & Supabase devices.`);
+      setStaffStatus(
+        cloudDeleted
+          ? `Revoked access for ${email} across local & Supabase devices.`
+          : `Revoked ${email} locally, but Supabase cloud revoke failed (${cloudError || 'check connection'}). Other online devices may still allow login until synced.`
+      );
     } catch (err: any) {
       setStaffStatus(err?.message || 'Could not revoke account.');
     }

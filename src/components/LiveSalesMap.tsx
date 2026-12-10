@@ -13,14 +13,23 @@ interface LiveSalesMapProps {
 const GODOWN_COORDS: [number, number] = [23.1182, 70.0391];
 
 function hasValidCoords(lat: unknown, lng: unknown): boolean {
-  return Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
-    && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180;
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  return Number.isFinite(nLat) && Number.isFinite(nLng)
+    && !(nLat === 0 && nLng === 0)
+    && Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180;
 }
 
 /** Minutes since the agent's last ping (null if unparseable). >15m = treat as offline/stale. */
 export function agentStalenessMinutes(lastUpdatedAt?: string): number | null {
   if (!lastUpdatedAt) return null;
-  const t = Date.parse(String(lastUpdatedAt).replace(' ', 'T'));
+  let iso = String(lastUpdatedAt).trim().replace(' ', 'T');
+  // Timestamps formatted via .toISOString().slice(0, 16/19) omit 'Z'; parse naive ISO strings as UTC
+  // so IST (+05:30) and other non-UTC browsers do not misread fresh pings as 330m stale.
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(iso)) {
+    iso += iso.length === 16 ? ':00Z' : 'Z';
+  }
+  const t = Date.parse(iso);
   if (Number.isNaN(t)) return null;
   return Math.max(0, Math.round((Date.now() - t) / 60000));
 }
@@ -73,7 +82,22 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
     mapRef.current = map;
     layerGroupRef.current = group;
 
+    // Ensure tiles re-measure when tabs, flex containers, or viewports resize
+    const invalidate = () => {
+      try { map.invalidateSize({ animate: false }); } catch {}
+    };
+    const tId = window.setTimeout(invalidate, 150);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      ro = new ResizeObserver(invalidate);
+      ro.observe(containerRef.current);
+    }
+    window.addEventListener('resize', invalidate);
+
     return () => {
+      window.clearTimeout(tId);
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', invalidate);
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;
@@ -163,12 +187,17 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
     });
   }, [salesTeam, salesVisits]);
 
-  // Smoothly pan to focused salesman or visit
+  // Smoothly pan ONLY when the focused target changes (avoid stealing user pan/zoom or Fit All Pins on every ping)
+  const lastFocusKeyRef = useRef<string>('');
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusPoint || !hasValidCoords(focusPoint.lat, focusPoint.lng)) return;
-    map.flyTo([focusPoint.lat, focusPoint.lng], 13, { duration: 0.7 });
-  }, [focusPoint.lat, focusPoint.lng]);
+    const focusName = (focusPoint.label || '').split('—')[0].split('(')[0].trim();
+    const key = `${focusName}`;
+    if (lastFocusKeyRef.current === key) return;
+    lastFocusKeyRef.current = key;
+    map.flyTo([Number(focusPoint.lat), Number(focusPoint.lng)], Math.max(map.getZoom(), 13), { duration: 0.7 });
+  }, [focusPoint.lat, focusPoint.lng, focusPoint.label]);
 
   const handleFitAllPins = () => {
     const map = mapRef.current;

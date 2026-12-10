@@ -132,14 +132,33 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
   const [aStatus, setAStatus] = useState<SalesAgentLocation['status']>('Live Tracking');
   const [aDevice, setADevice] = useState('Android Sales APK');
 
+  const safeNum = (val: unknown, fallback = 0): number => {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  };
+
+  // Keep selected/beacon agent IDs aligned when salesTeam loads asynchronously from cloud
+  useEffect(() => {
+    if (matchedSalesman?.id) {
+      setBeaconAgentId(matchedSalesman.id);
+      if (!selectedAgentId) setSelectedAgentId(matchedSalesman.id);
+      return;
+    }
+    if (salesTeam.length > 0) {
+      if (!salesTeam.some(a => a.id === selectedAgentId)) setSelectedAgentId(salesTeam[0].id);
+      if (!salesTeam.some(a => a.id === beaconAgentId)) setBeaconAgentId(salesTeam[0].id);
+    }
+  }, [salesTeam, matchedSalesman?.id]);
+
   const selectedAgent = salesTeam.find(a => a.id === selectedAgentId) || salesTeam[0];
   const activeMapPoint = mapFocus || (selectedAgent
-    ? { lat: selectedAgent.latitude, lng: selectedAgent.longitude, label: `${selectedAgent.name} — ${selectedAgent.areaName}` }
+    ? { lat: safeNum(selectedAgent.latitude, 23.1182), lng: safeNum(selectedAgent.longitude, 70.0391), label: `${selectedAgent.name} — ${selectedAgent.areaName}` }
     : { lat: 23.1182, lng: 70.0391, label: 'Maa Ashapura Enterprise (Karmdhara Godown)' });
 
   // Subscribe to Supabase Realtime updates + auto-flush Offline GPS queue when back online.
   // Realtime events trigger a LIGHTWEIGHT GPS pull (sales_team + sales_visits only);
   // a 10s interval repeats it as a fallback if the realtime channel/publication is down.
+  const lastBeaconCloudPushRef = useRef<number>(0);
   useEffect(() => {
     const unsubRealtime = supabaseRestService.subscribeToSalesGps(() => {
       void pullGpsRef.current().catch(() => {});
@@ -154,13 +173,37 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       const queued = loadOfflineGpsQueue();
       if (queued.length === 0) return;
       const latest = queued[0];
+      const target = salesTeam.find(a => a.id === latest.agentId) || salesTeam[0];
+      const area = `Synced Offline Ping (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`;
+      if (target) {
+        const res = await supabaseRestService.pushSalesLocationRow({
+          ...target,
+          latitude: latest.latitude,
+          longitude: latest.longitude,
+          accuracyMeters: latest.accuracyMeters,
+          areaName: area,
+          status: 'Live Tracking',
+          lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+        }).catch(() => ({ ok: false }));
+        if (getSupabaseConfig().configured && !res.ok) return;
+      }
       updateSalesAgentLocation(latest.agentId, {
         latitude: latest.latitude,
         longitude: latest.longitude,
         accuracyMeters: latest.accuracyMeters,
-        areaName: `Synced Offline Ping (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`,
+        areaName: area,
         status: 'Live Tracking'
       });
+      for (const ping of [...queued].reverse()) {
+        await supabaseRestService.pushSalesPing({
+          salesAgentId: ping.agentId,
+          salesmanName: target?.name || '',
+          latitude: ping.latitude,
+          longitude: ping.longitude,
+          accuracyMeters: ping.accuracyMeters,
+          areaName: `Highway Ping (${ping.latitude.toFixed(4)}, ${ping.longitude.toFixed(4)})`
+        }).catch(() => {});
+      }
       clearOfflineGpsQueue();
       setOfflineQueueCount(0);
       setBannerMsg(`Back online! Synced ${queued.length} offline GPS coordinate ping(s) to cloud.`);
@@ -172,7 +215,9 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       unsubRealtime();
       window.removeEventListener('online', handleOnlineFlush);
       if (stopBeaconRef.current) {
-        stopBeaconRef.current().catch(() => {});
+        const fn = stopBeaconRef.current;
+        stopBeaconRef.current = null;
+        fn().catch(() => {});
       }
     };
   }, []);
@@ -211,36 +256,59 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
             });
             setOfflineQueueCount(nextQueue.length);
           } else {
-            updateSalesAgentLocation(targetAgent.id, {
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-              accuracyMeters: pos.accuracyMeters,
-              areaName: areaLabel,
-              status: 'Live Tracking'
-            });
-            supabaseRestService.pushSalesLocationRow({
-              ...targetAgent,
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-              accuracyMeters: pos.accuracyMeters,
-              areaName: areaLabel,
-              status: 'Live Tracking',
-              lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
-            }).catch(() => {});
-            supabaseRestService.pushSalesPing({
-              salesAgentId: targetAgent.id, salesmanName: targetAgent.name,
-              latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
-              areaName: areaLabel
-            }).catch(() => {});
+            const nowMs = Date.now();
+            const due = nowMs - lastBeaconCloudPushRef.current >= 15000;
+            if (due) {
+              lastBeaconCloudPushRef.current = nowMs;
+              updateSalesAgentLocation(targetAgent.id, {
+                latitude: pos.latitude,
+                longitude: pos.longitude,
+                accuracyMeters: pos.accuracyMeters,
+                areaName: areaLabel,
+                status: 'Live Tracking'
+              });
+              supabaseRestService.pushSalesLocationRow({
+                ...targetAgent,
+                latitude: pos.latitude,
+                longitude: pos.longitude,
+                accuracyMeters: pos.accuracyMeters,
+                areaName: areaLabel,
+                status: 'Live Tracking',
+                lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+              }).catch(() => {});
+              supabaseRestService.pushSalesPing({
+                salesAgentId: targetAgent.id, salesmanName: targetAgent.name,
+                latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
+                areaName: areaLabel
+              }).catch(() => {});
+            } else {
+              updateSalesAgentLocation(targetAgent.id, {
+                latitude: pos.latitude,
+                longitude: pos.longitude,
+                accuracyMeters: pos.accuracyMeters,
+                areaName: areaLabel,
+                status: 'Live Tracking'
+              }, { syncCloud: false });
+            }
           }
           setMapFocus({ lat: pos.latitude, lng: pos.longitude, label: `${targetAgent.name} (LIVE ±${pos.accuracyMeters}m)` });
         },
         (errMsg) => {
+          if (stopBeaconRef.current) {
+            const fn = stopBeaconRef.current;
+            stopBeaconRef.current = null;
+            fn().catch(() => {});
+          }
           setBannerMsg(`GPS Notice: ${errMsg}`);
           setIsBeaconActive(false);
         }
       );
     } catch (err: any) {
+      if (stopBeaconRef.current) {
+        const fn = stopBeaconRef.current;
+        stopBeaconRef.current = null;
+        fn().catch(() => {});
+      }
       setBannerMsg(err?.message || 'Unable to start GPS service.');
       setIsBeaconActive(false);
     }
@@ -249,11 +317,12 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
   const handleSinglePing = async (agent: SalesAgentLocation) => {
     try {
       const pos = await nativeGpsService.getCurrentPosition();
+      const areaLabel = `GPS Pin (${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)})`;
       updateSalesAgentLocation(agent.id, {
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracyMeters: pos.accuracyMeters,
-        areaName: `GPS Pin (${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)})`,
+        areaName: areaLabel,
         status: 'Live Tracking'
       });
       supabaseRestService.pushSalesLocationRow({
@@ -261,9 +330,17 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracyMeters: pos.accuracyMeters,
-        areaName: `GPS Pin (${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)})`,
+        areaName: areaLabel,
         status: 'Live Tracking',
         lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+      }).catch(() => {});
+      supabaseRestService.pushSalesPing({
+        salesAgentId: agent.id,
+        salesmanName: agent.name,
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyMeters: pos.accuracyMeters,
+        areaName: areaLabel
       }).catch(() => {});
       setSelectedAgentId(agent.id);
       setMapFocus(null); // follow this agent live from store coords
@@ -692,26 +769,30 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                     >
                       <LocateFixed className="w-3.5 h-3.5" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditAgentModal(agent)}
-                      className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-100 cursor-pointer"
-                      title="Edit Salesman Details"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm(`Remove salesman "${agent.name}" from GPS tracking?`)) {
-                          deleteSalesAgent(agent.id);
-                        }
-                      }}
-                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 cursor-pointer"
-                      title="Remove Salesman"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {!isSalesmanLocked && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditAgentModal(agent)}
+                          className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-100 cursor-pointer"
+                          title="Edit Salesman Details"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Remove salesman "${agent.name}" from GPS tracking?`)) {
+                              deleteSalesAgent(agent.id);
+                            }
+                          }}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 cursor-pointer"
+                          title="Remove Salesman"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -722,7 +803,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                   </p>
                   <div className="flex flex-wrap items-center justify-between text-[10px] text-slate-500">
                     <span className="font-mono">
-                      GPS: {agent.latitude.toFixed(4)}, {agent.longitude.toFixed(4)} (±{agent.accuracyMeters || 15}m)
+                      GPS: {safeNum(agent.latitude, 23.1182).toFixed(4)}, {safeNum(agent.longitude, 70.0391).toFixed(4)} (±{agent.accuracyMeters || 15}m)
                     </span>
                     <span>Updated: {agent.lastUpdatedAt}</span>
                   </div>
@@ -789,7 +870,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
               }}
             />
             <div className="pointer-events-none absolute bottom-3 left-3 z-20 bg-slate-900/85 text-white px-3 py-1.5 rounded-xl text-[11px] font-mono backdrop-blur-xs shadow-lg">
-              LAT {activeMapPoint.lat.toFixed(5)} • LNG {activeMapPoint.lng.toFixed(5)}
+              LAT {safeNum(activeMapPoint.lat, 23.1182).toFixed(5)} • LNG {safeNum(activeMapPoint.lng, 70.0391).toFixed(5)}
             </div>
           </div>
         </div>
@@ -1083,7 +1164,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                 <div>
                   <p className="font-bold text-blue-950">Current GPS Area: {previewAgent.areaName}</p>
                   <p className="font-mono text-[11px] text-slate-600">
-                    LAT {previewAgent.latitude.toFixed(5)} • LNG {previewAgent.longitude.toFixed(5)} • Last Ping: {previewAgent.lastUpdatedAt}
+                    LAT {safeNum(previewAgent.latitude, 23.1182).toFixed(5)} • LNG {safeNum(previewAgent.longitude, 70.0391).toFixed(5)} • Last Ping: {previewAgent.lastUpdatedAt}
                   </p>
                 </div>
                 <a
@@ -1377,7 +1458,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       {/* Add / Edit Salesman Modal */}
       {showAgentModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={handleSaveAgent} className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl text-xs">
+          <form onSubmit={handleSaveAgent} className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl text-xs">
             <div className="bg-[#061A48] text-white px-5 py-4 flex items-center justify-between">
               <h3 className="font-black text-sm">
                 {editingAgent ? `Edit Salesman: ${editingAgent.name}` : 'Add Field Salesman'}

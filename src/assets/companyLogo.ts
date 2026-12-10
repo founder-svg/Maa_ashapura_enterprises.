@@ -1,4 +1,4 @@
-﻿// AUTO-GENERATED company logo for PDF branding (converted from logo-cylinders.png).
+// AUTO-GENERATED company logo for PDF branding (converted from logo-cylinders.png).
 // Paper-friendly square emblem. To use a different logo, set agency.logoDataUrl
 // in Settings (a data:image/jpeg;base64,... string) and it overrides this default.
 export const COMPANY_LOGO_JPEG_DATA_URL =

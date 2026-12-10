@@ -147,8 +147,9 @@ function movementStockEffect(m: InventoryMovement): Partial<Record<StockBucketKe
   }
   switch (m.type) {
     case 'Sales Dispatch':
-    case 'Refill Sent':
       return { [bucket]: -qty };
+    case 'Refill Sent':
+      return m.statusType === 'In-Transit' ? { stockInTransit: qty } : { [bucket]: -qty };
     case 'Empty Return':
     case 'Purchase Receipt':
     case 'Defective Tagged':
@@ -356,11 +357,28 @@ export function useLPGStore() {
     const current = readSavedBankAccounts();
     const existing = current.find(b => bankKey(b) === bankKey(clean));
     if (existing) {
-      if (opts?.makeDefault && !existing.isDefault) {
-        persistSavedBanks(current.map(b => ({ ...b, isDefault: b.id === existing.id })), `Set default bank account ${existing.label}`);
-        return { ...existing, isDefault: true };
+      const updatedExisting: SavedBankAccount = {
+        ...existing,
+        accountName: clean.accountName || existing.accountName,
+        bankName: clean.bankName || existing.bankName,
+        upiId: clean.upiId ?? existing.upiId,
+        label: (opts?.label || '').trim() || existing.label,
+        isDefault: opts?.makeDefault ? true : existing.isDefault
+      };
+      const changed =
+        updatedExisting.accountName !== existing.accountName ||
+        updatedExisting.bankName !== existing.bankName ||
+        updatedExisting.upiId !== existing.upiId ||
+        updatedExisting.label !== existing.label ||
+        updatedExisting.isDefault !== existing.isDefault;
+      if (changed) {
+        const nextList = current.map(b => {
+          if (b.id === existing.id) return updatedExisting;
+          return updatedExisting.isDefault ? { ...b, isDefault: false } : b;
+        });
+        persistSavedBanks(nextList, `Update bank account ${updatedExisting.label}`);
       }
-      return existing;
+      return updatedExisting;
     }
     const account: SavedBankAccount = {
       ...clean,
@@ -530,7 +548,7 @@ export function useLPGStore() {
     }
 
     // 4. Auto-archive <10 KB Invoice Vector PDF into Cloud Drive & GitHub `archive/invoices/`
-    driveService.archiveInvoicePdfRecord(newInv).then(driveRec => {
+    driveService.archiveInvoicePdfRecord(newInv, agency).then(driveRec => {
       if (driveRec) {
         setDriveFiles(prev => {
           const next = [driveRec, ...prev];
@@ -555,10 +573,10 @@ export function useLPGStore() {
         (b.customerId === newInv.customerId ||
           (digits(b.customerPhone) && digits(b.customerPhone) === digits(newInv.customerPhone)))
       );
-      if (candidate && candidate.status !== 'Cancelled' && candidate.status !== 'Delivered' && !candidate.convertedToInvoiceId) {
+      if (candidate && candidate.status !== 'Cancelled' && !candidate.convertedToInvoiceId) {
         const confirmed: Booking = {
           ...candidate,
-          status: 'Confirmed',
+          status: candidate.status === 'Delivered' ? 'Delivered' : 'Confirmed',
           convertedToInvoiceId: newInv.id,
           notes: candidate.notes
             ? `${candidate.notes} | Billed ${newInv.invoiceNumber} — order confirmed`
@@ -670,29 +688,31 @@ export function useLPGStore() {
     });
     recordAudit('Customers', 'CUSTOMER_ADDED', customer.name, `Registered ${customer.category} customer`);
 
-    // Also archive a customer record into Drive memory (system + cloud/drive)
-    const driveRecord: DriveFileRecord = {
-      id: `df-cust-${Date.now()}`,
-      title: `Customer Master - ${customer.name}`,
-      file_name: `Customer_${customer.code || customer.id}_${customer.name.replace(/[^a-zA-Z0-9_-]+/g, '_')}.json`,
-      folder_category: 'Customer Records',
-      drive_id: 'drive_a',
-      drive_provider: githubDbService.isWriteEnabled() ? 'github_drive' : 'local_drive',
-      file_size_kb: 2,
-      uploaded_by: agency.proprietor || 'CRM Operator',
-      uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
-      is_deleted: false,
-      entity_type: 'customer',
-      entity_id: customer.id,
-      web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/database/data'
-    };
-    // Save to drive index (and sync drive_files to cloud/GitHub DB)
-    setDriveFiles(prev => {
-      const next = [driveRecord, ...prev];
-      saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
-      apiClient.syncCollection('drive_files', next, `Add drive document ${driveRecord.file_name}`).catch(() => {});
-      return next;
-    });
+    // Archive customer record into Drive A->B->C->D cascade (respects full-drive locks)
+    const hierarchy = driveService.getChainHierarchy(driveFiles);
+    if (!hierarchy.allDrivesFull && hierarchy.primaryDriveId) {
+      const driveRecord: DriveFileRecord = {
+        id: `df-cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: `Customer Master - ${customer.name}`,
+        file_name: `Customer_${customer.code || customer.id}_${customer.name.replace(/[^a-zA-Z0-9_-]+/g, '_')}.json`,
+        folder_category: 'Customer Records',
+        drive_id: hierarchy.primaryDriveId,
+        drive_provider: githubDbService.isWriteEnabled() ? 'github_drive' : 'local_drive',
+        file_size_kb: 2,
+        uploaded_by: agency.proprietor || 'CRM Operator',
+        uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
+        is_deleted: false,
+        entity_type: 'customer',
+        entity_id: customer.id,
+        web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/database/data'
+      };
+      setDriveFiles(prev => {
+        const next = [driveRecord, ...prev];
+        saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
+        apiClient.syncCollection('drive_files', next, `Add drive document ${driveRecord.file_name}`).catch(() => {});
+        return next;
+      });
+    }
   };
 
   const updateCustomer = (updated: Customer) => {
@@ -937,34 +957,49 @@ export function useLPGStore() {
     });
   };
 
-  /** Manual stock entry (Inventory → New Entry): records the movement + applies its stock effect. */
+  /** Manual stock entry (Inventory -> New Entry): records actual clamped movement + applies stock effect. */
   const addMovement = (movement: InventoryMovement) => {
+    const rawEffect = movementStockEffect(movement);
+    const prod = products.find(p => p.id === movement.productId);
+    const bucket = bucketKeyFor(movement.statusType);
+    const rawDelta = rawEffect[bucket] || 0;
+    let clampedMovement = movement;
+    if (prod && rawDelta < 0) {
+      const currentVal = Number(prod[bucket]) || 0;
+      const actualDelta = -Math.min(currentVal, Math.abs(rawDelta));
+      clampedMovement = {
+        ...movement,
+        quantity: Math.abs(actualDelta),
+        ...(typeof movement.stockDelta === 'number' ? { stockDelta: actualDelta } : {})
+      };
+    }
     setMovements(prev => {
-      const next = [movement, ...prev];
+      const next = [clampedMovement, ...prev];
       saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
-      apiClient.syncCollection('movements', next, `Stock entry ${movement.type} ${movement.productName}`).catch(() => {});
+      apiClient.syncCollection('movements', next, `Stock entry ${clampedMovement.type} ${clampedMovement.productName}`).catch(() => {});
       return next;
     });
-    applyMovementEffect(movement.productId, movementStockEffect(movement), `Stock entry effect for ${movement.productName}`);
-    recordAudit('Inventory', 'STOCK_ENTRY', movement.productName, `${movement.type} · ${movement.quantity} Nos ${movement.statusType}`);
+    applyMovementEffect(clampedMovement.productId, movementStockEffect(clampedMovement), `Stock entry effect for ${clampedMovement.productName}`);
+    recordAudit('Inventory', 'STOCK_ENTRY', clampedMovement.productName, `${clampedMovement.type} · ${clampedMovement.quantity} Nos ${clampedMovement.statusType}`);
   };
 
   /**
    * Edit a ledger movement (quantity / bottle type / type / locations / remarks).
-   * Stock is reconciled by reversing the OLD movement's effect and applying
-   * the NEW one, so Filled↔Empty flips and quantity fixes stay consistent.
+   * Preserves legacy un-reconcilable Adjustment rows when quantity/bucket are unchanged
+   * so remark edits never conjure phantom stock.
    */
   const updateMovement = (input: InventoryMovement) => {
     const old = movements.find(m => m.id === input.id);
     if (!old) return;
-    // Normalise the signed delta for Adjustment rows: rescale to the edited
-    // quantity (sign preserved); drop it when the type changed away from
-    // Adjustment (type-derived direction then applies); default to +qty when
-    // a row is edited INTO an Adjustment.
     const updated: InventoryMovement = { ...input };
+    const isLegacyAdjustment = old.type === 'Adjustment' && typeof old.stockDelta !== 'number';
     if (updated.type === 'Adjustment') {
-      const sign = typeof updated.stockDelta === 'number' && updated.stockDelta < 0 ? -1 : 1;
-      updated.stockDelta = sign * Math.abs(Number(updated.quantity) || 0);
+      if (isLegacyAdjustment && updated.quantity === old.quantity && updated.statusType === old.statusType) {
+        updated.stockDelta = undefined;
+      } else {
+        const sign = typeof updated.stockDelta === 'number' && updated.stockDelta < 0 ? -1 : 1;
+        updated.stockDelta = sign * Math.abs(Number(updated.quantity) || 0);
+      }
     } else {
       updated.stockDelta = undefined;
     }
@@ -1013,12 +1048,23 @@ export function useLPGStore() {
   const isAutoBillingReceipt = (r: PaymentReceipt) => r.referenceNo === 'Direct Billing';
 
   const reconcileReceiptCustomerBalance = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
+    const wasAuto = Boolean(oldRec && isAutoBillingReceipt(oldRec));
+    const nowAuto = Boolean(newRec && isAutoBillingReceipt(newRec));
+    if (wasAuto && !newRec) return;
     setCustomers(prev => {
       const next = prev.map(c => {
         let balance = Number(c.outstandingBalance) || 0;
         let changed = false;
-        if (oldRec && !isAutoBillingReceipt(oldRec) && c.id === oldRec.customerId) { balance = balance + (Number(oldRec.amount) || 0); changed = true; }
-        if (newRec && !isAutoBillingReceipt(newRec) && c.id === newRec.customerId) { balance = Math.max(0, balance - (Number(newRec.amount) || 0)); changed = true; }
+        if (wasAuto && newRec && !nowAuto) {
+          const delta = (Number(newRec.amount) || 0) - (Number(oldRec?.amount) || 0);
+          if (delta !== 0 && c.id === newRec.customerId) {
+            balance = Math.max(0, balance - delta);
+            changed = true;
+          }
+        } else {
+          if (oldRec && !wasAuto && c.id === oldRec.customerId) { balance = balance + (Number(oldRec.amount) || 0); changed = true; }
+          if (newRec && !nowAuto && c.id === newRec.customerId) { balance = Math.max(0, balance - (Number(newRec.amount) || 0)); changed = true; }
+        }
         return changed ? { ...c, outstandingBalance: balance } : c;
       });
       saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
@@ -1031,8 +1077,12 @@ export function useLPGStore() {
     const matchId = newRec?.invoiceId || oldRec?.invoiceId;
     const matchNumber = newRec?.invoiceNumber || oldRec?.invoiceNumber;
     if (!matchId && !matchNumber) return;
-    const delta = ((newRec && !isAutoBillingReceipt(newRec)) ? (Number(newRec.amount) || 0) : 0)
-      - ((oldRec && !isAutoBillingReceipt(oldRec)) ? (Number(oldRec.amount) || 0) : 0);
+    const wasAuto = Boolean(oldRec && isAutoBillingReceipt(oldRec));
+    const nowAuto = Boolean(newRec && isAutoBillingReceipt(newRec));
+    if (wasAuto && !newRec) return;
+    const delta = (wasAuto && newRec && !nowAuto)
+      ? (Number(newRec.amount) || 0) - (Number(oldRec?.amount) || 0)
+      : ((newRec && !nowAuto ? (Number(newRec.amount) || 0) : 0) - (oldRec && !wasAuto ? (Number(oldRec.amount) || 0) : 0));
     if (!delta) return;
     setInvoices(prev => {
       const next = prev.map(inv => {
@@ -1133,7 +1183,12 @@ export function useLPGStore() {
   };
 
   const adjustStock = (productId: string, deltaFilled: number, deltaEmpty: number, deltaDamaged: number, remarks: string) => {
-    let prodName = '';
+    const prod = products.find(p => p.id === productId);
+    const actualFilled = prod ? Math.max(0, prod.stockFilled + deltaFilled) - prod.stockFilled : deltaFilled;
+    const actualEmpty = prod ? Math.max(0, prod.stockEmpty + deltaEmpty) - prod.stockEmpty : deltaEmpty;
+    const actualDamaged = prod ? Math.max(0, prod.stockDamaged + deltaDamaged) - prod.stockDamaged : deltaDamaged;
+
+    let prodName = prod?.name || '';
     setProducts(prev => {
       const next = prev.map(p => {
         if (p.id === productId) {
@@ -1152,15 +1207,11 @@ export function useLPGStore() {
       return next;
     });
 
-    const prod = products.find(p => p.id === productId);
     if (prod) {
-      // One ledger row PER adjusted bucket, each carrying its signed stockDelta
-      // (previously a single row recorded only the first non-zero delta, so
-      // multi-bucket audits were not reconstructable from the ledger).
       const bucketDeltas: Array<{ delta: number; statusType: InventoryMovement['statusType'] }> = [
-        { delta: deltaFilled, statusType: 'Filled' as const },
-        { delta: deltaEmpty, statusType: 'Empty' as const },
-        { delta: deltaDamaged, statusType: 'Damaged' as const }
+        { delta: actualFilled, statusType: 'Filled' as const },
+        { delta: actualEmpty, statusType: 'Empty' as const },
+        { delta: actualDamaged, statusType: 'Damaged' as const }
       ].filter(b => b.delta !== 0);
       if (bucketDeltas.length > 0) {
         const stamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -1190,13 +1241,10 @@ export function useLPGStore() {
   };
 
   const addBooking = (b: Booking) => {
-    // Phase-1: salesman walk-in / Sales-App bookings must ALSO be registered
-    // in the Boss CRM Customer Management module. Auto-register the party as a
-    // customer when no real customer is linked (walk-in / Sales App source).
     let bookingToStore = b;
     if (
       (b.source === 'Sales App' || b.source === 'Walk-in') &&
-      (b.customerId || '').startsWith('walkin-')
+      ((b.customerId || '').startsWith('walkin-') || (b.customerId || '').startsWith('cust-walkin-'))
     ) {
       const nameKey = (b.customerName || '').trim().toLowerCase();
       const existing = customers.find((c) => (c.name || '').trim().toLowerCase() === nameKey);
@@ -1309,6 +1357,10 @@ export function useLPGStore() {
   };
 
   const completeDelivery = (deliveryId: string, emptyCollected: number, paymentCollected: number) => {
+    const target = deliveries.find(d => d.id === deliveryId);
+    const safeEmpty = Math.max(0, Number(emptyCollected) || 0);
+    const safePayment = Math.max(0, Number(paymentCollected) || 0);
+
     setDeliveries(prev => {
       const next = prev.map(d =>
         d.id === deliveryId
@@ -1316,8 +1368,8 @@ export function useLPGStore() {
               ...d,
               status: 'Delivered' as const,
               filledDelivered: d.quantity,
-              emptyCollected,
-              paymentCollected,
+              emptyCollected: safeEmpty,
+              paymentCollected: safePayment,
               deliveredAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             }
           : d
@@ -1326,6 +1378,62 @@ export function useLPGStore() {
       apiClient.syncCollection('deliveries', next, `Complete delivery ${deliveryId}`).catch(() => {});
       return next;
     });
+
+    if (target) {
+      if (safeEmpty > 0 && target.status !== 'Delivered') {
+        const matchProd =
+          products.find(p => p.name.toLowerCase() === (target.productName || '').toLowerCase()) ||
+          products.find(p => p.category === 'LPG Cylinder');
+        if (matchProd) {
+          applyMovementEffect(matchProd.id, { stockEmpty: safeEmpty }, `Delivery empty return ${target.deliveryNumber}`);
+          const mov: InventoryMovement = {
+            id: `mov-del-${Date.now()}`,
+            date: new Date().toISOString().replace('T', ' ').slice(0, 16),
+            productId: matchProd.id,
+            productName: matchProd.name,
+            type: 'Empty Return',
+            quantity: safeEmpty,
+            statusType: 'Empty',
+            fromLocation: target.customerName,
+            toLocation: 'Godown Stock',
+            referenceNo: target.deliveryNumber,
+            performedBy: target.assignedStaff || 'Delivery Rider',
+            remarks: `Empty return from ${target.deliveryNumber}`
+          };
+          setMovements(prev => {
+            const next = [mov, ...prev];
+            saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+            apiClient.syncCollection('movements', next, `Delivery empty return ${target.deliveryNumber}`).catch(() => {});
+            return next;
+          });
+        }
+      }
+
+      if (safePayment > 0 && target.status !== 'Delivered') {
+        const recNo = nextSequentialCode(receipts.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 80);
+        addPaymentReceipt(
+          {
+            id: `rec-del-${Date.now()}`,
+            receiptNumber: recNo,
+            date: new Date().toISOString().slice(0, 10),
+            customerId: target.customerId,
+            customerName: target.customerName,
+            amount: safePayment,
+            paymentMode: target.paymentMethod === 'Credit' ? 'Cash' : target.paymentMethod,
+            referenceNo: target.deliveryNumber,
+            invoiceId: target.invoiceId,
+            notes: `Collected on delivery run ${target.deliveryNumber}`,
+            receivedBy: target.assignedStaff || 'Delivery Rider'
+          },
+          target.invoiceId
+        );
+      }
+
+      if (target.bookingId) {
+        updateBookingStatus(target.bookingId, 'Delivered');
+      }
+      recordAudit('Deliveries', 'DELIVERY_COMPLETED', target.deliveryNumber, `${target.customerName} • Empties: ${safeEmpty}, Cash: ₹${safePayment}`);
+    }
   };
 
   const addExpense = (e: Expense) => {
@@ -1495,9 +1603,29 @@ export function useLPGStore() {
     });
   };
 
+  const addDriveFilesBatch = (records: DriveFileRecord[]) => {
+    if (!records.length) return;
+    setDriveFiles(prev => {
+      const next = [...records, ...prev];
+      saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
+      apiClient.syncCollection('drive_files', next, `Batch archive ${records.length} drive documents`).catch(() => {});
+      return next;
+    });
+  };
+
   const moveDriveFile = (fileId: string, targetDriveId: DriveId) => {
     setDriveFiles(prev => {
-      const next = prev.map(f => f.id === fileId ? { ...f, drive_id: targetDriveId, is_deleted: targetDriveId === 'recycle_bin' } : f);
+      const next = prev.map(f =>
+        f.id === fileId
+          ? {
+              ...f,
+              drive_id: targetDriveId,
+              is_deleted: targetDriveId === 'recycle_bin',
+              deleted_at: targetDriveId === 'recycle_bin' ? new Date().toISOString().replace('T', ' ').slice(0, 16) : undefined,
+              original_drive: targetDriveId === 'recycle_bin' ? (f.drive_id === 'recycle_bin' ? f.original_drive : f.drive_id) : undefined
+            }
+          : f
+      );
       saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
       apiClient.syncCollection('drive_files', next, `Move file ${fileId} -> ${targetDriveId}`).catch(() => {});
       return next;
@@ -1532,16 +1660,23 @@ export function useLPGStore() {
 
   const restoreDriveFile = (fileId: string) => {
     setDriveFiles(prev => {
-      const next = prev.map(f =>
-        f.id === fileId
-          ? {
-              ...f,
-              is_deleted: false,
-              drive_id: f.original_drive || ('drive_a' as DriveId),
-              deleted_at: undefined
-            }
-          : f
-      );
+      const hierarchy = driveService.getChainHierarchy(prev);
+      const next = prev.map(f => {
+        if (f.id !== fileId) return f;
+        const candidateOrig = f.original_drive && f.original_drive !== 'recycle_bin' ? f.original_drive : undefined;
+        const origChain = candidateOrig ? hierarchy.chain.find(c => c.id === candidateOrig) : undefined;
+        const targetDrive: DriveId =
+          origChain && !origChain.is_full
+            ? origChain.id
+            : hierarchy.primaryDriveId || 'drive_a';
+        return {
+          ...f,
+          is_deleted: false,
+          drive_id: targetDrive,
+          original_drive: undefined,
+          deleted_at: undefined
+        };
+      });
       saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
       apiClient.syncCollection('drive_files', next, `Restore file ${fileId}`).catch(() => {});
       return next;
@@ -1557,8 +1692,14 @@ export function useLPGStore() {
     });
   };
 
+  // Suppress automatic silent pull briefly right after local restore/reset
+  const pullPausedUntilRef = useRef<number>(0);
+
   // Full Cloud Pull (from GitHub Raw/API, Express, or Supabase)
   const syncPullFromCloud = async (options?: { silent?: boolean }): Promise<{ ok: boolean; source: string; updatedCount: number }> => {
+    if (options?.silent && Date.now() < pullPausedUntilRef.current) {
+      return { ok: false, source: 'paused-after-restore', updatedCount: 0 };
+    }
     if (pullInFlightRef.current) return { ok: false, source: 'already-running', updatedCount: 0 };
     pullInFlightRef.current = true;
     if (!options?.silent) setSyncStatus('syncing');
@@ -1781,7 +1922,9 @@ export function useLPGStore() {
   const runAutoBackupNow = async (): Promise<{ push: { ok: boolean; synced: number; errors: string[] }; snap: { uploaded: number; failed: number; configured: boolean } }> => {
     const push = await syncPushAllToCloud();
     const snap = await uploadCloudinarySnapshots();
-    try { localStorage.setItem('mae_auto_backup_last', new Date().toISOString()); } catch {}
+    if (push.ok || snap.uploaded > 0) {
+      try { localStorage.setItem('mae_auto_backup_last', new Date().toISOString()); } catch {}
+    }
     return { push, snap };
   };
   autoBackupRef.current = runAutoBackupNow;
@@ -1868,12 +2011,15 @@ export function useLPGStore() {
     if (Array.isArray(vault.driveFiles)) { setDriveFiles(vault.driveFiles); saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, vault.driveFiles); }
     if (Array.isArray((vault as any).auditLogs)) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
     if (Array.isArray((vault as any).savedBankAccounts)) { setSavedBankAccounts((vault as any).savedBankAccounts); saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, (vault as any).savedBankAccounts); }
+    pullPausedUntilRef.current = Date.now() + 60000;
     recordAudit('Disaster Recovery', 'VAULT_RESTORED', 'Master Database Backup', `Restored ${vault.invoices?.length || 0} invoices & ${vault.customers?.length || 0} customers`);
   };
 
   // Reset only demo data keys (preserving cloud backend connection tokens!)
   const resetDemoData = () => {
+    pullPausedUntilRef.current = Date.now() + 60000;
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
+    const initBanks = initialSavedBankAccounts();
     setAgencyState(initialAgencyProfile);
     setCustomers(initialCustomers);
     setProducts(initialProducts);
@@ -1888,14 +2034,33 @@ export function useLPGStore() {
     setTallyMappingState(defaultTallyMapping);
     setDriveFiles(initialDriveFiles);
     setAuditLogs([]);
-    setSavedBankAccounts(initialSavedBankAccounts());
+    setSavedBankAccounts(initBanks);
+    saveAndBroadcast(STORAGE_KEYS.AGENCY, initialAgencyProfile);
+    saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, initialCustomers);
+    saveAndBroadcast(STORAGE_KEYS.PRODUCTS, initialProducts);
     saveAndBroadcast(STORAGE_KEYS.INVOICES, initialInvoices);
-    saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, initialSavedBankAccounts());
+    saveAndBroadcast(STORAGE_KEYS.BOOKINGS, initialBookings);
+    saveAndBroadcast(STORAGE_KEYS.DELIVERIES, initialDeliveries);
+    saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, initialMovements);
+    saveAndBroadcast(STORAGE_KEYS.RECEIPTS, initialReceipts);
+    saveAndBroadcast(STORAGE_KEYS.EXPENSES, initialExpenses);
+    saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, initialSalesTeam);
+    saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, initialSalesVisits);
+    saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping);
+    saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles);
+    saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
+    saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, initBanks);
   };
 
   // Factory reset for go-live: clears ALL business data (keeps cloud/backend connection keys + product catalog)
   const factoryResetAllData = () => {
+    pullPausedUntilRef.current = Date.now() + 60000;
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
+    try {
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith('mae_number_counter:')) localStorage.removeItem(k);
+      });
+    } catch {}
     const emptyAgency = { ...initialAgencyProfile, name: agency.name || initialAgencyProfile.name };
     setAgencyState(emptyAgency);
     setCustomers([]);
@@ -1984,6 +2149,7 @@ export function useLPGStore() {
     setDefaultSavedBankAccount,
     driveFiles,
     addDriveFile,
+    addDriveFilesBatch,
     updateDriveFile,
     moveDriveFile,
     deleteDriveFile,

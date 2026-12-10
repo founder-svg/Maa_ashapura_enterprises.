@@ -129,7 +129,7 @@ export async function uploadMicroJson(
   recordId: string,
   payload: unknown
 ): Promise<CloudinaryUploadResult> {
-  const publicId = `${CLOUDINARY_FOLDERS[folderKey]}/${sanitizeId(recordId)}`;
+  const publicId = `${CLOUDINARY_FOLDERS[folderKey]}/${sanitizeId(recordId)}.json`;
   // Minified on purpose — no pretty-printing, minimal storage/cost.
   const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
   return unsignedUpload('raw', blob, publicId);

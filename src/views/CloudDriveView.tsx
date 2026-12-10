@@ -1,5 +1,5 @@
 import { todayLocalISO } from '../utils/dateUtils';
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   HardDrive,
   Folder,
@@ -51,9 +51,11 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     salesTeam,
     salesVisits,
     tallyMapping,
+    savedBankAccounts,
     driveFiles,
     auditLogs,
     addDriveFile,
+    addDriveFilesBatch,
     updateDriveFile,
     moveDriveFile,
     deleteDriveFile,
@@ -84,6 +86,15 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   const [drivesConfig, setDrivesConfig] = useState(() => driveService.getDrivesConfig());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    const onGDriveChange = () => {
+      setGConnected(googleDriveService.isConnected());
+      setGFolderId(googleDriveService.getFolderId());
+    };
+    window.addEventListener('mae:gdrive-status-changed', onGDriveChange);
+    return () => window.removeEventListener('mae:gdrive-status-changed', onGDriveChange);
+  }, []);
+
   const openEditDriveFile = (f: DriveFileRecord) => {
     setEditingFile(f);
     setEditFileTitle(f.title);
@@ -102,10 +113,15 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     setEditingFile(null);
   };
 
+  const closeDriveConfigModal = () => {
+    setDrivesConfig(driveService.getDrivesConfig());
+    setShowDriveConfigModal(false);
+  };
+
   const handleSaveDriveConfigs = (e: React.FormEvent) => {
     e.preventDefault();
     driveService.saveDrivesConfig(drivesConfig);
-    setChainHierarchy(driveService.getChainHierarchy());
+    setChainHierarchy(driveService.getChainHierarchy(driveFiles));
     setShowDriveConfigModal(false);
     setBannerMsg('Updated 5-Drive Cloud Configuration (75 GB Tier Emails & Folder Mapping).');
   };
@@ -176,20 +192,29 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   };
 
   const handleBatchArchiveInvoices = async () => {
-    let count = 0;
+    const hierarchy = driveService.getChainHierarchy(driveFiles);
+    setChainHierarchy(hierarchy);
+    if (hierarchy.allDrivesFull || !hierarchy.primaryDriveId) {
+      setBannerMsg('CRITICAL ALARM: All 4 Active Cloud Drives are marked FULL. Unlock a drive tier before auto-archiving.');
+      return;
+    }
+    const added: DriveFileRecord[] = [];
     for (const inv of invoices) {
-      const alreadyArchived = driveFiles.some(df => df.entity_id === inv.invoiceNumber && !df.is_deleted);
+      const alreadyArchived = driveFiles.some(df => df.entity_id === inv.invoiceNumber && !df.is_deleted) ||
+        added.some(df => df.entity_id === inv.invoiceNumber);
       if (!alreadyArchived) {
-        const rec = await driveService.archiveInvoicePdfRecord(inv);
+        const rec = await driveService.archiveInvoicePdfRecord(inv, agency);
         if (rec) {
-          addDriveFile(rec);
-          count++;
+          added.push(rec);
         }
       }
     }
+    if (added.length > 0) {
+      addDriveFilesBatch(added);
+    }
     setBannerMsg(
-      count > 0
-        ? `Archived ${count} invoice PDF(s) into ${chainHierarchy.primaryDriveId?.toUpperCase() || 'Cloud Vault'}!`
+      added.length > 0
+        ? `Archived ${added.length} invoice PDF(s) into ${hierarchy.primaryDriveId.toUpperCase()}!`
         : 'All existing GST invoices are already safely archived in Cloud Drives.'
     );
   };
@@ -197,13 +222,19 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   const handleManualAddDocument = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDocTitle.trim()) return;
+    const hierarchy = driveService.getChainHierarchy(driveFiles);
+    setChainHierarchy(hierarchy);
+    if (hierarchy.allDrivesFull || !hierarchy.primaryDriveId) {
+      setBannerMsg('CRITICAL ALARM: All 4 Active Cloud Drives are marked FULL. Unlock a drive tier before adding records.');
+      return;
+    }
     const cleanName = `${newDocTitle.trim().replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`;
     addDriveFile({
-      id: `df-${Date.now()}`,
+      id: `df-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       title: newDocTitle.trim(),
       file_name: cleanName,
       folder_category: newDocCategory,
-      drive_id: chainHierarchy.primaryDriveId || 'drive_a',
+      drive_id: hierarchy.primaryDriveId,
       drive_provider: 'github_drive',
       file_size_kb: 7.2,
       uploaded_by: agency.proprietor || 'Bharatbhai Patel',
@@ -213,7 +244,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     });
     setNewDocTitle('');
     setShowAddDocModal(false);
-    setBannerMsg(`Saved ${cleanName} to ${chainHierarchy.primaryDriveId?.toUpperCase() || 'DRIVE_A'}.`);
+    setBannerMsg(`Saved ${cleanName} to ${hierarchy.primaryDriveId.toUpperCase()}.`);
   };
 
   const handleDownloadJsonVault = () => {
@@ -231,7 +262,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       salesVisits,
       auditLogs,
       driveFiles,
-      tallyMapping
+      tallyMapping,
+      savedBankAccounts
     });
     setBannerMsg(`Downloaded Master JSON Vault: ${file}`);
   };
@@ -251,7 +283,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       salesVisits,
       auditLogs,
       driveFiles,
-      tallyMapping
+      tallyMapping,
+      savedBankAccounts
     });
     setBannerMsg(`Downloaded Complete ZIP Disaster Recovery Archive (All CSVs + JSON): ${file}`);
   };
@@ -296,19 +329,21 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
         salesVisits,
         auditLogs,
         driveFiles,
-        tallyMapping
+        tallyMapping,
+        savedBankAccounts
       });
       const res = await googleDriveService.uploadBackupJson(payload);
       if (res.ok) {
         setGConnected(true);
         setGFolderId(googleDriveService.getFolderId());
-        if (res.fileId) {
+        const hierarchy = driveService.getChainHierarchy(driveFiles);
+        if (res.fileId && !hierarchy.allDrivesFull && hierarchy.primaryDriveId) {
           addDriveFile({
-            id: `df-${Date.now()}`,
+            id: `df-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             title: `Google Drive Backup (${todayLocalISO()})`,
             file_name: res.fileName || 'MaaAshapura_Backup.json',
             folder_category: 'Backups',
-            drive_id: chainHierarchy.primaryDriveId || 'drive_a',
+            drive_id: hierarchy.primaryDriveId,
             drive_provider: 'google_drive',
             file_size_kb: Math.max(1, Math.round(JSON.stringify(payload).length / 102.4) / 10),
             uploaded_by: agency.proprietor || 'Bharatbhai Patel',
@@ -340,6 +375,10 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   const handleRestoreUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!window.confirm(`Restore entire CRM database from "${file.name}"? This will replace current invoices, stock, and customer balances on this device.`)) {
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -387,7 +426,10 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
-            onClick={() => setShowDriveConfigModal(true)}
+            onClick={() => {
+              setDrivesConfig(driveService.getDrivesConfig());
+              setShowDriveConfigModal(true);
+            }}
             className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3.5 py-2 rounded-xl font-bold border border-white/20 transition cursor-pointer"
           >
             <Settings className="w-4 h-4 text-amber-300" />
@@ -621,8 +663,10 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
               <p className="font-black text-rose-700">{stats.recycle_bin.count} Files</p>
             </div>
             <div className="text-right">
-              <p className="text-[10px] text-slate-400 font-bold uppercase">Quota</p>
-              <p className="font-mono font-bold text-slate-700">15 GB</p>
+              <p className="text-[10px] text-slate-400 font-bold uppercase">Used / Quota</p>
+              <p className="font-mono font-bold text-slate-700">
+                {(stats.recycle_bin.used_kb || 0).toFixed(1)} KB / {stats.recycle_bin.total_gb} GB
+              </p>
             </div>
           </div>
         </div>
@@ -718,7 +762,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
             >
               All Active ({activeFiles.length})
             </button>
-            {['ALL', 'Invoices', 'Tally XML', 'Stock Vouchers', 'Delivery Sheets'].map(cat => (
+            {['ALL', 'Invoices', 'Customer Records', 'Tally XML', 'Stock Vouchers', 'Delivery Sheets', 'Backups'].map(cat => (
               <button
                 key={cat}
                 onClick={() => setCategoryFilter(cat)}
@@ -745,7 +789,11 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
 
             {selectedDrive === 'recycle_bin' && recycleFiles.length > 0 && (
               <button
-                onClick={emptyRecycleBin}
+                onClick={() => {
+                  if (window.confirm(`Permanently purge all ${recycleFiles.length} file(s) from Drive E (Recycle Bin)? This cannot be undone.`)) {
+                    emptyRecycleBin();
+                  }
+                }}
                 className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl cursor-pointer"
               >
                 Empty Recycle Bin
@@ -819,7 +867,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        {!file.is_deleted ? (
+                        {!(file.is_deleted || file.drive_id === 'recycle_bin') ? (
                           <>
                             <button
                               type="button"
@@ -880,7 +928,11 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                               Restore
                             </button>
                             <button
-                              onClick={() => deleteDriveFile(file.id, true)}
+                              onClick={() => {
+                                if (window.confirm(`Permanently delete "${file.file_name}"? This cannot be undone.`)) {
+                                  deleteDriveFile(file.id, true);
+                                }
+                              }}
                               className="px-2.5 py-1 bg-rose-50 text-rose-700 font-bold rounded-lg border border-rose-200 hover:bg-rose-100 cursor-pointer"
                             >
                               Purge
@@ -1138,7 +1190,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
               </div>
               <button
                 type="button"
-                onClick={() => setShowDriveConfigModal(false)}
+                onClick={closeDriveConfigModal}
                 className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1183,7 +1235,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
             <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-200">
               <button
                 type="button"
-                onClick={() => setShowDriveConfigModal(false)}
+                onClick={closeDriveConfigModal}
                 className="px-4 py-2 border border-slate-300 rounded-xl font-bold text-slate-600 cursor-pointer"
               >
                 Cancel

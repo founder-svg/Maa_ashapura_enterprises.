@@ -1,4 +1,4 @@
-﻿import { todayLocalISO } from '../utils/dateUtils';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { 
   FileSpreadsheet, 
@@ -36,7 +36,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   onNewBill,
   onOpenTally
 }) => {
-  const { invoices, updateInvoice, deleteInvoice, tallyMapping } = useLPGStore();
+  const { agency, invoices, updateInvoice, deleteInvoice, tallyMapping } = useLPGStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Paid' | 'Partially Paid' | 'Unpaid'>('All');
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
@@ -68,7 +68,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
     setEditPaymentMode(inv.paymentMode);
     setEditAmountPaid(inv.amountPaid);
     setEditNotes(inv.notes || '');
-    setEditItems(inv.items.map(item => ({ ...item })));
+    setEditItems((Array.isArray(inv.items) ? inv.items : []).map(item => ({ ...item })));
   };
 
   const handleEditItemChange = (index: number, field: 'quantity' | 'rate' | 'discount' | 'gstRate', value: number) => {
@@ -95,6 +95,14 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   const handleSaveEditInvoice = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingInvoice || editItems.length === 0) return;
+    if (editItems.some(it => (Number(it.quantity) || 0) <= 0)) {
+      window.alert('Each invoice line item must have Quantity greater than 0.');
+      return;
+    }
+    if (editTotals.grandTotal <= 0) {
+      window.alert('Invoice Grand Total must be greater than ₹0.');
+      return;
+    }
     updateInvoice({
       ...editingInvoice,
       date: editDate,
@@ -324,7 +332,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                       <p className="text-[11px] text-slate-500">{inv.customerPhone}</p>
                     </td>
                     <td className="py-3 px-4 text-slate-700">
-                      {inv.items.map(i => `${i.productName} (${i.quantity})`).join(', ')}
+                      {(Array.isArray(inv.items) ? inv.items : []).map(i => `${i.productName} (${i.quantity})`).join(', ')}
                       {inv.emptyReturnedTotal > 0 && (
                         <span className="block text-[10px] text-emerald-700 font-medium">
                           Empty Returned: {inv.emptyReturnedTotal} Cyl
@@ -386,7 +394,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                         {/* Direct PDF Download */}
                         <button
                           type="button"
-                          onClick={() => lpgPdfGenerator.downloadInvoicePdf(inv)}
+                          onClick={() => lpgPdfGenerator.downloadInvoicePdf(inv, agency)}
                           className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
                           title="Download Invoice Vector PDF file"
                         >
@@ -475,11 +483,11 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Amount Paid (â‚¹ CRM)</label>
+                  <label className="block font-bold text-slate-700 mb-1">Amount Paid (₹ CRM)</label>
                   <input
                     type="number"
                     min="0"
-                    max={editTotals.grandTotal}
+                    step="0.01"
                     value={editAmountPaid}
                     onChange={e => setEditAmountPaid(Number(e.target.value))}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-emerald-800 outline-none"
@@ -493,8 +501,8 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                     <tr>
                       <th className="py-2 px-3">Item Description</th>
                       <th className="py-2 px-2 w-20">Qty</th>
-                      <th className="py-2 px-2 w-24">Rate (â‚¹)</th>
-                      <th className="py-2 px-2 w-24">Disc (â‚¹)</th>
+                      <th className="py-2 px-2 w-24">Rate (₹)</th>
+                      <th className="py-2 px-2 w-24">Disc (₹)</th>
                       <th className="py-2 px-2 w-20">GST %</th>
                       <th className="py-2 px-3 text-right">Line Total</th>
                     </tr>

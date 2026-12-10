@@ -1,3 +1,4 @@
+import { todayLocalISO } from '../utils/dateUtils';
 /**
  * Google Drive Integration (Phase 1)
  * ----------------------------------
@@ -58,6 +59,7 @@ function loadGisScript(): Promise<void> {
   if (gisScriptPromise) return gisScriptPromise;
   gisScriptPromise = new Promise<void>((resolve, reject) => {
     if (typeof document === 'undefined') {
+      gisScriptPromise = null;
       reject(new Error('Google Drive is only available in the browser.'));
       return;
     }
@@ -71,7 +73,10 @@ function loadGisScript(): Promise<void> {
     script.async = true;
     script.defer = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Failed to load Google Identity Services. Check your internet connection.'));
+    script.onerror = () => {
+      gisScriptPromise = null;
+      reject(new Error('Failed to load Google Identity Services. Check your internet connection.'));
+    };
     document.head.appendChild(script);
   });
   return gisScriptPromise;
@@ -116,7 +121,10 @@ export const googleDriveService = {
   disconnect(): void {
     cachedToken = null;
     try {
-      if (typeof window !== 'undefined') window.localStorage.removeItem(GDRIVE_FOLDER_ID_KEY);
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(GDRIVE_FOLDER_ID_KEY);
+        window.dispatchEvent(new CustomEvent('mae:gdrive-status-changed'));
+      }
     } catch {}
   },
 
@@ -159,7 +167,7 @@ export const googleDriveService = {
             reject(new Error(err?.message || 'Google sign-in failed.'));
           },
         });
-        tokenClient.requestAccessToken({ prompt: forcePrompt ? 'consent' : ' ' });
+        tokenClient.requestAccessToken({ prompt: forcePrompt ? 'consent' : '' });
       } catch (e) {
         reject(e instanceof Error ? e : new Error(String(e)));
       }
@@ -176,6 +184,11 @@ export const googleDriveService = {
     });
     if (res.status === 401) {
       cachedToken = null;
+      try {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('mae:gdrive-status-changed'));
+        }
+      } catch {}
       throw new Error('Google Drive session expired. Please click Connect again.');
     }
     return res;
@@ -184,7 +197,21 @@ export const googleDriveService = {
   /** Find (or create) the ERP folder in the connected Google Drive. */
   async ensureFolder(token: string): Promise<string> {
     const stored = this.getFolderId();
-    if (stored) return stored;
+    if (stored) {
+      try {
+        const checkRes = await this.driveFetch(
+          token,
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(stored)}?fields=id,trashed`,
+        );
+        if (checkRes.ok) {
+          const checkData = (await checkRes.json().catch(() => null)) as { id?: string; trashed?: boolean } | null;
+          if (checkData?.id && !checkData.trashed) {
+            return checkData.id;
+          }
+        }
+      } catch {}
+      storageSet(GDRIVE_FOLDER_ID_KEY, '');
+    }
 
     const query = encodeURIComponent(
       `name='${GDRIVE_FOLDER_NAME.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
@@ -265,5 +292,5 @@ export const googleDriveService = {
     const data = (await res.json()) as { files?: Array<{ id: string; name: string; mimeType?: string; webViewLink?: string; createdTime?: string }> };
     return data.files || [];
   },
-};import { todayLocalISO } from '../utils/dateUtils';
+};
 

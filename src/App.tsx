@@ -135,9 +135,12 @@ export const App: React.FC = () => {
           setCurrentTab('billing');
         }
       } else if (e.key === 'Escape') {
-        setSelectedInvoice(null);
-        setWhatsappInvoice(null);
-        setWhatsappCustomer(null);
+        if (whatsappInvoice || whatsappCustomer) {
+          setWhatsappInvoice(null);
+          setWhatsappCustomer(null);
+        } else {
+          setSelectedInvoice(null);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);

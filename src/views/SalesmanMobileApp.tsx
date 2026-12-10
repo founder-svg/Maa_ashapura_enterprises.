@@ -1,5 +1,5 @@
 import { nextSequentialCode } from '../utils/numbering';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   MapPin,
   Navigation,
@@ -101,15 +101,17 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       deviceLabel: 'Salesman Android APK'
     };
 
-  // Automatic background sync (Phase 1): no manual Sync button anywhere.
-  // Pulls on mount, on window focus, when the app becomes visible again,
-  // and back when connectivity returns. (The store also polls silently
-  // every 10s while visible when Supabase is configured.)
+  // Sync from cloud first before deciding whether to auto-provision a fallback roster row
   const autoSyncStartedRef = useRef(false);
+  const [cloudSyncedOnce, setCloudSyncedOnce] = useState(false);
   useEffect(() => {
     if (autoSyncStartedRef.current) return;
     autoSyncStartedRef.current = true;
-    const pull = () => { void syncPullFromCloud({ silent: true }).catch(() => {}); };
+    const pull = () => {
+      void syncPullFromCloud({ silent: true })
+        .catch(() => {})
+        .finally(() => setCloudSyncedOnce(true));
+    };
     pull();
     const onVisible = () => { if (document.visibilityState === 'visible') pull(); };
     window.addEventListener('focus', pull);
@@ -124,25 +126,24 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   }, []);
 
   // Link this Supabase login to the roster agent id (profiles.sales_agent_id).
-  // sales_pings RLS only accepts pings when sales_agent_id matches the profile;
-  // salesman/demo profiles ship with null there (verified live: HTTP 42501),
-  // so link once per agent id — own-row profile update is policy-allowed.
   const linkedAgentRef = useRef<string>('');
   useEffect(() => {
-    if (!matchedAgent.id || linkedAgentRef.current === matchedAgent.id) return;
+    if (!cloudSyncedOnce || !matchedAgent.id || linkedAgentRef.current === matchedAgent.id) return;
     linkedAgentRef.current = matchedAgent.id;
     supabaseRestService.linkOwnSalesAgentId(matchedAgent.id).catch(() => {});
-  }, [matchedAgent.id]);
+  }, [cloudSyncedOnce, matchedAgent.id]);
 
-  // Auto-register salesman into salesTeam roster if newly signed up
+  // Auto-register salesman into salesTeam roster ONLY after initial cloud pull completes
   const ensuredAgentRef = useRef(false);
   useEffect(() => {
-    if (ensuredAgentRef.current) return;
+    if (!cloudSyncedOnce || ensuredAgentRef.current) return;
     if (!salesTeam.some((a) => a.id === matchedAgent.id)) {
       ensuredAgentRef.current = true;
       addSalesAgent(matchedAgent);
+    } else {
+      ensuredAgentRef.current = true;
     }
-  }, [salesTeam, matchedAgent.id]);
+  }, [cloudSyncedOnce, salesTeam, matchedAgent.id]);
 
   // Live Native Background GPS state
   const isNativeApk = nativeGpsService.isAndroidNativeApk();
@@ -285,6 +286,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       void refreshBattery();
 
       const handlePos = (pos: GpsPositionUpdate) => {
+          if (!trackingActiveRef.current) return;
           lastFixAtRef.current = Date.now();
           setLastFixAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
           setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
@@ -318,19 +320,22 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       };
       gpsPosHandlerRef.current = handlePos;
 
-      stopWatcherRef.current = await nativeGpsService.startContinuousTracking(
+      const stopFn = await nativeGpsService.startContinuousTracking(
         handlePos,
         (errMsg) => {
-          trackingActiveRef.current = false;
-          setIsGpsTracking(false);
-          setStatusBanner({ ok: false, text: errMsg });
+          void stopGpsTracking(true).finally(() => {
+            setStatusBanner({ ok: false, text: errMsg });
+          });
         }
       );
 
-      // Browser watchdog (temporary live-GPS mode): watchPosition can go quiet
-      // when the salesman is stationary or the browser throttles a background
-      // tab. Every 60s, if no fix arrived in the last ~55s, fetch a fresh one
-      // and run it through the same heartbeat path. Also refreshes battery.
+      // If stopped/unmounted while awaiting startContinuousTracking, tear down immediately
+      if (!trackingActiveRef.current) {
+        await stopFn().catch(() => {});
+        return false;
+      }
+      stopWatcherRef.current = stopFn;
+
       if (gpsWatchdogRef.current) window.clearInterval(gpsWatchdogRef.current);
       gpsWatchdogRef.current = window.setInterval(() => {
         if (!trackingActiveRef.current) return;
@@ -342,27 +347,26 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       }, 60000);
       return true;
     } catch (err: any) {
-      trackingActiveRef.current = false;
-      setIsGpsTracking(false);
+      await stopGpsTracking(true);
       setStatusBanner({ ok: false, text: err?.message || 'Unable to start GPS. Enable Location permission on phone.' });
       return false;
     }
   };
 
   const stopGpsTracking = async (silent = false) => {
+    trackingActiveRef.current = false;
     if (gpsWatchdogRef.current) { window.clearInterval(gpsWatchdogRef.current); gpsWatchdogRef.current = null; }
     gpsPosHandlerRef.current = null;
     if (stopWatcherRef.current) {
-      await stopWatcherRef.current().catch(() => {});
+      const fn = stopWatcherRef.current;
       stopWatcherRef.current = null;
+      await fn().catch(() => {});
     }
-    trackingActiveRef.current = false;
     setIsGpsTracking(false);
     if (!silent) setStatusBanner({ ok: true, text: 'Live GPS tracking paused.' });
   };
 
-  // Flush queued highway GPS pings automatically when back online + cleanup on unmount.
-  // Queue is cleared ONLY after the cloud accepts the latest ping.
+  // Flush ALL queued highway GPS pings chronologically when back online + cleanup on agent change/unmount.
   useEffect(() => {
     const handleOnlineFlush = async () => {
       const queued = loadOfflineGpsQueue();
@@ -384,11 +388,18 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
         latitude: latest.latitude, longitude: latest.longitude, accuracyMeters: latest.accuracyMeters,
         areaName: area, status: 'Live Tracking', batteryPercent: batteryRef.current
       });
-      void supabaseRestService.pushSalesPing({
-        salesAgentId: matchedAgent.id, salesmanName: agentNow.name,
-        latitude: latest.latitude, longitude: latest.longitude, accuracyMeters: latest.accuracyMeters,
-        areaName: area, batteryPercent: batteryRef.current
-      }).catch(() => {});
+      // Push trail oldest -> newest so Boss route history preserves every highway ping
+      for (const ping of [...queued].reverse()) {
+        await supabaseRestService.pushSalesPing({
+          salesAgentId: ping.agentId || matchedAgent.id,
+          salesmanName: agentNow.name,
+          latitude: ping.latitude,
+          longitude: ping.longitude,
+          accuracyMeters: ping.accuracyMeters,
+          areaName: `Highway Ping (${ping.latitude.toFixed(4)}, ${ping.longitude.toFixed(4)})`,
+          batteryPercent: batteryRef.current
+        }).catch(() => {});
+      }
       clearOfflineGpsQueue();
       setOfflineCount(0);
       setStatusBanner({ ok: true, text: `Back online! Synced ${queued.length} queued highway GPS ping(s) to Boss.` });
@@ -397,27 +408,27 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     window.addEventListener('online', handleOnlineFlush);
     return () => {
       window.removeEventListener('online', handleOnlineFlush);
-      if (gpsWatchdogRef.current) { window.clearInterval(gpsWatchdogRef.current); gpsWatchdogRef.current = null; }
-      if (stopWatcherRef.current) stopWatcherRef.current().catch(() => {});
       trackingActiveRef.current = false;
+      setIsGpsTracking(false);
+      if (gpsWatchdogRef.current) { window.clearInterval(gpsWatchdogRef.current); gpsWatchdogRef.current = null; }
+      if (stopWatcherRef.current) {
+        const fn = stopWatcherRef.current;
+        stopWatcherRef.current = null;
+        void fn().catch(() => {});
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchedAgent.id]);
 
-  // Auto-start tracking on salesman login — temporary live mode (salesman is
-  // on the browser version until the final Windows/Android builds):
-  //  - Android APK: foreground service keeps it alive in the background.
-  //  - Browser: attempts to start every load; the browser shows its location
-  //    permission prompt on first use (Site settings → grant once, and it will
-  //    auto-start silently on later visits). The Start GPS button is the
-  //    fallback if the prompt was dismissed/denied.
-  const autoStartAttemptedRef = useRef(false);
+  // Auto-start tracking on salesman login once roster ID is settled
+  const autoStartedForAgentRef = useRef<string>('');
   useEffect(() => {
-    if (autoStartAttemptedRef.current || trackingActiveRef.current) return;
-    autoStartAttemptedRef.current = true;
+    if (!cloudSyncedOnce) return;
+    if (autoStartedForAgentRef.current === matchedAgent.id || trackingActiveRef.current) return;
+    autoStartedForAgentRef.current = matchedAgent.id;
     void startGpsTracking();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNativeApk, matchedAgent.id]);
+  }, [isNativeApk, cloudSyncedOnce, matchedAgent.id]);
 
   // Fresh fix the moment the salesman returns to the tab/app (browsers throttle
   // watchPosition in background tabs, so the first visible moment re-acquires).
@@ -522,7 +533,19 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
     const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
     const visitNo = nextSequentialCode(salesVisits.map(v => v.visitNumber), n => `SV-${String(n).padStart(4, '0')}`, 100);
-    const defaultProd = products[0];
+
+    // Parse quantity + matching product from orderDetails text (e.g. "5 x Go Gas 19kg Commercial")
+    const detailsText = orderDetails.trim();
+    const qtyMatch = detailsText.match(/(\d+)\s*(?:x|nos?|cylinders?|bottles?|units?)?/i);
+    const parsedQty = Math.max(1, Number(qtyMatch?.[1]) || 1);
+    const matchedProd =
+      products.find(p =>
+        (p.cylinderWeight && detailsText.toLowerCase().includes(p.cylinderWeight.toLowerCase().replace('.0', ''))) ||
+        detailsText.toLowerCase().includes('19kg') && p.name.includes('19kg') ||
+        detailsText.toLowerCase().includes('47.5kg') && p.name.includes('47.5kg') ||
+        detailsText.toLowerCase().includes('14.2kg') && p.name.includes('14.2kg') ||
+        detailsText.toLowerCase().includes('5kg') && p.name.includes('5kg')
+      ) || products[0];
 
     const linkedBookingId = `bk-sales-${Date.now()}`;
 
@@ -538,9 +561,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       locationText: finalLocation,
       latitude: lat,
       longitude: lng,
-      orderDetails: orderDetails.trim(),
-      productId: defaultProd?.id || 'prod-01',
-      quantity: 1,
+      orderDetails: detailsText,
+      productId: matchedProd?.id || 'prod-01',
+      quantity: parsedQty,
       visitOutcome: 'Order Confirmed',
       visitTime: nowTime,
       convertedBookingId: linkedBookingId
@@ -557,10 +580,10 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       locationLabel: finalLocation,
       latitude: lat,
       longitude: lng,
-      productId: defaultProd?.id || 'prod-01',
-      productName: defaultProd?.name || 'Go Gas Commercial 19kg Cylinder',
-      quantity: 1,
-      orderDetails: orderDetails.trim(),
+      productId: matchedProd?.id || 'prod-01',
+      productName: matchedProd?.name || 'Go Gas Commercial 19kg Cylinder',
+      quantity: parsedQty,
+      orderDetails: detailsText,
       bookingDate: nowTime.slice(0, 10),
       requestedDate: nowTime.slice(0, 10),
       status: 'Confirmed',
@@ -595,10 +618,24 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   };
 
   // Only show visits uploaded by this salesman (or all if salesman ID matches)
-  const myVisits = salesVisits.filter(
-    (v) =>
-      v.salesmanId === matchedAgent.id ||
-      v.salesmanName.toLowerCase() === matchedAgent.name.toLowerCase()
+  const myVisits = useMemo(
+    () =>
+      salesVisits.filter(
+        (v) =>
+          v.salesmanId === matchedAgent.id ||
+          v.salesmanName.toLowerCase() === matchedAgent.name.toLowerCase()
+      ),
+    [salesVisits, matchedAgent.id, matchedAgent.name]
+  );
+
+  const mapTeamProp = useMemo(
+    () => [{ ...matchedAgent, latitude: liveCoords.lat, longitude: liveCoords.lng }],
+    [matchedAgent, liveCoords.lat, liveCoords.lng]
+  );
+
+  const mapFocusProp = useMemo(
+    () => ({ lat: liveCoords.lat, lng: liveCoords.lng, label: matchedAgent.name }),
+    [liveCoords.lat, liveCoords.lng, matchedAgent.name]
   );
 
   return (
@@ -1076,13 +1113,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
             <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
               <LiveSalesMap
-                salesTeam={[{ ...matchedAgent, latitude: liveCoords.lat, longitude: liveCoords.lng }]}
+                salesTeam={mapTeamProp}
                 salesVisits={myVisits}
-                focusPoint={{
-                  lat: liveCoords.lat,
-                  lng: liveCoords.lng,
-                  label: matchedAgent.name
-                }}
+                focusPoint={mapFocusProp}
               />
             </div>
 
@@ -1099,57 +1132,57 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       </main>
 
       {/* Bottom Native Mobile Tab Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-slate-200 px-2 py-1.5 flex items-center justify-around z-30 shadow-lg">
+      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-slate-200 px-1.5 py-1.5 grid grid-cols-4 gap-1 z-30 shadow-lg">
         <button
           type="button"
           onClick={() => setActiveTab('upload')}
-          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+          className={`flex flex-col items-center gap-0.5 px-1.5 py-1.5 rounded-2xl text-[10px] font-bold cursor-pointer transition ${
             activeTab === 'upload'
               ? 'bg-[#061A48] text-amber-300'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <Send className="w-4 h-4" />
-          <span>Upload Order</span>
+          <span className="truncate max-w-full">Order</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('visits')}
-          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+          className={`flex flex-col items-center gap-0.5 px-1.5 py-1.5 rounded-2xl text-[10px] font-bold cursor-pointer transition ${
             activeTab === 'visits'
               ? 'bg-[#061A48] text-amber-300'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <ClipboardList className="w-4 h-4" />
-          <span>My Visits ({myVisits.length})</span>
+          <span className="truncate max-w-full">Visits ({myVisits.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('customers')}
-          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+          className={`flex flex-col items-center gap-0.5 px-1.5 py-1.5 rounded-2xl text-[10px] font-bold cursor-pointer transition ${
             activeTab === 'customers'
               ? 'bg-[#061A48] text-amber-300'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <Users className="w-4 h-4" />
-          <span>Customers</span>
+          <span className="truncate max-w-full">Customers</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('map')}
-          className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-bold cursor-pointer transition ${
+          className={`flex flex-col items-center gap-0.5 px-1.5 py-1.5 rounded-2xl text-[10px] font-bold cursor-pointer transition ${
             activeTab === 'map'
               ? 'bg-[#061A48] text-amber-300'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <MapIcon className="w-4 h-4" />
-          <span>Live Map</span>
+          <span className="truncate max-w-full">Live Map</span>
         </button>
       </nav>
 

@@ -106,11 +106,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
 
   const openCreateModal = () => {
     setEditingBooking(null);
-    const defaultCust = customers[0];
-    setCustomerId(defaultCust?.id || '');
-    setHotelName(defaultCust?.name || '');
-    setMobileNumber(defaultCust?.phone || '');
-    setAddress(defaultCust ? `${defaultCust.address}, ${defaultCust.city}` : '');
+    setCustomerId('');
+    setHotelName('');
+    setMobileNumber('');
+    setAddress('');
     setLocationLabel('Anjar - Kutch Highway');
     setLatitude('23.1128');
     setLongitude('70.0264');
@@ -151,26 +150,41 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
   const handleSaveBooking = () => {
     const cust = customers.find(c => c.id === customerId);
     const prod = products.find(p => p.id === productId);
-    if (!prod || !hotelName.trim()) return;
+    const cleanHotel = hotelName.trim();
+    const cleanPhone = mobileNumber.trim() || cust?.phone || '';
+    const cleanAddr = address.trim() || cust?.address || '';
+    const safeQty = Math.max(1, Number(quantity) || 0);
+    if (!prod || !cleanHotel) {
+      window.alert('Please enter Hotel / Party Name and select a Cylinder product.');
+      return;
+    }
+    if (!cleanPhone) {
+      window.alert('Please enter a valid Mobile Number.');
+      return;
+    }
+    if (!(Number(quantity) > 0)) {
+      window.alert('Quantity must be greater than 0.');
+      return;
+    }
 
     const cleanLat = Number(latitude) || undefined;
     const cleanLng = Number(longitude) || undefined;
-    const cleanOrderDetails = orderDetails.trim() || `${quantity} x ${prod.name}`;
+    const cleanOrderDetails = orderDetails.trim() || `${safeQty} x ${prod.name}`;
 
     if (editingBooking) {
       updateBooking({
         ...editingBooking,
-        customerId: cust?.id || editingBooking.customerId,
-        customerName: hotelName.trim(),
-        hotelName: hotelName.trim(),
-        customerPhone: mobileNumber.trim() || cust?.phone || '',
-        customerAddress: address.trim() || cust?.address || '',
+        customerId: cust?.id || (editingBooking.customerName === cleanHotel ? editingBooking.customerId : `walkin-${Date.now()}`),
+        customerName: cleanHotel,
+        hotelName: cleanHotel,
+        customerPhone: cleanPhone,
+        customerAddress: cleanAddr,
         locationLabel: locationLabel.trim() || undefined,
         latitude: cleanLat,
         longitude: cleanLng,
         productId: prod.id,
         productName: prod.name,
-        quantity,
+        quantity: safeQty,
         orderDetails: cleanOrderDetails,
         requestedDate,
         source,
@@ -182,17 +196,17 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
       addBooking({
         id: `bk-${Date.now()}`,
         bookingNumber: nextSequentialCode(bookings.map(b => b.bookingNumber), n => `BK-2026-${String(n).padStart(3, '0')}`, 91),
-        customerId: cust?.id || `cust-walkin-${Date.now()}`,
-        customerName: hotelName.trim(),
-        hotelName: hotelName.trim(),
-        customerPhone: mobileNumber.trim() || cust?.phone || '',
-        customerAddress: address.trim() || cust?.address || '',
+        customerId: cust?.id || `walkin-${Date.now()}`,
+        customerName: cleanHotel,
+        hotelName: cleanHotel,
+        customerPhone: cleanPhone,
+        customerAddress: cleanAddr,
         locationLabel: locationLabel.trim() || undefined,
         latitude: cleanLat,
         longitude: cleanLng,
         productId: prod.id,
         productName: prod.name,
-        quantity,
+        quantity: safeQty,
         orderDetails: cleanOrderDetails,
         bookingDate: todayLocalISO(),
         requestedDate,
@@ -204,7 +218,6 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     }
     setShowFormModal(false);
     setEditingBooking(null);
-    // Land on the confirmation list instantly when the saved order is confirmed.
     if (status === 'Confirmed') setStatusFilter('Confirmed');
   };
 
@@ -397,10 +410,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                         </button>
                         <button
                           onClick={() => onConvertBookingToBill(b)}
-                          className="inline-flex items-center gap-1 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-bold px-2.5 py-1.5 rounded-lg text-xs shadow-xs transition-all cursor-pointer ml-1"
+                          disabled={Boolean(b.convertedToInvoiceId) || b.status === 'Cancelled'}
+                          title={b.convertedToInvoiceId ? 'Already converted to GST Invoice' : b.status === 'Cancelled' ? 'Cannot bill a Cancelled booking' : 'Convert booking to GST Invoice'}
+                          className="inline-flex items-center gap-1 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold px-2.5 py-1.5 rounded-lg text-xs shadow-xs transition-all cursor-pointer ml-1"
                         >
                           <FileText className="w-3.5 h-3.5" />
-                          <span className="hidden md:inline">Bill</span>
+                          <span className="hidden md:inline">{b.convertedToInvoiceId ? 'Billed' : 'Bill'}</span>
                         </button>
                       </div>
                     </td>
@@ -414,8 +429,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
 
       {/* Booking Preview Modal */}
       {previewBooking && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl text-xs">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl text-xs">
             <div className="bg-[#061A48] text-white px-5 py-4 flex justify-between items-center border-b border-amber-400/30">
               <div>
                 <p className="text-[10px] text-amber-300 font-bold uppercase">Booking Preview</p>
@@ -503,9 +518,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     setPreviewBooking(null);
                     onConvertBookingToBill(target);
                   }}
-                  className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold cursor-pointer"
+                  disabled={Boolean(previewBooking.convertedToInvoiceId) || previewBooking.status === 'Cancelled'}
+                  className="px-4 py-2 bg-orange-600 hover:bg-orange-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-xl font-bold cursor-pointer"
                 >
-                  Convert to Bill
+                  {previewBooking.convertedToInvoiceId ? 'Already Billed' : 'Convert to Bill'}
                 </button>
               </div>
             </div>
@@ -534,6 +550,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                   onChange={(e) => handleSelectCustomerForBooking(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
                 >
+                  <option value="">— Walk-in / New Hotel Party (Type Below) —</option>
                   {customers.map(c => (
                     <option key={c.id} value={c.id}>{c.name} - {c.phone}</option>
                   ))}
@@ -627,7 +644,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                   }}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
                 >
-                  {products.filter(p => p.category === 'LPG Cylinder').map(p => (
+                  {products.filter(p => p.trackInventory || p.id === productId).map(p => (
                     <option key={p.id} value={p.id}>{p.name} (₹{p.sellingPrice})</option>
                   ))}
                 </select>
@@ -651,7 +668,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     type="number"
                     min="1"
                     value={quantity}
-                    onChange={(e) => setQuantity(Number(e.target.value))}
+                    onChange={(e) => {
+                      const nextQty = Math.max(1, Number(e.target.value) || 1);
+                      setQuantity(nextQty);
+                      const p = products.find(x => x.id === productId);
+                      if (p && (!orderDetails.trim() || /^\d+\s*x\s*/i.test(orderDetails.trim()))) {
+                        setOrderDetails(`${nextQty} x ${p.name}`);
+                      }
+                    }}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900 outline-none"
                   />
                 </div>

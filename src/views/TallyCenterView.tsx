@@ -51,7 +51,7 @@ const mappingFields: { key: keyof TallyMapping; label: string }[] = [
 ];
 
 export const TallyCenterView: React.FC = () => {
-  const { invoices, tallyMapping, setTallyMapping } = useLPGStore();
+  const { agency, invoices, tallyMapping, setTallyMapping } = useLPGStore();
 
   const [preset, setPreset] = useState<Preset>('all');
   const [fromDate, setFromDate] = useState('');
@@ -68,9 +68,15 @@ export const TallyCenterView: React.FC = () => {
   const [exportMsg, setExportMsg] = useState('');
   const [exportError, setExportError] = useState('');
 
+  /* ---------- Exclude Cancelled, Draft, and non-billable Delivery Challans ---------- */
+  const exportableInvoices = useMemo(
+    () => invoices.filter((i) => i.status !== 'Cancelled' && i.status !== 'Draft' && i.type !== 'Delivery Challan'),
+    [invoices],
+  );
+
   /* ---------- Date-wise filtering (current + past data) ---------- */
   const filteredInvoices = useMemo(() => {
-    const list = [...invoices].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const list = [...exportableInvoices].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const today = todayStr();
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
@@ -92,7 +98,7 @@ export const TallyCenterView: React.FC = () => {
       default:
         return list;
     }
-  }, [invoices, preset, fromDate, toDate]);
+  }, [exportableInvoices, preset, fromDate, toDate]);
 
   const totals = useMemo(() => {
     return filteredInvoices.reduce(
@@ -119,24 +125,25 @@ export const TallyCenterView: React.FC = () => {
 
   const byDate = useMemo(() => {
     const map: Record<string, { count: number; total: number }> = {};
-    invoices.forEach((i) => {
+    exportableInvoices.forEach((i) => {
       const d = i.date || '';
       if (!map[d]) map[d] = { count: 0, total: 0 };
       map[d].count += 1;
       map[d].total += Number(i.grandTotal) || 0;
     });
     return map;
-  }, [invoices]);
+  }, [exportableInvoices]);
 
   const dateGroups = useMemo(() => {
-    const map = new Map<string, { count: number; taxable: number; cgst: number; sgst: number; grand: number }>();
+    const map = new Map<string, { count: number; taxable: number; cgst: number; sgst: number; igst: number; grand: number }>();
     filteredInvoices.forEach((i) => {
       const d = i.date || '';
-      const g = map.get(d) || { count: 0, taxable: 0, cgst: 0, sgst: 0, grand: 0 };
+      const g = map.get(d) || { count: 0, taxable: 0, cgst: 0, sgst: 0, igst: 0, grand: 0 };
       g.count += 1;
       g.taxable += Number(i.taxableTotal) || 0;
       g.cgst += Number(i.cgstTotal) || 0;
       g.sgst += Number(i.sgstTotal) || 0;
+      g.igst += Number(i.igstTotal) || 0;
       g.grand += Number(i.grandTotal) || 0;
       map.set(d, g);
     });
@@ -161,7 +168,7 @@ export const TallyCenterView: React.FC = () => {
         return;
       }
       if (kind === 'xml') {
-        const xml = generateTallyXML(filteredInvoices, tallyMapping);
+        const xml = generateTallyXML(filteredInvoices, tallyMapping, agency.name);
         downloadFile(xml, `Maa_Ashapura_Tally_Vouchers_${rangeLabel()}.xml`, 'application/xml;charset=utf-8');
         setExportMsg(`Tally XML downloaded — ${filteredInvoices.length} vouchers (${rangeLabel()}).`);
       } else if (kind === 'excel') {
@@ -217,12 +224,16 @@ export const TallyCenterView: React.FC = () => {
     }
   };
 
-  const ledgerFor = (inv: Invoice) =>
-    inv.paymentMode === 'Credit'
-      ? inv.customerName || 'Sundry Debtors'
-      : inv.paymentMode === 'Cash'
-        ? tallyMapping.cashLedger
-        : tallyMapping.bankLedger;
+  const ledgerFor = (inv: Invoice) => {
+    if (inv.paymentMode === 'Credit') {
+      const party = inv.customerName || 'Sundry Customer';
+      const prefix = (tallyMapping.partyLedgerPrefix || '').trim();
+      return prefix && !party.startsWith(prefix) ? `${prefix} - ${party}` : party;
+    }
+    return inv.paymentMode === 'Cash'
+      ? tallyMapping.cashLedger
+      : tallyMapping.bankLedger;
+  };
 
   return (
     <div className="space-y-5">
@@ -474,6 +485,7 @@ export const TallyCenterView: React.FC = () => {
                   <th className="py-2 px-3 text-right">Taxable</th>
                   <th className="py-2 px-3 text-right">CGST</th>
                   <th className="py-2 px-3 text-right">SGST</th>
+                  <th className="py-2 px-3 text-right">IGST</th>
                   <th className="py-2 px-3 text-right">Grand Total</th>
                   <th className="py-2 px-3 text-right">Action</th>
                 </tr>
@@ -486,6 +498,7 @@ export const TallyCenterView: React.FC = () => {
                     <td className="py-2 px-3 text-right text-slate-700">{formatINR(g.taxable)}</td>
                     <td className="py-2 px-3 text-right text-slate-700">{formatINR(g.cgst)}</td>
                     <td className="py-2 px-3 text-right text-slate-700">{formatINR(g.sgst)}</td>
+                    <td className="py-2 px-3 text-right text-slate-700">{formatINR(g.igst)}</td>
                     <td className="py-2 px-3 text-right font-bold text-slate-900">{formatINR(g.grand)}</td>
                     <td className="py-2 px-3 text-right">
                       <button
@@ -533,6 +546,7 @@ export const TallyCenterView: React.FC = () => {
                 <th className="py-2.5 px-3 text-right">Taxable</th>
                 <th className="py-2.5 px-3 text-right">CGST</th>
                 <th className="py-2.5 px-3 text-right">SGST</th>
+                <th className="py-2.5 px-3 text-right">IGST</th>
                 <th className="py-2.5 px-3 text-right">Total</th>
               </tr>
             </thead>
@@ -553,11 +567,12 @@ export const TallyCenterView: React.FC = () => {
                       <td className="py-2.5 px-3 text-right text-slate-700">{(inv.taxableTotal || 0).toFixed(2)}</td>
                       <td className="py-2.5 px-3 text-right text-slate-700">{(inv.cgstTotal || 0).toFixed(2)}</td>
                       <td className="py-2.5 px-3 text-right text-slate-700">{(inv.sgstTotal || 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right text-slate-700">{(inv.igstTotal || 0).toFixed(2)}</td>
                       <td className="py-2.5 px-3 text-right font-bold text-slate-900">{(inv.grandTotal || 0).toFixed(2)}</td>
                     </tr>
                     {isOpen && (
                       <tr>
-                        <td colSpan={9} className="bg-slate-50/70 px-4 py-3">
+                        <td colSpan={10} className="bg-slate-50/70 px-4 py-3">
                           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-sans">
                             <div>
                               <p className="text-[10px] font-bold uppercase text-slate-500 mb-2">Inventory / Item Allocations</p>
@@ -596,14 +611,15 @@ export const TallyCenterView: React.FC = () => {
                               <div className="flex justify-between border-t border-slate-200 pt-1.5"><span className="text-slate-600">Payment mode / status</span><span className="font-bold">{inv.paymentMode} · {inv.status}</span></div>
                               <button
                                 onClick={() => {
-                                  setFromDate(inv.date);
-                                  setToDate(inv.date);
-                                  setPreset('custom');
                                   setExportMsg('');
                                   setExportError('');
-                                  const xml = generateTallyXML([inv], tallyMapping);
-                                  downloadFile(xml, `Maa_Ashapura_Tally_Voucher_${inv.invoiceNumber.replace(/[^a-zA-Z0-9]/g, '_')}.xml`, 'application/xml;charset=utf-8');
-                                  setExportMsg(`Single voucher ${inv.invoiceNumber} downloaded.`);
+                                  try {
+                                    const xml = generateTallyXML([inv], tallyMapping, agency.name);
+                                    downloadFile(xml, `Maa_Ashapura_Tally_Voucher_${(inv.invoiceNumber || inv.id).replace(/[^a-zA-Z0-9]/g, '_')}.xml`, 'application/xml;charset=utf-8');
+                                    setExportMsg(`Single voucher ${inv.invoiceNumber} downloaded.`);
+                                  } catch (err) {
+                                    setExportError(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+                                  }
                                 }}
                                 className="mt-2 text-[11px] font-bold text-blue-700 hover:text-blue-900 underline"
                               >

@@ -89,7 +89,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   prefillBooking,
   onConsumePrefillBooking
 }) => {
-  const { customers, products, agency, addInvoice, invoices, savedBankAccounts, addSavedBankAccount, deleteSavedBankAccount, setDefaultSavedBankAccount, updateBooking } = useLPGStore();
+  const { customers, products, agency, addInvoice, invoices, savedBankAccounts, addSavedBankAccount, deleteSavedBankAccount, setDefaultSavedBankAccount } = useLPGStore();
 
   // Booking being billed (kept so the order can be marked Confirmed on invoice)
   const [sourceBooking, setSourceBooking] = useState<Booking | null>(null);
@@ -240,6 +240,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     setBankUpiId(found.upiId || '');
     setSelectedSavedBankId(found.id);
     setBankMode('saved');
+    setBankFormOpen(false);
     setBankMsg(`Using saved bank: ${found.label}`);
   };
 
@@ -500,11 +501,11 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
 
   // Calculations (Number-guarded so a legacy string field can never
   // string-concatenate into NaN/concatenated totals)
-  const taxableTotal = items.reduce((acc, i) => acc + (Number(i.taxableAmount) || 0), 0);
-  const cgstTotal = items.reduce((acc, i) => acc + (Number(i.cgstAmount) || 0), 0);
-  const sgstTotal = items.reduce((acc, i) => acc + (Number(i.sgstAmount) || 0), 0);
-  const igstTotal = items.reduce((acc, i) => acc + (Number(i.igstAmount) || 0), 0);
-  const totalGst = items.reduce((acc, i) => acc + (Number(i.totalTax) || 0), 0);
+  const taxableTotal = Number(items.reduce((acc, i) => acc + (Number(i.taxableAmount) || 0), 0).toFixed(2));
+  const cgstTotal = Number(items.reduce((acc, i) => acc + (Number(i.cgstAmount) || 0), 0).toFixed(2));
+  const sgstTotal = Number(items.reduce((acc, i) => acc + (Number(i.sgstAmount) || 0), 0).toFixed(2));
+  const igstTotal = Number(items.reduce((acc, i) => acc + (Number(i.igstAmount) || 0), 0).toFixed(2));
+  const totalGst = Number(items.reduce((acc, i) => acc + (Number(i.totalTax) || 0), 0).toFixed(2));
   const rawGrandTotal = taxableTotal + totalGst;
   const roundedGrandTotal = Math.round(rawGrandTotal);
   const roundOff = Number((roundedGrandTotal - rawGrandTotal).toFixed(2));
@@ -570,9 +571,11 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     const finalSeq = nextPersistedNumber('invoice', invoices.map(inv => inv.invoiceNumber));
     const finalInvoiceNumber = `MAE/2026-27/${String(finalSeq).padStart(5, '0')}`;
 
-    const emptyBottlesCollected = paymentMode !== 'Credit' || amountPaidNumber > 0 ? (Number(emptyReturnedTotal) || 0) : 0;
+    const emptyBottlesCollected = Math.max(0, Number(emptyReturnedTotal) || 0);
+    const cylinderIdx = items.findIndex(it => products.find(p => p.id === it.productId)?.category === 'LPG Cylinder');
+    const targetEmptyIdx = cylinderIdx >= 0 ? cylinderIdx : 0;
     const updatedItems = items.map((it, idx) =>
-      idx === 0 ? { ...it, emptyCylindersReturned: emptyBottlesCollected } : { ...it, emptyCylindersReturned: 0 }
+      idx === targetEmptyIdx ? { ...it, emptyCylindersReturned: emptyBottlesCollected } : { ...it, emptyCylindersReturned: 0 }
     );
 
     if (isGstBill) {
@@ -629,19 +632,17 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     // A manually typed bank account can be saved for future bills (opt-out tickbox).
     if (newInv.showBankDetails && newInv.bankDetails && bankMode === 'manual' && bankSaveForFuture
       && newInv.bankDetails.accountName && newInv.bankDetails.bankName) {
-      const saved = addSavedBankAccount(newInv.bankDetails);
+      const saved = addSavedBankAccount(newInv.bankDetails, {
+        label: bankLabelDraft.trim() || undefined,
+        makeDefault: bankMakeDefault
+      });
       newInv.savedBankAccountId = saved.id;
     }
 
     addInvoice(newInv);
 
-    // Billing the order confirms it — instantly visible in Bookings > Confirmed.
+    // Billing confirmation is handled atomically inside addInvoice via newInv.bookingId.
     if (sourceBooking) {
-      updateBooking({
-        ...sourceBooking,
-        status: sourceBooking.status === 'Delivered' || sourceBooking.status === 'Cancelled' ? sourceBooking.status : 'Confirmed',
-        convertedToInvoiceId: newInv.id
-      });
       setSourceBooking(null);
     }
 
@@ -1074,35 +1075,37 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
               </div>
             </div>
 
-            {paymentMode !== 'Credit' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {paymentMode !== 'Credit' && (
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
                     Amount Received Now (₹):
                   </label>
                   <input 
                     type="number"
+                    min="0"
+                    step="0.01"
                     placeholder={String(roundedGrandTotal)}
                     value={amountPaidCustom}
                     onChange={(e) => setAmountPaidCustom(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold focus:border-blue-500 outline-none"
                   />
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Empty Bottles Received (Nos):
-                  </label>
-                  <input 
-                    type="number"
-                    min="0"
-                    value={emptyReturnedTotal}
-                    onChange={(e) => setEmptyReturnedTotal(Math.max(0, Number(e.target.value)))}
-                    className="w-full bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3 py-2 font-bold focus:bg-white outline-none"
-                    title="Empty bottles/cylinders returned by customer during payment"
-                  />
-                </div>
+              )}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Empty Bottles Received (Nos):
+                </label>
+                <input 
+                  type="number"
+                  min="0"
+                  value={emptyReturnedTotal}
+                  onChange={(e) => setEmptyReturnedTotal(Math.max(0, Number(e.target.value)))}
+                  className="w-full bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3 py-2 font-bold focus:bg-white outline-none"
+                  title="Empty bottles/cylinders returned by customer during delivery or credit billing"
+                />
               </div>
-            )}
+            </div>
 
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
               <div className="flex justify-between">

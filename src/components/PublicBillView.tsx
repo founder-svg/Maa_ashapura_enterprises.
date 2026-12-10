@@ -147,7 +147,7 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
 
           <div className="sm:text-right space-y-1">
             <span className="inline-block bg-blue-900 text-white font-extrabold px-3 py-1 rounded text-xs uppercase tracking-wider">
-              {invoice.type.toUpperCase()}
+              {(invoice.type || 'GST Tax Invoice').toUpperCase()}
             </span>
             <p className="text-sm font-bold text-slate-900 mt-1">
               Invoice No: <span className="font-mono text-blue-800">{invoice.invoiceNumber}</span>
@@ -156,7 +156,7 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
               Date: <span className="font-medium text-slate-900">{invoice.date}</span>
             </p>
             <p className="text-xs text-slate-600">
-              Place of Supply: <span className="font-medium text-slate-900">{invoice.placeOfSupply}</span>
+              Place of Supply: <span className="font-medium text-slate-900">{invoice.placeOfSupply || `${invoice.customerState || 'Gujarat'} (${invoice.customerStateCode || '24'})`}</span>
             </p>
           </div>
         </div>
@@ -209,7 +209,7 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {invoice.items.map((item, idx) => (
+              {(Array.isArray(invoice.items) ? invoice.items : []).map((item, idx) => (
                 <tr key={idx} className="hover:bg-slate-50/50">
                   <td className="py-2.5 px-3 font-mono text-slate-500">{idx + 1}</td>
                   <td className="py-2.5 px-3 font-bold text-slate-900">{item.productName}</td>
@@ -238,9 +238,21 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
             {(invoice.showBankDetails !== false) && (
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1">
                 <p className="font-bold text-slate-700">Bank Settlement Details:</p>
-                <p>Bank: <strong>{invoice.bankDetails?.bankName || agency.bankName}</strong> | A/C Name: <strong>{invoice.bankDetails?.accountName || agency.name}</strong></p>
-                <p>Account No: <strong className="font-mono">{invoice.bankDetails?.accountNo || agency.bankAccountNo}</strong> | IFSC: <strong className="font-mono">{invoice.bankDetails?.ifsc || agency.bankIfsc}</strong></p>
-                <p>UPI ID: <strong className="font-mono text-blue-800">{invoice.bankDetails?.upiId || agency.upiId}</strong></p>
+                {(() => {
+                  const customBank = Boolean(invoice.bankDetails && invoice.bankDetails.accountNo);
+                  const bName = customBank ? (invoice.bankDetails?.bankName || 'Bank Account') : agency.bankName;
+                  const aName = customBank ? (invoice.bankDetails?.accountName || agency.name) : agency.name;
+                  const aNo = customBank ? invoice.bankDetails?.accountNo : agency.bankAccountNo;
+                  const aIfsc = customBank ? invoice.bankDetails?.ifsc : agency.bankIfsc;
+                  const aUpi = customBank ? (invoice.bankDetails?.upiId || '') : agency.upiId;
+                  return (
+                    <>
+                      <p>Bank: <strong>{bName}</strong> | A/C Name: <strong>{aName}</strong></p>
+                      <p>Account No: <strong className="font-mono">{aNo}</strong> | IFSC: <strong className="font-mono">{aIfsc}</strong></p>
+                      {aUpi && <p>UPI ID: <strong className="font-mono text-blue-800">{aUpi}</strong></p>}
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -276,6 +288,12 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
                   <span className="font-bold text-slate-900">{formatINR(invoice.totalGst)}</span>
                 </div>
               </>
+            )}
+            {(Number(invoice.roundOff) || 0) !== 0 && (
+              <div className="flex justify-between py-1 border-b border-slate-100">
+                <span className="text-slate-600">Round Off:</span>
+                <span className="font-medium text-slate-900">{(Number(invoice.roundOff) || 0) > 0 ? `+${formatINR(invoice.roundOff)}` : formatINR(invoice.roundOff)}</span>
+              </div>
             )}
             <div className="flex justify-between py-2 bg-blue-950 text-white px-3 rounded-lg text-sm font-extrabold">
               <span>Grand Total:</span>

@@ -1,4 +1,4 @@
-import { DriveFileRecord, DriveId, DriveTierConfig, Invoice, TallyMapping } from '../types';
+import { AgencyProfile, DriveFileRecord, DriveId, DriveTierConfig, Invoice, TallyMapping } from '../types';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
 import { githubDbService } from './githubDbService';
 import { googleDriveService } from './googleDriveService';
@@ -133,14 +133,28 @@ export const driveService = {
     return hierarchy;
   },
 
-  getChainHierarchy(): DriveChainHierarchy {
+  getChainHierarchy(files?: DriveFileRecord[]): DriveChainHierarchy {
     const states = this.getChainStates();
     const configs = this.getDrivesConfig().filter(d => !d.is_recycle_bin);
-    const available = configs.filter(d => !states[d.id]?.is_full);
+    const usedKbByDrive: Record<string, number> = {};
+    if (Array.isArray(files)) {
+      files.forEach(f => {
+        if (!f.is_deleted && f.drive_id && f.drive_id !== 'recycle_bin') {
+          const kb = Number(f.file_size_kb);
+          usedKbByDrive[f.drive_id] = (usedKbByDrive[f.drive_id] || 0) + (Number.isFinite(kb) ? kb : 0);
+        }
+      });
+    }
+    const isDriveFull = (conf: DriveTierConfig) => {
+      const limitKb = (Number(conf.total_gb) || 0) * 1024 * 1024;
+      const overQuota = Array.isArray(files) && limitKb > 0 && (usedKbByDrive[conf.id] || 0) >= limitKb;
+      return Boolean(states[conf.id]?.is_full) || overQuota;
+    };
+    const available = configs.filter(d => !isDriveFull(d));
     const primaryDriveId = available[0]?.id || null;
 
     const chain = configs.map(conf => {
-      const isFull = Boolean(states[conf.id]?.is_full);
+      const isFull = isDriveFull(conf);
       const availIdx = available.findIndex(a => a.id === conf.id);
       let roleBadge = 'STANDBY';
       let roleLabel = 'Standby Cloud Drive';
@@ -204,13 +218,14 @@ export const driveService = {
           const cfg = JSON.parse(localStorage.getItem('mae_email_gateway_config_v1') || '{}');
           relaySecret = typeof cfg?.relaySecret === 'string' ? cfg.relaySecret : '';
         } catch {}
-        await fetch(gasUrl, {
+        const res = await fetch(gasUrl, {
           method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'storage_alarm', secret: relaySecret || undefined, to: recipientEmail, subject, textBody })
         });
-        return { sentViaRelay: true, mailtoUrl };
+        if (!res.ok) return { sentViaRelay: false, mailtoUrl };
+        const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+        return { sentViaRelay: Boolean(data?.ok), mailtoUrl };
       } catch {
         // fallback to mailto
       }
@@ -221,13 +236,13 @@ export const driveService = {
   /**
    * Auto-archive an invoice PDF to Active Cascade Drive + GitHub Archive Vault
    */
-  async archiveInvoicePdfRecord(invoice: Invoice): Promise<DriveFileRecord | null> {
+  async archiveInvoicePdfRecord(invoice: Invoice, agency?: AgencyProfile): Promise<DriveFileRecord | null> {
     const hierarchy = this.getChainHierarchy();
     if (hierarchy.allDrivesFull || !hierarchy.primaryDriveId) {
       return null;
     }
 
-    const { blob, sizeKB, fileName } = lpgPdfGenerator.generateInvoicePdfBlob(invoice);
+    const { blob, sizeKB, fileName } = lpgPdfGenerator.generateInvoicePdfBlob(invoice, agency);
     let webLink = `https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/archive/invoices`;
     let commitSha: string | undefined;
     let provider: DriveFileRecord['drive_provider'] = 'local_drive';
@@ -255,14 +270,15 @@ export const driveService = {
       }
     }
 
+    const numericSize = Number(sizeKB);
     return {
-      id: `df-${Date.now()}`,
+      id: `df-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       title: `Invoice ${invoice.invoiceNumber} - ${invoice.customerName}`,
       file_name: fileName,
       folder_category: 'Invoices',
       drive_id: hierarchy.primaryDriveId,
       drive_provider: provider,
-      file_size_kb: Number(sizeKB) || 6.4,
+      file_size_kb: Number.isFinite(numericSize) ? numericSize : 6.4,
       uploaded_by: invoice.createdBy || 'Billing Desk',
       uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
       is_deleted: false,
@@ -274,19 +290,22 @@ export const driveService = {
   },
 
   computeStats(files: DriveFileRecord[]) {
+    const cfg = this.getDrivesConfig();
+    const quotaById = (id: DriveId): number => cfg.find(d => d.id === id)?.total_gb ?? 15;
     const stats = {
-      drive_a: { count: 0, used_kb: 0, total_gb: 15 },
-      drive_b: { count: 0, used_kb: 0, total_gb: 15 },
-      drive_c: { count: 0, used_kb: 0, total_gb: 15 },
-      drive_d: { count: 0, used_kb: 0, total_gb: 15 },
-      recycle_bin: { count: 0, used_kb: 0, total_gb: 15 },
+      drive_a: { count: 0, used_kb: 0, total_gb: quotaById('drive_a') },
+      drive_b: { count: 0, used_kb: 0, total_gb: quotaById('drive_b') },
+      drive_c: { count: 0, used_kb: 0, total_gb: quotaById('drive_c') },
+      drive_d: { count: 0, used_kb: 0, total_gb: quotaById('drive_d') },
+      recycle_bin: { count: 0, used_kb: 0, total_gb: quotaById('recycle_bin') },
       total_active_used_kb: 0,
       total_active_files: 0,
-      total_capacity_gb: 75
+      total_capacity_gb: cfg.reduce((sum, d) => sum + (Number(d.total_gb) || 0), 0) || 75
     };
 
     files.forEach(f => {
-      const kb = Number(f.file_size_kb) || 6.0;
+      const parsedKb = Number(f.file_size_kb);
+      const kb = Number.isFinite(parsedKb) ? parsedKb : 0;
       if (f.is_deleted || f.drive_id === 'recycle_bin') {
         stats.recycle_bin.count += 1;
         stats.recycle_bin.used_kb += kb;

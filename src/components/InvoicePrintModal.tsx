@@ -216,7 +216,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-slate-800">
-                  {invoice.items.map((item, idx) => (
+                  {(Array.isArray(invoice.items) ? invoice.items : []).map((item, idx) => (
                     <tr key={item.id} className="hover:bg-slate-50">
                       <td className="py-2 px-3 font-medium text-slate-500">{idx + 1}</td>
                       <td className="py-2 px-3 font-semibold text-slate-900">
@@ -317,10 +317,22 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                 {(invoice.showBankDetails !== false) && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
                     <p className="font-bold text-slate-800 uppercase mb-1">Bank & UPI Settlement:</p>
-                    <p>Bank: <span className="font-semibold text-slate-900">{invoice.bankDetails?.bankName || agency.bankName}</span></p>
-                    <p>A/C Name: <span className="font-semibold text-slate-900">{invoice.bankDetails?.accountName || agency.name}</span></p>
-                    <p>A/C No: <strong className="text-slate-900 font-mono">{invoice.bankDetails?.accountNo || agency.bankAccountNo}</strong> &nbsp; IFSC: <strong className="text-slate-900 font-mono">{invoice.bankDetails?.ifsc || agency.bankIfsc}</strong></p>
-                    <p>UPI ID: <strong className="text-blue-900 font-mono">{invoice.bankDetails?.upiId || agency.upiId}</strong></p>
+                    {(() => {
+                      const customBank = Boolean(invoice.bankDetails && invoice.bankDetails.accountNo);
+                      const bName = customBank ? (invoice.bankDetails?.bankName || 'Bank Account') : agency.bankName;
+                      const aName = customBank ? (invoice.bankDetails?.accountName || agency.name) : agency.name;
+                      const aNo = customBank ? invoice.bankDetails?.accountNo : agency.bankAccountNo;
+                      const aIfsc = customBank ? invoice.bankDetails?.ifsc : agency.bankIfsc;
+                      const aUpi = customBank ? (invoice.bankDetails?.upiId || '') : agency.upiId;
+                      return (
+                        <>
+                          <p>Bank: <span className="font-semibold text-slate-900">{bName}</span></p>
+                          <p>A/C Name: <span className="font-semibold text-slate-900">{aName}</span></p>
+                          <p>A/C No: <strong className="text-slate-900 font-mono">{aNo}</strong> &nbsp; IFSC: <strong className="text-slate-900 font-mono">{aIfsc}</strong></p>
+                          {aUpi && <p>UPI ID: <strong className="text-blue-900 font-mono">{aUpi}</strong></p>}
+                        </>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

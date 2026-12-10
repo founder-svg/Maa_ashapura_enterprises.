@@ -60,7 +60,14 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 function convertToCSV(items: any[] = []): string {
   if (!items || items.length === 0) return 'No records\n';
-  const headers = Object.keys(items[0]);
+  const headerSet = new Set<string>();
+  items.forEach(item => {
+    if (item && typeof item === 'object') {
+      Object.keys(item).forEach(k => headerSet.add(k));
+    }
+  });
+  const headers = Array.from(headerSet);
+  if (headers.length === 0) return 'No records\n';
   const rows = [headers.join(',')];
   items.forEach(item => {
     const vals = headers.map(h => {

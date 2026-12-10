@@ -14,17 +14,23 @@ import { formatINR } from '../utils/gstCalculator';
 export const ReportsView: React.FC = () => {
   const { invoices, products, customers } = useLPGStore();
 
-  const totalSales = invoices.reduce((a, i) => a + (Number(i.grandTotal) || 0), 0);
-  const totalTaxable = invoices.reduce((a, i) => a + (Number(i.taxableTotal) || 0), 0);
-  const totalCgst = invoices.reduce((a, i) => a + (Number(i.cgstTotal) || 0), 0);
-  const totalSgst = invoices.reduce((a, i) => a + (Number(i.sgstTotal) || 0), 0);
-  const totalEmptyReceived = invoices.reduce((a, i) => a + (Number(i.emptyReturnedTotal) || 0), 0);
+  const activeInvoices = React.useMemo(
+    () => invoices.filter(i => i.status !== 'Cancelled' && i.status !== 'Draft'),
+    [invoices]
+  );
+
+  const totalSales = activeInvoices.reduce((a, i) => a + (Number(i.grandTotal) || 0), 0);
+  const totalTaxable = activeInvoices.reduce((a, i) => a + (Number(i.taxableTotal) || 0), 0);
+  const totalCgst = activeInvoices.reduce((a, i) => a + (Number(i.cgstTotal) || 0), 0);
+  const totalSgst = activeInvoices.reduce((a, i) => a + (Number(i.sgstTotal) || 0), 0);
+  const totalIgst = activeInvoices.reduce((a, i) => a + (Number(i.igstTotal) || 0), 0);
+  const totalEmptyReceived = activeInvoices.reduce((a, i) => a + (Number(i.emptyReturnedTotal) || 0), 0);
 
   // Dynamically aggregate GSTR-1 tax slabs across all GST & Non-GST bills
   const slabTotals = React.useMemo(() => {
     const map = new Map<number, { taxable: number; cgst: number; sgst: number; igst: number; totalGst: number }>();
     [5, 18].forEach(r => map.set(r, { taxable: 0, cgst: 0, sgst: 0, igst: 0, totalGst: 0 }));
-    invoices.forEach(inv => {
+    activeInvoices.forEach(inv => {
       (Array.isArray(inv.items) ? inv.items : []).forEach(it => {
         const r = Number(it.gstRate) || 0;
         const cur = map.get(r) || { taxable: 0, cgst: 0, sgst: 0, igst: 0, totalGst: 0 };
@@ -37,7 +43,7 @@ export const ReportsView: React.FC = () => {
       });
     });
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
-  }, [invoices]);
+  }, [activeInvoices]);
 
   return (
     <div className="space-y-6">
@@ -82,6 +88,7 @@ export const ReportsView: React.FC = () => {
                 <th className="py-2.5 px-3 text-right">Taxable Value</th>
                 <th className="py-2.5 px-3 text-right">Central Tax (CGST)</th>
                 <th className="py-2.5 px-3 text-right">State Tax (SGST)</th>
+                <th className="py-2.5 px-3 text-right">Integrated Tax (IGST)</th>
                 <th className="py-2.5 px-3 text-right">Total GST</th>
               </tr>
             </thead>
@@ -106,15 +113,17 @@ export const ReportsView: React.FC = () => {
                   <td className="py-3 px-3 text-right">{formatINR(vals.taxable)}</td>
                   <td className="py-3 px-3 text-right">{formatINR(vals.cgst)}</td>
                   <td className="py-3 px-3 text-right">{formatINR(vals.sgst)}</td>
+                  <td className="py-3 px-3 text-right">{formatINR(vals.igst)}</td>
                   <td className="py-3 px-3 text-right font-bold text-slate-900">{formatINR(vals.totalGst)}</td>
                 </tr>
               ))}
               <tr className="bg-slate-50 font-black text-slate-900 text-sm">
-                <td colSpan={3} className="py-3 px-3">TOTAL REPORTED TAX LIABILITY (INCL. IGST: {formatINR(invoices.reduce((a, i) => a + i.igstTotal, 0))})</td>
+                <td colSpan={3} className="py-3 px-3">TOTAL REPORTED TAX LIABILITY ({activeInvoices.length} ACTIVE BILLS{totalSales ? ` · SALES ${formatINR(totalSales)}` : ''})</td>
                 <td className="py-3 px-3 text-right">{formatINR(totalTaxable)}</td>
                 <td className="py-3 px-3 text-right">{formatINR(totalCgst)}</td>
                 <td className="py-3 px-3 text-right">{formatINR(totalSgst)}</td>
-                <td className="py-3 px-3 text-right text-blue-900">{formatINR(totalCgst + totalSgst + invoices.reduce((a, i) => a + i.igstTotal, 0))}</td>
+                <td className="py-3 px-3 text-right">{formatINR(totalIgst)}</td>
+                <td className="py-3 px-3 text-right text-blue-900">{formatINR(totalCgst + totalSgst + totalIgst)}</td>
               </tr>
             </tbody>
           </table>
@@ -131,7 +140,7 @@ export const ReportsView: React.FC = () => {
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
             <p className="text-[10px] uppercase font-bold text-slate-400">Filled Cylinders Dispatched</p>
             <p className="text-2xl font-black text-slate-900 mt-1">
-              {invoices.reduce((a, i) => a + i.items.reduce((s, it) => s + it.quantity, 0), 0)} Nos
+              {activeInvoices.reduce((a, i) => a + (Array.isArray(i.items) ? i.items : []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0)} Nos
             </p>
             <p className="text-xs text-slate-500 mt-1">Total cylinders sent to consumers</p>
           </div>

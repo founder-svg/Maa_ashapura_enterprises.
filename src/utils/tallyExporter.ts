@@ -68,7 +68,11 @@ export function formatTallyDate(dStr: unknown): string {
 /**
  * Generate standard TallyPrime / Tally ERP 9 compatible XML string for Sales Vouchers
  */
-export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = defaultTallyMapping): string {
+export function generateTallyXML(
+  invoices: Invoice[],
+  mapping: TallyMapping = defaultTallyMapping,
+  companyName = 'Maa Ashapura Enterprise'
+): string {
 
   const safeMapping = {
     salesLedger: txt(mapping.salesLedger, defaultTallyMapping.salesLedger),
@@ -77,6 +81,7 @@ export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = de
     igstLedger: txt(mapping.igstLedger, defaultTallyMapping.igstLedger),
     cashLedger: txt(mapping.cashLedger, defaultTallyMapping.cashLedger),
     bankLedger: txt(mapping.bankLedger, defaultTallyMapping.bankLedger),
+    partyLedgerPrefix: txt(mapping.partyLedgerPrefix, '').trim(),
     roundOffLedger: txt(mapping.roundOffLedger, defaultTallyMapping.roundOffLedger),
   };
 
@@ -84,8 +89,12 @@ export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = de
     const tallyDate = formatTallyDate(inv.date);
     const partyName = txt(inv.customerName, 'Sundry Customer');
     const isCredit = inv.paymentMode === 'Credit';
+    const creditPartyLedger =
+      safeMapping.partyLedgerPrefix && !partyName.startsWith(safeMapping.partyLedgerPrefix)
+        ? `${safeMapping.partyLedgerPrefix} - ${partyName}`
+        : partyName;
     const primaryPartyLedger = isCredit
-      ? partyName
+      ? creditPartyLedger
       : inv.paymentMode === 'Cash'
         ? safeMapping.cashLedger
         : safeMapping.bankLedger;
@@ -159,7 +168,7 @@ export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = de
         <ALLLEDGERENTRIES.LIST>
           <LEDGERNAME>${esc(safeMapping.roundOffLedger)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>${num(inv.roundOff) > 0 ? 'No' : 'Yes'}</ISDEEMEDPOSITIVE>
-          <AMOUNT>${Math.abs(num(inv.roundOff)).toFixed(2)}</AMOUNT>
+          <AMOUNT>${num(inv.roundOff) < 0 ? '-' : ''}${Math.abs(num(inv.roundOff)).toFixed(2)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>` : ''}
 
         ${inventoryEntriesXML}
@@ -176,7 +185,7 @@ export function generateTallyXML(invoices: Invoice[], mapping: TallyMapping = de
       <REQUESTDESC>
         <REPORTNAME>Vouchers</REPORTNAME>
         <STATICVARIABLES>
-          <SVCURRENTCOMPANY>Maa Ashapura Enterprise</SVCURRENTCOMPANY>
+          <SVCURRENTCOMPANY>${esc(txt(companyName, 'Maa Ashapura Enterprise'))}</SVCURRENTCOMPANY>
         </STATICVARIABLES>
       </REQUESTDESC>
       <REQUESTDATA>
@@ -455,7 +464,7 @@ export function generateTallyExcel(
         inv.paymentMode,
         item ? item.productName : 'LPG Cylinder',
         item ? item.hsnCode || '27111900' : '27111900',
-        item ? Number(item.quantity) || 0 : 1,
+        item ? Number(item.quantity) || 0 : 0,
         item ? Number(item.rate) || 0 : 0,
         item ? Number(item.taxableAmount) || 0 : Number(inv.taxableTotal) || 0,
         item ? Number(item.cgstAmount) || 0 : Number(inv.cgstTotal) || 0,

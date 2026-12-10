@@ -30,6 +30,7 @@ export const InventoryView: React.FC = () => {
   const [mvType, setMvType] = useState<InventoryMovement['type']>('Empty Return');
   const [mvBottle, setMvBottle] = useState<InventoryMovement['statusType']>('Empty');
   const [mvQty, setMvQty] = useState<number>(1);
+  const [mvOperation, setMvOperation] = useState<'add' | 'remove'>('add');
   const [mvFrom, setMvFrom] = useState<string>('Customer');
   const [mvTo, setMvTo] = useState<string>('Karmdhara Main Godown');
   const [mvRemarks, setMvRemarks] = useState<string>('');
@@ -92,20 +93,21 @@ export const InventoryView: React.FC = () => {
     const openFilled = Math.max(0, Number(prodStockFilled) || 0);
     const openEmpty = Math.max(0, Number(prodStockEmpty) || 0);
     if (editingProduct) {
-      const filledDelta = openFilled - (editingProduct.stockFilled || 0);
-      const emptyDelta = openEmpty - (editingProduct.stockEmpty || 0);
+      const filledDelta = openFilled - (Number(editingProduct.stockFilled) || 0);
+      const emptyDelta = openEmpty - (Number(editingProduct.stockEmpty) || 0);
+      const nextTrack = prodCategory === 'LPG Cylinder' || prodCategory === 'Accessory';
       updateProduct({
         ...editingProduct,
-        name: prodName,
+        name: prodName.trim(),
         sku: prodSku,
         category: prodCategory,
         hsnCode: prodHsn,
-        gstRate: Number(prodGst),
-        sellingPrice: Number(prodPrice),
+        gstRate: Number(prodGst) || 0,
+        sellingPrice: Number(prodPrice) || 0,
+        trackInventory: nextTrack,
         unit: prodUnit,
-        minStockAlert: Number(prodMinAlert)
+        minStockAlert: Number(prodMinAlert) || 0
       });
-      // Record the stock correction in the ledger (per-bucket Adjustment rows).
       if (filledDelta !== 0 || emptyDelta !== 0) {
         adjustStock(editingProduct.id, filledDelta, emptyDelta, 0, 'Stock corrected from product edit');
       }
@@ -162,6 +164,7 @@ export const InventoryView: React.FC = () => {
     setMvType(m.type);
     setMvBottle(m.statusType);
     setMvQty(m.quantity);
+    setMvOperation(typeof m.stockDelta === 'number' && m.stockDelta < 0 ? 'remove' : 'add');
     setMvFrom(m.fromLocation);
     setMvTo(m.toLocation);
     setMvRemarks(m.remarks || '');
@@ -180,6 +183,7 @@ export const InventoryView: React.FC = () => {
       type: mvType,
       statusType: mvBottle,
       quantity: qty,
+      stockDelta: mvType === 'Adjustment' ? (mvOperation === 'remove' ? -qty : qty) : undefined,
       fromLocation: mvFrom.trim() || editingMovement.fromLocation,
       toLocation: mvTo.trim() || editingMovement.toLocation,
       remarks: mvRemarks.trim() || editingMovement.remarks
@@ -247,10 +251,10 @@ export const InventoryView: React.FC = () => {
     st === 'Empty' ? 'bg-amber-100 text-amber-800' :
     st === 'In-Transit' ? 'bg-blue-100 text-blue-800' : 'bg-rose-100 text-rose-800';
 
-  const totalFilled = products.reduce((a, p) => a + p.stockFilled, 0);
-  const totalEmpty = products.reduce((a, p) => a + p.stockEmpty, 0);
-  const totalDamaged = products.reduce((a, p) => a + p.stockDamaged, 0);
-  const totalInTransit = products.reduce((a, p) => a + p.stockInTransit, 0);
+  const totalFilled = products.reduce((a, p) => a + (Number(p.stockFilled) || 0), 0);
+  const totalEmpty = products.reduce((a, p) => a + (Number(p.stockEmpty) || 0), 0);
+  const totalDamaged = products.reduce((a, p) => a + (Number(p.stockDamaged) || 0), 0);
+  const totalInTransit = products.reduce((a, p) => a + (Number(p.stockInTransit) || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -516,8 +520,8 @@ export const InventoryView: React.FC = () => {
 
       {/* Product Preview Modal */}
       {previewProduct && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl text-xs">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl text-xs">
             <div className="bg-[#061A48] text-white px-5 py-4 flex justify-between items-center border-b border-amber-400/30">
               <div>
                 <p className="text-[10px] text-amber-300 font-bold uppercase">{previewProduct.category}</p>
@@ -562,10 +566,10 @@ export const InventoryView: React.FC = () => {
       {/* Movement Preview Modal */}
       {previewMovement && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           onClick={(e) => { if (e.target === e.currentTarget) setPreviewMovement(null); }}
         >
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-3 text-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl space-y-3 text-xs">
             <div className="flex justify-between items-center border-b pb-2">
               <h3 className="font-extrabold text-sm text-slate-900">Stock Movement Voucher Preview</h3>
               <button type="button" onClick={() => setPreviewMovement(null)} className="inline-flex items-center justify-center h-9 w-9 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
@@ -658,6 +662,24 @@ export const InventoryView: React.FC = () => {
                   <input type="number" min="1" value={mvQty} onChange={e => setMvQty(Number(e.target.value))} className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold outline-none" />
                 </div>
               </div>
+              {mvType === 'Adjustment' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMvOperation('add')}
+                    className={`min-h-9 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer ${mvOperation === 'add' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300'}`}
+                  >
+                    + ADD bottles
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMvOperation('remove')}
+                    className={`min-h-9 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer ${mvOperation === 'remove' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-600 border-slate-300'}`}
+                  >
+                    − REMOVE bottles
+                  </button>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">From Location:</label>
@@ -917,7 +939,7 @@ export const InventoryView: React.FC = () => {
                 <p className="text-[11px] font-semibold text-slate-600 mt-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
                   {auditBottle} stock will become:{' '}
                   <strong className="text-slate-900">
-                    {(auditBottle === 'Filled' ? selectedProduct.stockFilled : auditBottle === 'Empty' ? selectedProduct.stockEmpty : selectedProduct.stockDamaged) + (auditOperation === 'add' ? Math.abs(auditQty || 0) : -Math.abs(auditQty || 0))} Nos
+                    {Math.max(0, (auditBottle === 'Filled' ? selectedProduct.stockFilled : auditBottle === 'Empty' ? selectedProduct.stockEmpty : selectedProduct.stockDamaged) + (auditOperation === 'add' ? Math.abs(auditQty || 0) : -Math.abs(auditQty || 0)))} Nos
                   </strong>{' '}
                   ({auditOperation === 'add' ? '+' : '−'}{Math.abs(auditQty || 0)} {auditBottle.toLowerCase()})
                 </p>
