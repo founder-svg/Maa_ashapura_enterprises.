@@ -150,6 +150,9 @@ export interface Booking {
   locationLabel?: string;
   latitude?: number;
   longitude?: number;
+  accuracy?: number;
+  capturedAt?: string;
+  mapsUrl?: string;
   productId: string;
   productName: string;
   quantity: number;
@@ -400,6 +403,9 @@ export interface SalesVisitOrder {
   locationText: string;
   latitude?: number;
   longitude?: number;
+  accuracy?: number;
+  capturedAt?: string;
+  mapsUrl?: string;
   orderDetails: string;
   productId?: string;
   quantity?: number;

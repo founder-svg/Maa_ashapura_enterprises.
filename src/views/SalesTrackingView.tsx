@@ -351,7 +351,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
   };
 
   const captureVisitGps = async () => {
-    setVGpsMsg('Capturing GPS coordinates...');
+    setVGpsMsg('Acquiring GPS coordinates...');
     try {
       const pos = await nativeGpsService.getCurrentPosition();
       const lat = pos.latitude.toFixed(5);
@@ -359,9 +359,9 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       setVLat(lat);
       setVLng(lng);
       setVLocationText(prev => prev ? `${prev.replace(/\s*\([^)]*\)$/, '')} (${lat}, ${lng})` : `GPS Pin (${lat}, ${lng})`);
-      setVGpsMsg(`GPS Locked (±${pos.accuracyMeters}m • ${pos.source === 'android_apk_background' ? 'Native Android GPS' : 'Browser GPS'})`);
-    } catch {
-      setVGpsMsg('Location permission denied — enter landmark text manually.');
+      setVGpsMsg(`GPS Locked: ${lat}, ${lng} (±${pos.accuracyMeters}m · ${pos.source === 'android_apk_background' ? 'Native Android GPS' : 'Browser GPS'})`);
+    } catch (err: any) {
+      setVGpsMsg(err?.message || 'GPS unavailable — enter landmark text manually.');
     }
   };
 
@@ -411,6 +411,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
     const cleanOrder = vOrderDetails.trim() || `${vQty} x ${prod?.name || 'Go Gas Cylinder'}`;
     const latNum = Number(vLat) || undefined;
     const lngNum = Number(vLng) || undefined;
+    const mapsUrl = latNum && lngNum ? `https://maps.google.com/?q=${latNum},${lngNum}` : undefined;
+    const capturedAt = latNum && lngNum ? new Date().toISOString() : undefined;
 
     if (editingVisit) {
       updateSalesVisit({
@@ -424,6 +426,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
         locationText: vLocationText.trim() || vAddress.trim(),
         latitude: latNum,
         longitude: lngNum,
+        capturedAt: editingVisit.capturedAt || capturedAt,
+        mapsUrl: mapsUrl || editingVisit.mapsUrl,
         productId: prod?.id,
         quantity: Number(vQty) || 1,
         orderDetails: cleanOrder,
@@ -445,6 +449,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
         locationText: vLocationText.trim() || vAddress.trim(),
         latitude: latNum,
         longitude: lngNum,
+        capturedAt,
+        mapsUrl,
         productId: prod?.id,
         quantity: Number(vQty) || 1,
         orderDetails: cleanOrder,
@@ -964,12 +970,12 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                             Focus Map
                           </button>
                           <a
-                            href={`https://maps.google.com/?q=${v.latitude},${v.longitude}`}
+                            href={v.mapsUrl || `https://maps.google.com/?q=${v.latitude},${v.longitude}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-[10px] font-bold text-emerald-700 hover:underline inline-flex items-center gap-0.5"
                           >
-                            <span>Maps Pin</span>
+                            <span>View on Map</span>
                             <ExternalLink className="w-2.5 h-2.5" />
                           </a>
                         </div>
@@ -1085,15 +1091,15 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
               </div>
             </div>
             <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap justify-end gap-2">
-              {previewVisit.latitude && previewVisit.longitude && (
+              {(previewVisit.mapsUrl || (previewVisit.latitude && previewVisit.longitude)) && (
                 <a
-                  href={`https://maps.google.com/?q=${previewVisit.latitude},${previewVisit.longitude}`}
+                  href={previewVisit.mapsUrl || `https://maps.google.com/?q=${previewVisit.latitude},${previewVisit.longitude}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-3.5 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 font-bold inline-flex items-center gap-1"
                 >
                   <MapPin className="w-3.5 h-3.5" />
-                  <span>Open Maps Pin</span>
+                  <span>View on Map</span>
                 </a>
               )}
               <button

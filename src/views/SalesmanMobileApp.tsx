@@ -170,8 +170,31 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   const [locationText, setLocationText] = useState('');
 
   const [capturingGps, setCapturingGps] = useState(false);
+  const [gpsState, setGpsState] = useState<'acquiring' | 'locked' | 'error'>('acquiring');
+  const [gpsErrorMsg, setGpsErrorMsg] = useState<string>('');
+  const [gpsCapturedAt, setGpsCapturedAt] = useState<string>('');
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [previewVisit, setPreviewVisit] = useState<SalesVisitOrder | null>(null);
+
+  // Clean form-mount GPS acquisition (never blocks form submission on desktop)
+  useEffect(() => {
+    let active = true;
+    setGpsState('acquiring');
+    setGpsErrorMsg('');
+    nativeGpsService.getCurrentPosition()
+      .then((pos) => {
+        if (!active) return;
+        setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
+        setGpsCapturedAt(new Date(pos.time || Date.now()).toISOString());
+        setGpsState('locked');
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        setGpsState('error');
+        setGpsErrorMsg(err?.message || 'GPS unavailable on this device. Enter landmark manually or tap Retry GPS.');
+      });
+    return () => { active = false; };
+  }, []);
 
   // Phase-1: salesman-side Customer Management. Salesman can register a
   // customer found during a visit; the add flows through the same store action
@@ -290,6 +313,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
           lastFixAtRef.current = Date.now();
           setLastFixAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
           setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
+          setGpsState('locked');
+          setGpsErrorMsg('');
+          setGpsCapturedAt(new Date(pos.time || Date.now()).toISOString());
           const gpsArea = `GPS ${pos.latitude.toFixed(4)}, ${pos.longitude.toFixed(4)}`;
 
           if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -460,12 +486,16 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     }
   };
 
-  // 1-Tap Capture Current GPS Location for the Visit Form
+  // 1-Tap Capture / Retry GPS Location for the Visit Form
   const handleCaptureLocation = async () => {
     setCapturingGps(true);
+    setGpsState('acquiring');
+    setGpsErrorMsg('');
     try {
       const pos = await nativeGpsService.getCurrentPosition();
       setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
+      setGpsState('locked');
+      setGpsCapturedAt(new Date(pos.time || Date.now()).toISOString());
       const formatted = `GPS: ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`;
       setLocationText((prev) => (prev && !prev.startsWith('GPS:') ? `${prev} (${formatted})` : formatted));
       updateSalesAgentLocation(matchedAgent.id, {
@@ -484,12 +514,15 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       }).catch(() => {});
       setStatusBanner({
         ok: true,
-        text: `Location captured (±${pos.accuracyMeters}m): ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`
+        text: `GPS Locked: ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)} (±${pos.accuracyMeters}m)`
       });
     } catch (err: any) {
+      const msg = err?.message || 'Turn on Phone GPS / Location to capture coordinates.';
+      setGpsState('error');
+      setGpsErrorMsg(msg);
       setStatusBanner({
         ok: false,
-        text: err?.message || 'Turn on Phone GPS / Location to auto-capture coordinates.'
+        text: msg
       });
     } finally {
       setCapturingGps(false);
@@ -516,20 +549,36 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       return;
     }
 
-    // Try refreshing GPS quietly if locationText is empty
-    let lat = liveCoords.lat;
-    let lng = liveCoords.lng;
+    // Acquire fresh GPS if not locked yet — never blocks desktop/offline submit when landmark is typed
+    let lat: number | undefined = gpsState === 'locked' ? liveCoords.lat : undefined;
+    let lng: number | undefined = gpsState === 'locked' ? liveCoords.lng : undefined;
+    let acc: number | undefined = gpsState === 'locked' ? liveCoords.acc : undefined;
+    let capturedAt: string | undefined = gpsState === 'locked' ? (gpsCapturedAt || new Date().toISOString()) : undefined;
     let finalLocation = locationText.trim();
-    if (!finalLocation) {
+    if (lat === undefined || lng === undefined || !finalLocation) {
       try {
         const fresh = await nativeGpsService.getCurrentPosition();
         lat = fresh.latitude;
         lng = fresh.longitude;
-        finalLocation = `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        acc = fresh.accuracyMeters;
+        capturedAt = new Date(fresh.time || Date.now()).toISOString();
+        setLiveCoords({ lat, lng, acc });
+        setGpsState('locked');
+        setGpsCapturedAt(capturedAt);
+        if (!finalLocation) finalLocation = `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
       } catch {
-        finalLocation = `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        if (!finalLocation && matchedAgent.latitude && matchedAgent.longitude) {
+          lat = matchedAgent.latitude;
+          lng = matchedAgent.longitude;
+          finalLocation = matchedAgent.areaName || `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        } else if (!finalLocation) {
+          finalLocation = address.trim();
+        }
       }
     }
+    const mapsUrl = typeof lat === 'number' && typeof lng === 'number'
+      ? `https://maps.google.com/?q=${lat},${lng}`
+      : undefined;
 
     const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
     const visitNo = nextSequentialCode(salesVisits.map(v => v.visitNumber), n => `SV-${String(n).padStart(4, '0')}`, 100);
@@ -561,6 +610,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       locationText: finalLocation,
       latitude: lat,
       longitude: lng,
+      accuracy: acc,
+      capturedAt,
+      mapsUrl,
       orderDetails: detailsText,
       productId: matchedProd?.id || 'prod-01',
       quantity: parsedQty,
@@ -580,6 +632,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       locationLabel: finalLocation,
       latitude: lat,
       longitude: lng,
+      accuracy: acc,
+      capturedAt,
+      mapsUrl,
       productId: matchedProd?.id || 'prod-01',
       productName: matchedProd?.name || 'Go Gas Commercial 19kg Cylinder',
       quantity: parsedQty,
@@ -594,16 +649,19 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
     addSalesVisit(newVisit);
     addBooking(linkedBooking);
-    supabaseRestService
-      .pushSalesLocationRow({
-        ...matchedAgent,
-        latitude: lat,
-        longitude: lng,
-        areaName: finalLocation,
-        status: 'On Field Visit',
-        lastUpdatedAt: nowTime
-      })
-      .catch(() => {});
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      supabaseRestService
+        .pushSalesLocationRow({
+          ...matchedAgent,
+          latitude: lat,
+          longitude: lng,
+          accuracyMeters: acc ?? matchedAgent.accuracyMeters,
+          areaName: finalLocation,
+          status: 'On Field Visit',
+          lastUpdatedAt: nowTime
+        })
+        .catch(() => {});
+    }
 
     // Clear 5 form fields & confirm upload
     setOrderDetails('');
@@ -879,7 +937,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
               </div>
             </div>
 
-            {/* 5. Location (with 1-Tap GPS Capture) */}
+            {/* 5. Location (with 1-Tap GPS Capture & Live Status) */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-black text-slate-800">5. Location (GPS Pin) *</label>
@@ -890,7 +948,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold cursor-pointer"
                 >
                   <LocateFixed className={`w-3.5 h-3.5 ${capturingGps ? 'animate-spin' : ''}`} />
-                  <span>{capturingGps ? 'Capturing GPS...' : 'Capture Live GPS'}</span>
+                  <span>{capturingGps ? 'Acquiring GPS...' : gpsState === 'error' ? 'Retry GPS' : 'Capture Live GPS'}</span>
                 </button>
               </div>
               <div className="relative">
@@ -899,9 +957,24 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
                   type="text"
                   value={locationText}
                   onChange={(e) => setLocationText(e.target.value)}
-                  placeholder={`Tap "Capture Live GPS" or type landmark (current: ${liveCoords.lat.toFixed(4)}, ${liveCoords.lng.toFixed(4)})`}
+                  placeholder={gpsState === 'locked'
+                    ? `GPS Locked (${liveCoords.lat.toFixed(5)}, ${liveCoords.lng.toFixed(5)}) — or type landmark`
+                    : 'Tap "Retry GPS" or type landmark / address manually'}
                   className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-2xl text-xs font-semibold text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
                 />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-bold px-1">
+                {gpsState === 'acquiring' && (
+                  <span className="text-blue-700 animate-pulse">Acquiring GPS coordinates...</span>
+                )}
+                {gpsState === 'locked' && (
+                  <span className="text-emerald-700">
+                    GPS Locked: {liveCoords.lat.toFixed(5)}, {liveCoords.lng.toFixed(5)} (±{liveCoords.acc}m)
+                  </span>
+                )}
+                {gpsState === 'error' && (
+                  <span className="text-rose-700 leading-snug">{gpsErrorMsg}</span>
+                )}
               </div>
             </div>
 
@@ -1101,15 +1174,15 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
                     <span>
                       <strong>Mobile:</strong> {v.mobileNumber}
                     </span>
-                    {v.latitude && v.longitude && (
+                    {(v.mapsUrl || (v.latitude && v.longitude)) && (
                       <a
-                        href={`https://www.google.com/maps?q=${v.latitude},${v.longitude}`}
+                        href={v.mapsUrl || `https://maps.google.com/?q=${v.latitude},${v.longitude}`}
                         target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-700 font-bold"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-blue-700 font-bold hover:underline"
                       >
                         <MapPin className="w-3 h-3" />
-                        <span>Map</span>
+                        <span>View on Map</span>
                         <ExternalLink className="w-2.5 h-2.5" />
                       </a>
                     )}
@@ -1248,9 +1321,22 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
                 <p className="text-[10px] font-bold uppercase text-slate-500">Mobile Number</p>
                 <p className="font-mono font-bold text-slate-900 mt-0.5">{previewVisit.mobileNumber}</p>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-[10px] font-bold uppercase text-slate-500">Location</p>
-                <p className="font-semibold text-slate-800 mt-0.5">{previewVisit.locationText}</p>
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Location</p>
+                  <p className="font-semibold text-slate-800 mt-0.5">{previewVisit.locationText}</p>
+                </div>
+                {(previewVisit.mapsUrl || (previewVisit.latitude && previewVisit.longitude)) && (
+                  <a
+                    href={previewVisit.mapsUrl || `https://maps.google.com/?q=${previewVisit.latitude},${previewVisit.longitude}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-bold text-[11px] shrink-0"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    <span>View on Map</span>
+                  </a>
+                )}
               </div>
             </div>
 

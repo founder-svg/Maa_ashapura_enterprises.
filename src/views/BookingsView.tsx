@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { Booking } from '../types';
+import { nativeGpsService } from '../services/nativeGpsService';
 
 interface BookingsViewProps {
   onConvertBookingToBill: (b: Booking) => void;
@@ -70,6 +71,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
   const [assignedStaff, setAssignedStaff] = useState('');
   const [notes, setNotes] = useState('');
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
+  const [gpsAccMeters, setGpsAccMeters] = useState<number | undefined>(undefined);
+  const [gpsCapturedAt, setGpsCapturedAt] = useState<string | undefined>(undefined);
 
   const handleSelectCustomerForBooking = (cid: string) => {
     setCustomerId(cid);
@@ -82,30 +85,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     }
   };
 
-  const captureCurrentGpsForBooking = () => {
-    if (!navigator.geolocation) {
-      setGpsStatusMsg('GPS not supported in this browser.');
-      return;
+  const captureCurrentGpsForBooking = async () => {
+    setGpsStatusMsg('Acquiring GPS...');
+    try {
+      const pos = await nativeGpsService.getCurrentPosition();
+      const lat = pos.latitude.toFixed(5);
+      const lng = pos.longitude.toFixed(5);
+      setLatitude(lat);
+      setLongitude(lng);
+      setGpsAccMeters(pos.accuracyMeters);
+      setGpsCapturedAt(new Date(pos.time || Date.now()).toISOString());
+      setLocationLabel(prev => prev ? `${prev.replace(/\s*\([^)]*\)$/, '')} (${lat}, ${lng})` : `Live GPS (${lat}, ${lng})`);
+      setGpsStatusMsg(`GPS Locked: ${lat}, ${lng} (±${pos.accuracyMeters}m)`);
+    } catch (err: any) {
+      setGpsStatusMsg(err?.message || 'GPS unavailable — enter landmark manually or Retry GPS.');
     }
-    setGpsStatusMsg('Fetching live GPS...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(5);
-        const lng = pos.coords.longitude.toFixed(5);
-        setLatitude(lat);
-        setLongitude(lng);
-        setLocationLabel(prev => prev ? `${prev.replace(/\s*\([^)]*\)$/, '')} (${lat}, ${lng})` : `Live GPS (${lat}, ${lng})`);
-        setGpsStatusMsg(`GPS Locked (±${Math.round(pos.coords.accuracy)}m)`);
-      },
-      (err) => {
-        setGpsStatusMsg(err.code === 1
-          ? 'Location permission denied — allow Location in browser Site Settings, or enter landmark manually (booking can still be saved).'
-          : err.code === 3
-            ? 'GPS timed out — move outdoors and tap Capture again, or enter landmark manually.'
-            : 'GPS position unavailable — turn on device Location, or enter landmark manually.');
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
-    );
   };
 
   const openCreateModal = () => {
@@ -173,6 +167,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
 
     const cleanLat = Number(latitude) || undefined;
     const cleanLng = Number(longitude) || undefined;
+    const cleanMapsUrl = cleanLat && cleanLng ? `https://maps.google.com/?q=${cleanLat},${cleanLng}` : undefined;
     const cleanOrderDetails = orderDetails.trim() || `${safeQty} x ${prod.name}`;
 
     if (editingBooking) {
@@ -186,6 +181,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
         locationLabel: locationLabel.trim() || undefined,
         latitude: cleanLat,
         longitude: cleanLng,
+        accuracy: gpsAccMeters ?? editingBooking.accuracy,
+        capturedAt: gpsCapturedAt ?? editingBooking.capturedAt,
+        mapsUrl: cleanMapsUrl || editingBooking.mapsUrl,
         productId: prod.id,
         productName: prod.name,
         quantity: safeQty,
@@ -208,6 +206,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
         locationLabel: locationLabel.trim() || undefined,
         latitude: cleanLat,
         longitude: cleanLng,
+        accuracy: gpsAccMeters,
+        capturedAt: gpsCapturedAt || (cleanLat && cleanLng ? new Date().toISOString() : undefined),
+        mapsUrl: cleanMapsUrl,
         productId: prod.id,
         productName: prod.name,
         quantity: safeQty,
@@ -327,16 +328,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     </td>
                     <td className="py-3 px-4 max-w-[210px]">
                       <p className="text-slate-700 truncate font-medium" title={b.customerAddress}>{b.customerAddress}</p>
-                      {b.locationLabel && (
+                      {(b.locationLabel || b.mapsUrl || (b.latitude && b.longitude)) && (
                         <a
-                          href={b.latitude && b.longitude ? `https://maps.google.com/?q=${b.latitude},${b.longitude}` : `https://maps.google.com/?q=${encodeURIComponent(b.locationLabel)}`}
+                          href={b.mapsUrl || (b.latitude && b.longitude ? `https://maps.google.com/?q=${b.latitude},${b.longitude}` : `https://maps.google.com/?q=${encodeURIComponent(b.locationLabel || b.customerAddress)}`)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 hover:underline mt-0.5"
-                          title="Open Order Location in Google Maps"
+                          title="View on Map"
                         >
                           <MapPin className="w-3 h-3 text-rose-500" />
-                          <span className="truncate max-w-[165px]">{b.locationLabel}</span>
+                          <span className="truncate max-w-[165px]">{b.locationLabel || 'View on Map'}</span>
                         </a>
                       )}
                     </td>
@@ -461,16 +462,17 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     </span>
                     <a
                       href={
-                        previewBooking.latitude && previewBooking.longitude
+                        previewBooking.mapsUrl ||
+                        (previewBooking.latitude && previewBooking.longitude
                           ? `https://maps.google.com/?q=${previewBooking.latitude},${previewBooking.longitude}`
-                          : `https://maps.google.com/?q=${encodeURIComponent(previewBooking.locationLabel || previewBooking.customerAddress)}`
+                          : `https://maps.google.com/?q=${encodeURIComponent(previewBooking.locationLabel || previewBooking.customerAddress)}`)
                       }
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-600 text-white font-bold text-[10px] hover:bg-blue-700"
                     >
                       <ExternalLink className="w-3 h-3" />
-                      <span>Map Pin</span>
+                      <span>View on Map</span>
                     </a>
                   </div>
                 )}
@@ -608,7 +610,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] cursor-pointer"
                   >
                     <Navigation className="w-3 h-3" />
-                    <span>Capture Live GPS</span>
+                    <span>{gpsStatusMsg.includes('Retry') ? 'Retry GPS' : 'Capture Live GPS'}</span>
                   </button>
                 </div>
                 <input
@@ -634,7 +636,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
                     className="w-full bg-white border border-blue-200 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
                   />
                 </div>
-                {gpsStatusMsg && <p className="text-[10px] font-bold text-emerald-700">{gpsStatusMsg}</p>}
+                {gpsStatusMsg && (
+                  <p className={`text-[10px] font-bold ${gpsStatusMsg.startsWith('GPS Locked') ? 'text-emerald-700' : gpsStatusMsg.startsWith('Acquiring') ? 'text-blue-700' : 'text-rose-700'}`}>
+                    {gpsStatusMsg}
+                  </p>
+                )}
               </div>
 
               <div>
