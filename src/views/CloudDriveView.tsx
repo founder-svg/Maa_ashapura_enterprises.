@@ -52,6 +52,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     salesVisits,
     tallyMapping,
     savedBankAccounts,
+    purchases,
     driveFiles,
     auditLogs,
     addDriveFile,
@@ -263,7 +264,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       auditLogs,
       driveFiles,
       tallyMapping,
-      savedBankAccounts
+      savedBankAccounts,
+      purchases
     });
     setBannerMsg(`Downloaded Master JSON Vault: ${file}`);
   };
@@ -284,7 +286,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       auditLogs,
       driveFiles,
       tallyMapping,
-      savedBankAccounts
+      savedBankAccounts,
+      purchases
     });
     setBannerMsg(`Downloaded Complete ZIP Disaster Recovery Archive (All CSVs + JSON): ${file}`);
   };
@@ -330,7 +333,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
         auditLogs,
         driveFiles,
         tallyMapping,
-        savedBankAccounts
+        savedBankAccounts,
+        purchases
       });
       const res = await googleDriveService.uploadBackupJson(payload);
       if (res.ok) {

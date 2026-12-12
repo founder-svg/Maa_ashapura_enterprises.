@@ -12,6 +12,7 @@ import {
   Invoice,
   PaymentReceipt,
   Product,
+  PurchaseBill,
   SavedBankAccount,
   InvoiceBankDetails,
   SalesAgentLocation,
@@ -38,7 +39,7 @@ import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClie
 import { uploadMicroJson, isCloudinaryConfigured } from '../services/cloudinaryService';
 import { githubDbService } from '../services/githubDbService';
 import { MasterVaultPayload, verifyVaultChecksum } from '../utils/disasterRecovery';
-import { nextSequentialCode } from '../utils/numbering';
+import { nextSequentialCode, getNextAvailableInvoiceNumber } from '../utils/numbering';
 
 const STORAGE_KEYS = {
   AGENCY: 'mae_lpg_agency',
@@ -56,6 +57,7 @@ const STORAGE_KEYS = {
   DRIVE_FILES: 'mae_lpg_drive_files',
   AUDIT_LOGS: 'mae_lpg_audit_logs',
   BANK_ACCOUNTS: 'mae_lpg_saved_banks',
+  PURCHASES: 'mae_lpg_purchases',
   LAST_SYNCED: 'mae_lpg_last_synced'
 };
 
@@ -159,6 +161,86 @@ function movementStockEffect(m: InventoryMovement): Partial<Record<StockBucketKe
   }
 }
 
+/**
+ * Local deletion tombstones (120s TTL): prevents an older Supabase/GitHub pull
+ * arriving mid-sync from resurrecting a deleted invoice, booking, or purchase
+ * (preserving gapless numbering after deletion across all tabs/devices).
+ */
+const DELETED_TOMBSTONES_KEY = 'mae_deleted_tombstones';
+function recordDeletedTombstone(collection: string, id?: string): void {
+  if (!id || typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(DELETED_TOMBSTONES_KEY);
+    const map: Record<string, Record<string, number>> = raw ? JSON.parse(raw) : {};
+    const now = Date.now();
+    const bucket = map[collection] || {};
+    Object.keys(bucket).forEach(k => { if (bucket[k] <= now) delete bucket[k]; });
+    bucket[id] = now + 120_000;
+    map[collection] = bucket;
+    localStorage.setItem(DELETED_TOMBSTONES_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function getDeletedTombstones(collection: string): Set<string> {
+  const result = new Set<string>();
+  if (typeof window === 'undefined') return result;
+  try {
+    const raw = localStorage.getItem(DELETED_TOMBSTONES_KEY);
+    if (!raw) return result;
+    const map: Record<string, Record<string, number>> = JSON.parse(raw);
+    const bucket = map[collection] || {};
+    const now = Date.now();
+    Object.entries(bucket).forEach(([k, exp]) => {
+      if (Number(exp) > now) result.add(k);
+    });
+  } catch {}
+  return result;
+}
+
+function clearDeletedTombstones(): void {
+  try { if (typeof window !== 'undefined') localStorage.removeItem(DELETED_TOMBSTONES_KEY); } catch {}
+}
+
+/**
+ * Merge local + remote arrays by unique id (persistence fix): a stale remote
+ * payload must NEVER erase records that exist only locally (e.g. a bill just
+ * created on this device before its push landed), and tombstones block
+ * resurrection of freshly deleted records.
+ */
+function mergeArrayById<T extends { id?: string }>(local: T[], remote: T[], tombstones?: Set<string>): T[] {
+  const stamp = (r: any) => String(r?.updatedAt || r?.createdAt || r?.lastUpdatedAt || r?.visitTime || r?.date || '');
+  const byId = new Map<string, T>();
+  const orphans: T[] = [];
+  (Array.isArray(local) ? local : []).forEach(r => {
+    if (r?.id) {
+      if (!tombstones?.has(r.id)) byId.set(r.id, r);
+    } else {
+      orphans.push(r);
+    }
+  });
+  (Array.isArray(remote) ? remote : []).forEach(r => {
+    if (!r?.id) { orphans.push(r); return; }
+    if (tombstones?.has(r.id)) return;
+    const prev = byId.get(r.id);
+    if (!prev || stamp(r) >= stamp(prev)) byId.set(r.id, r);
+  });
+  return [...byId.values(), ...orphans];
+}
+
+// Singleton coordinator so multiple components calling useLPGStore() share ONE
+// Supabase Realtime channel and ONE 10s poll loop instead of tearing each other down.
+const globalSyncCoordinator: {
+  hooksCount: number;
+  startupPulled: boolean;
+  pullFn: (opts?: { silent?: boolean }) => Promise<unknown>;
+  pullGpsFn: () => Promise<unknown>;
+} = {
+  hooksCount: 0,
+  startupPulled: false,
+  pullFn: async () => undefined,
+  pullGpsFn: async () => undefined
+};
+
 function readSalesRoster(): SalesAgentLocation[] {
   try {
     const v = getStored<SalesAgentLocation[]>(STORAGE_KEYS.SALES_TEAM, []);
@@ -179,7 +261,9 @@ function saveAndBroadcast<T>(key: string, value: T): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mae-store-updated', { detail: { key } }));
+      const dispatch = () => window.dispatchEvent(new CustomEvent('mae-store-updated', { detail: { key } }));
+      if (typeof queueMicrotask === 'function') queueMicrotask(dispatch);
+      else setTimeout(dispatch, 0);
     }
   } catch (err) {
     // Previously swallowed silently — a full localStorage quota meant the
@@ -272,21 +356,23 @@ export function useLPGStore() {
   const [driveFiles, setDriveFiles] = useState<DriveFileRecord[]>(() => getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => getStored(STORAGE_KEYS.AUDIT_LOGS, []));
   const [savedBankAccounts, setSavedBankAccounts] = useState<SavedBankAccount[]>(() => initialSavedBankAccounts());
+  const [purchases, setPurchases] = useState<PurchaseBill[]>(() => getStored(STORAGE_KEYS.PURCHASES, []));
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const pullInFlightRef = useRef(false);
   const syncPullRef = useRef<(options?: { silent?: boolean }) => Promise<{ ok: boolean; source: string; updatedCount: number }>>(
     async () => ({ ok: false, source: 'uninitialized', updatedCount: 0 })
+  );
+  const pullGpsRef = useRef<() => Promise<{ ok: boolean; team: number; visits: number }>>(
+    async () => ({ ok: false, team: 0, visits: 0 })
   );
   const autoBackupRef = useRef<() => Promise<{ push: { ok: boolean; synced: number; errors: string[] }; snap: { uploaded: number; failed: number; configured: boolean } }>>(
     async () => ({ push: { ok: false, synced: 0, errors: ['uninitialized'] }, snap: { uploaded: 0, failed: 0, configured: false } })
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => localStorage.getItem(STORAGE_KEYS.LAST_SYNCED) || '');
 
-  // Keep sibling hook consumers synchronized when another view updates localStorage
+  // Keep sibling hook consumers synchronized across views & browser tabs
   useEffect(() => {
-    const onStoreEvent = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      const key = detail?.key;
+    const syncKey = (key?: string | null) => {
       if (!key || key === STORAGE_KEYS.AGENCY) setAgencyState(getStored(STORAGE_KEYS.AGENCY, initialAgencyProfile));
       if (!key || key === STORAGE_KEYS.CUSTOMERS) setCustomers(getStored(STORAGE_KEYS.CUSTOMERS, initialCustomers));
       if (!key || key === STORAGE_KEYS.PRODUCTS) setProducts(getStored(STORAGE_KEYS.PRODUCTS, initialProducts));
@@ -302,9 +388,20 @@ export function useLPGStore() {
       if (!key || key === STORAGE_KEYS.DRIVE_FILES) setDriveFiles(getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
       if (!key || key === STORAGE_KEYS.AUDIT_LOGS) setAuditLogs(getStored(STORAGE_KEYS.AUDIT_LOGS, []));
       if (!key || key === STORAGE_KEYS.BANK_ACCOUNTS) setSavedBankAccounts(readSavedBankAccounts());
+      if (!key || key === STORAGE_KEYS.PURCHASES) setPurchases(getStored(STORAGE_KEYS.PURCHASES, []));
+    };
+    const onStoreEvent = (e: Event) => {
+      syncKey((e as CustomEvent).detail?.key);
+    };
+    const onStorageEvent = (e: StorageEvent) => {
+      if (!e.key || e.key.startsWith('mae_lpg_')) syncKey(e.key);
     };
     window.addEventListener('mae-store-updated', onStoreEvent);
-    return () => window.removeEventListener('mae-store-updated', onStoreEvent);
+    window.addEventListener('storage', onStorageEvent);
+    return () => {
+      window.removeEventListener('mae-store-updated', onStoreEvent);
+      window.removeEventListener('storage', onStorageEvent);
+    };
   }, []);
 
   const recordAudit = useCallback((module: string, action: string, itemTitle: string, details: string) => {
@@ -426,12 +523,23 @@ export function useLPGStore() {
 
   // Create new invoice + trigger inventory/ledger updates + auto-archive PDF + sync backend
   const addInvoice = (newInv: Invoice) => {
+    let savedInv = newInv;
     setInvoices(prev => {
-      const next = [newInv, ...prev];
+      const collision = prev.some(
+        i => i.status !== 'Cancelled' && i.invoiceNumber === newInv.invoiceNumber
+      );
+      if (collision) {
+        const uniqueNo = getNextAvailableInvoiceNumber(
+          prev.filter(i => i.status !== 'Cancelled').map(i => i.invoiceNumber)
+        );
+        savedInv = { ...newInv, invoiceNumber: uniqueNo };
+      }
+      const next = [savedInv, ...prev];
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
-      apiClient.syncCollection('invoices', next, `Create GST Invoice ${newInv.invoiceNumber}`).catch(() => {});
+      apiClient.syncCollection('invoices', next, `Create GST Invoice ${savedInv.invoiceNumber}`).catch(() => {});
       return next;
     });
+    newInv = savedInv;
 
     // 1. Update customer outstanding balance
     if (newInv.amountDue > 0) {
@@ -894,6 +1002,7 @@ export function useLPGStore() {
 
   const deleteInvoice = (invoiceId: string) => {
     const target = invoices.find(i => i.id === invoiceId) || null;
+    recordDeletedTombstone('invoices', invoiceId);
     setInvoices(prev => {
       const next = prev.filter(i => i.id !== invoiceId);
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
@@ -1035,6 +1144,82 @@ export function useLPGStore() {
       (Object.keys(effect) as StockBucketKey[]).forEach(b => { reversed[b] = -(effect[b] || 0); });
       applyMovementEffect(target.productId, reversed, `Stock reversal on movement delete ${movementId}`);
     }
+  };
+
+  // --- Purchases (incoming stock) -------------------------------------------
+  // Stock effects go through addMovement so every purchase quantity lands in
+  // the movement ledger: filled received (+) and empties returned to the
+  // supplier (−). Edits/deletes/cancels reconcile via corrective Adjustment
+  // movements carrying signed stockDelta.
+  const purchaseStockMovements = (p: PurchaseBill, sign: 1 | -1): InventoryMovement[] => {
+    if (p.status === 'Cancelled') return [];
+    const stamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const out: InventoryMovement[] = [];
+    (Array.isArray(p.items) ? p.items : []).forEach((item, idx) => {
+      const filled = Math.abs(Number(item.quantityFilled) || 0);
+      const empties = Math.abs(Number(item.emptyReturnedQty) || 0);
+      if (filled > 0) {
+        out.push({
+          id: `mov-pur-${Date.now()}-${idx}-f-${Math.random().toString(36).slice(2, 6)}`,
+          date: stamp, productId: item.productId, productName: item.productName,
+          type: 'Adjustment', quantity: filled, stockDelta: sign * filled, statusType: 'Filled',
+          fromLocation: p.supplierName || 'Plant / Supplier', toLocation: 'Karmdhara Main Godown',
+          referenceNo: p.purchaseNumber, performedBy: p.createdBy,
+          remarks: `Purchase ${p.purchaseNumber} · filled received`
+        });
+      }
+      if (empties > 0) {
+        out.push({
+          id: `mov-pur-${Date.now()}-${idx}-e-${Math.random().toString(36).slice(2, 6)}`,
+          date: stamp, productId: item.productId, productName: item.productName,
+          type: 'Adjustment', quantity: empties, stockDelta: -sign * empties, statusType: 'Empty',
+          fromLocation: 'Karmdhara Main Godown', toLocation: p.supplierName || 'Plant / Supplier',
+          referenceNo: p.purchaseNumber, performedBy: p.createdBy,
+          remarks: `Purchase ${p.purchaseNumber} · empties returned to supplier`
+        });
+      }
+    });
+    return out;
+  };
+
+  const addPurchase = (p: PurchaseBill) => {
+    setPurchases(prev => {
+      const next = [p, ...prev];
+      saveAndBroadcast(STORAGE_KEYS.PURCHASES, next);
+      apiClient.syncCollection('purchases', next, `Purchase bill ${p.purchaseNumber}`).catch(() => {});
+      return next;
+    });
+    purchaseStockMovements(p, 1).forEach(m => addMovement(m));
+    recordAudit('Purchases', 'PURCHASE_CREATED', p.purchaseNumber, `${p.supplierName} · ₹${(Number(p.grandTotal) || 0).toFixed(2)}`);
+  };
+
+  const updatePurchase = (updated: PurchaseBill) => {
+    const old = purchases.find(x => x.id === updated.id);
+    if (!old) return;
+    setPurchases(prev => {
+      const next = prev.map(x => (x.id === updated.id ? updated : x));
+      saveAndBroadcast(STORAGE_KEYS.PURCHASES, next);
+      apiClient.syncCollection('purchases', next, `Update purchase ${updated.purchaseNumber}`).catch(() => {});
+      return next;
+    });
+    // Reverse old effects, apply new effects (handles qty edits + Cancelled).
+    purchaseStockMovements(old, -1).forEach(m => addMovement({ ...m, id: `${m.id}-rev`, remarks: `${m.remarks} (reversal)` }));
+    purchaseStockMovements(updated, 1).forEach(m => addMovement(m));
+    recordAudit('Purchases', 'PURCHASE_UPDATED', updated.purchaseNumber, `${updated.supplierName} · ₹${(Number(updated.grandTotal) || 0).toFixed(2)}`);
+  };
+
+  const deletePurchase = (purchaseId: string) => {
+    const target = purchases.find(x => x.id === purchaseId);
+    if (!target) return;
+    recordDeletedTombstone('purchases', purchaseId);
+    setPurchases(prev => {
+      const next = prev.filter(x => x.id !== purchaseId);
+      saveAndBroadcast(STORAGE_KEYS.PURCHASES, next);
+      apiClient.syncCollection('purchases', next, `Delete purchase ${target.purchaseNumber}`).catch(() => {});
+      return next;
+    });
+    purchaseStockMovements(target, -1).forEach(m => addMovement({ ...m, id: `${m.id}-del`, remarks: `${m.remarks} (reversal on delete)` }));
+    recordAudit('Purchases', 'PURCHASE_DELETED', target.purchaseNumber, 'Removed purchase bill (stock reversed)');
   };
 
   // --- Receipt edit/delete reconciliation ------------------------------------
@@ -1316,6 +1501,7 @@ export function useLPGStore() {
 
   const deleteBooking = (bookingId: string) => {
     const target = bookings.find(b => b.id === bookingId);
+    recordDeletedTombstone('bookings', bookingId);
     setBookings(prev => {
       const next = prev.filter(b => b.id !== bookingId);
       saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
@@ -1329,7 +1515,7 @@ export function useLPGStore() {
     setDeliveries(prev => {
       const next = [d, ...prev];
       saveAndBroadcast(STORAGE_KEYS.DELIVERIES, next);
-      apiClient.syncCollection('deliveries', next, `Delivery run ${d.deliveryNumber}`).catch(() => {});
+      apiClient.syncCollection('deliveries', next, `Delivery ${d.deliveryNumber}`).catch(() => {});
       return next;
     });
     recordAudit('Deliveries', 'DELIVERY_CREATED', d.deliveryNumber, `Assigned ${d.quantity}x ${d.productName} to ${d.assignedStaff}`);
@@ -1342,7 +1528,7 @@ export function useLPGStore() {
       apiClient.syncCollection('deliveries', next, `Update delivery ${updated.deliveryNumber}`).catch(() => {});
       return next;
     });
-    recordAudit('Deliveries', 'DELIVERY_UPDATED', updated.deliveryNumber, `Updated delivery run (${updated.status})`);
+    recordAudit('Deliveries', 'DELIVERY_UPDATED', updated.deliveryNumber, `Updated delivery (${updated.status})`);
   };
 
   const deleteDelivery = (deliveryId: string) => {
@@ -1353,7 +1539,7 @@ export function useLPGStore() {
       apiClient.syncCollection('deliveries', next, `Delete delivery ${target?.deliveryNumber || deliveryId}`).catch(() => {});
       return next;
     });
-    recordAudit('Deliveries', 'DELIVERY_DELETED', target?.deliveryNumber || deliveryId, 'Deleted delivery run');
+    recordAudit('Deliveries', 'DELIVERY_DELETED', target?.deliveryNumber || deliveryId, 'Deleted delivery');
   };
 
   const completeDelivery = (deliveryId: string, emptyCollected: number, paymentCollected: number) => {
@@ -1422,7 +1608,7 @@ export function useLPGStore() {
             paymentMode: target.paymentMethod === 'Credit' ? 'Cash' : target.paymentMethod,
             referenceNo: target.deliveryNumber,
             invoiceId: target.invoiceId,
-            notes: `Collected on delivery run ${target.deliveryNumber}`,
+            notes: `Collected on delivery ${target.deliveryNumber}`,
             receivedBy: target.assignedStaff || 'Delivery Rider'
           },
           target.invoiceId
@@ -1719,7 +1905,8 @@ export function useLPGStore() {
         ['tally_mapping', setTallyMappingState, STORAGE_KEYS.TALLY_MAP],
         ['drive_files', setDriveFiles, STORAGE_KEYS.DRIVE_FILES],
         ['audit_logs', setAuditLogs, STORAGE_KEYS.AUDIT_LOGS],
-        ['saved_bank_accounts', setSavedBankAccounts, STORAGE_KEYS.BANK_ACCOUNTS]
+        ['saved_bank_accounts', setSavedBankAccounts, STORAGE_KEYS.BANK_ACCOUNTS],
+        ['purchases', setPurchases, STORAGE_KEYS.PURCHASES]
       ];
 
       const localLengths: Record<string, number> = {
@@ -1727,7 +1914,7 @@ export function useLPGStore() {
         bookings: bookings.length, deliveries: deliveries.length, movements: movements.length,
         receipts: receipts.length, expenses: expenses.length, sales_team: salesTeam.length,
         sales_visits: salesVisits.length, drive_files: driveFiles.length, audit_logs: auditLogs.length,
-        saved_bank_accounts: savedBankAccounts.length
+        saved_bank_accounts: savedBankAccounts.length, purchases: purchases.length
       };
 
       let updatedCount = 0;
@@ -1745,10 +1932,14 @@ export function useLPGStore() {
           continue;
         }
         // An empty remote collection must not silently wipe non-empty local
-        // data (stale/other-backend fallbacks made this possible). Skipping
-        // is safe: a legitimate full clear can be done explicitly in-app.
-        if (!isObjectCollection && Array.isArray(res.data) && res.data.length === 0 && (localLengths[col] || 0) > 0) {
-          console.warn(`[sync] Skipping empty remote "${col}" — local data (${localLengths[col]} records) preserved.`);
+        // data unless the user explicitly deleted items locally too.
+        const localNow: any[] = !isObjectCollection
+          ? (() => {
+              try { const v = getStored<any[]>(lsKey, []); return Array.isArray(v) ? v : []; } catch { return []; }
+            })()
+          : [];
+        if (!isObjectCollection && Array.isArray(res.data) && res.data.length === 0 && localNow.length > 0) {
+          console.warn(`[sync] Skipping empty remote "${col}" — local data (${localNow.length} records) preserved.`);
           continue;
         }
         // sales_team merge (GPS roster): full-array last-writer-wins made one
@@ -1757,6 +1948,17 @@ export function useLPGStore() {
         if (col === 'sales_team' && Array.isArray(res.data)) {
           const merged = mergeSalesRoster(readSalesRoster(), res.data as SalesAgentLocation[]);
           (setter as (v: SalesAgentLocation[]) => void)(merged);
+          saveAndBroadcast(lsKey, merged);
+          updatedCount++;
+          lastSource = res.source;
+          continue;
+        }
+        // PERSISTENCE FIX: merge by id instead of blind replacement, so a
+        // stale remote payload can never erase locally-created bills/entries
+        // that have not been pushed yet (or were pushed to a lagging replica).
+        if (!isObjectCollection && Array.isArray(res.data)) {
+          const merged = mergeArrayById(localNow, res.data, getDeletedTombstones(col));
+          setter(merged);
           saveAndBroadcast(lsKey, merged);
           updatedCount++;
           lastSource = res.source;
@@ -1815,35 +2017,63 @@ export function useLPGStore() {
     }
   };
 
-  // Keep the latest pull implementation reachable from the poll effect below.
+  // Keep the latest pull implementations reachable from the singleton coordinator below.
   syncPullRef.current = syncPullFromCloud;
+  pullGpsRef.current = pullSalesGpsFromCloud;
+  globalSyncCoordinator.pullFn = (opts) => syncPullRef.current(opts);
+  globalSyncCoordinator.pullGpsFn = () => pullGpsRef.current();
 
-  // Phase 1 multi-admin cross-device sync: background pull so entries made by
-  // User A/B/C appear on every PC without manual refresh.
-  //  - Supabase configured: silent pull every 10s while the tab is visible.
-  //  - Any cloud backend: silent pull on window focus / tab visible / back
-  //    online (GitHub mode stays focus-only to respect API budgets).
+  // Singleton cross-device Realtime + background sync hub: shared across all
+  // mounted views so switching roles/tabs never destroys the Supabase channel.
   useEffect(() => {
+    globalSyncCoordinator.hooksCount += 1;
+    if (globalSyncCoordinator.hooksCount > 1) {
+      return () => {
+        globalSyncCoordinator.hooksCount = Math.max(0, globalSyncCoordinator.hooksCount - 1);
+      };
+    }
+
     const hasRemoteBackend = () => getSupabaseConfig().configured || githubDbService.isWriteEnabled();
     const pollTick = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       if (!getSupabaseConfig().configured) return; // 10s cadence only for Supabase
-      void syncPullRef.current({ silent: true }).catch(() => {});
+      void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
     };
     const resumeTick = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       if (!hasRemoteBackend()) return;
-      void syncPullRef.current({ silent: true }).catch(() => {});
+      void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
     };
     const onVisibility = () => { if (document.visibilityState === 'visible') resumeTick(); };
+    const onBackendChanged = () => { resumeTick(); };
     const intervalId = window.setInterval(pollTick, 10000);
     window.addEventListener('focus', resumeTick);
     window.addEventListener('online', resumeTick);
+    window.addEventListener('mae-backend-config-updated', onBackendChanged);
     document.addEventListener('visibilitychange', onVisibility);
+
+    // Immediate startup hydration from cloud (once per browser session launch)
+    if (!globalSyncCoordinator.startupPulled && hasRemoteBackend()) {
+      globalSyncCoordinator.startupPulled = true;
+      void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+    }
+
+    const unsubscribeRealtime = supabaseRestService.subscribeToSalesGps((payload: any) => {
+      const table = payload?.table || payload?.new?.collection_name || '';
+      if (table === 'sales_team' || table === 'sales_pings' || table === 'sales_visits') {
+        void globalSyncCoordinator.pullGpsFn().catch(() => {});
+      } else {
+        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+      }
+    });
+
     return () => {
+      globalSyncCoordinator.hooksCount = Math.max(0, globalSyncCoordinator.hooksCount - 1);
       window.clearInterval(intervalId);
+      unsubscribeRealtime();
       window.removeEventListener('focus', resumeTick);
       window.removeEventListener('online', resumeTick);
+      window.removeEventListener('mae-backend-config-updated', onBackendChanged);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
@@ -1866,7 +2096,8 @@ export function useLPGStore() {
       ['tally_mapping', tallyMapping],
       ['drive_files', driveFiles],
       ['audit_logs', auditLogs],
-      ['saved_bank_accounts', savedBankAccounts]
+      ['saved_bank_accounts', savedBankAccounts],
+      ['purchases', purchases]
     ];
 
     let synced = 0;
@@ -1905,7 +2136,7 @@ export function useLPGStore() {
       ['bookings', bookings], ['deliveries', deliveries], ['movements', movements], ['receipts', receipts],
       ['expenses', expenses], ['sales_team', salesTeam], ['sales_visits', salesVisits],
       ['tally_mapping', tallyMapping], ['drive_files', driveFiles], ['audit_logs', auditLogs],
-      ['saved_bank_accounts', savedBankAccounts]
+      ['saved_bank_accounts', savedBankAccounts], ['purchases', purchases]
     ];
     let uploaded = 0;
     let failed = 0;
@@ -1972,7 +2203,8 @@ export function useLPGStore() {
       ['receipts', vault.receipts], ['expenses', vault.expenses],
       ['salesTeam', (vault as any).salesTeam], ['salesVisits', (vault as any).salesVisits],
       ['driveFiles', vault.driveFiles], ['auditLogs', (vault as any).auditLogs],
-      ['savedBankAccounts', (vault as any).savedBankAccounts]
+      ['savedBankAccounts', (vault as any).savedBankAccounts],
+      ['purchases', (vault as any).purchases]
     ];
     for (const [name, value] of arrayCollections) {
       if (value !== undefined && !Array.isArray(value)) {
@@ -2011,6 +2243,7 @@ export function useLPGStore() {
     if (Array.isArray(vault.driveFiles)) { setDriveFiles(vault.driveFiles); saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, vault.driveFiles); }
     if (Array.isArray((vault as any).auditLogs)) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
     if (Array.isArray((vault as any).savedBankAccounts)) { setSavedBankAccounts((vault as any).savedBankAccounts); saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, (vault as any).savedBankAccounts); }
+    if (Array.isArray((vault as any).purchases)) { setPurchases((vault as any).purchases); saveAndBroadcast(STORAGE_KEYS.PURCHASES, (vault as any).purchases); }
     pullPausedUntilRef.current = Date.now() + 60000;
     recordAudit('Disaster Recovery', 'VAULT_RESTORED', 'Master Database Backup', `Restored ${vault.invoices?.length || 0} invoices & ${vault.customers?.length || 0} customers`);
   };
@@ -2018,6 +2251,7 @@ export function useLPGStore() {
   // Reset only demo data keys (preserving cloud backend connection tokens!)
   const resetDemoData = () => {
     pullPausedUntilRef.current = Date.now() + 60000;
+    clearDeletedTombstones();
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
     const initBanks = initialSavedBankAccounts();
     setAgencyState(initialAgencyProfile);
@@ -2035,6 +2269,8 @@ export function useLPGStore() {
     setDriveFiles(initialDriveFiles);
     setAuditLogs([]);
     setSavedBankAccounts(initBanks);
+    setPurchases([]);
+    saveAndBroadcast(STORAGE_KEYS.PURCHASES, []);
     saveAndBroadcast(STORAGE_KEYS.AGENCY, initialAgencyProfile);
     saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, initialCustomers);
     saveAndBroadcast(STORAGE_KEYS.PRODUCTS, initialProducts);
@@ -2055,6 +2291,7 @@ export function useLPGStore() {
   // Factory reset for go-live: clears ALL business data (keeps cloud/backend connection keys + product catalog)
   const factoryResetAllData = () => {
     pullPausedUntilRef.current = Date.now() + 60000;
+    clearDeletedTombstones();
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
     try {
       Object.keys(localStorage).forEach(k => {
@@ -2077,6 +2314,8 @@ export function useLPGStore() {
     setDriveFiles([]);
     setAuditLogs([]);
     setSavedBankAccounts([]);
+    setPurchases([]);
+    saveAndBroadcast(STORAGE_KEYS.PURCHASES, []);
     saveAndBroadcast(STORAGE_KEYS.AGENCY, emptyAgency);
     saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, []);
     saveAndBroadcast(STORAGE_KEYS.PRODUCTS, initialProducts);
@@ -2143,6 +2382,10 @@ export function useLPGStore() {
     deleteSalesVisit,
     tallyMapping,
     setTallyMapping,
+    purchases,
+    addPurchase,
+    updatePurchase,
+    deletePurchase,
     savedBankAccounts,
     addSavedBankAccount,
     deleteSavedBankAccount,

@@ -698,6 +698,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
               {liveCoords.lat.toFixed(5)}, {liveCoords.lng.toFixed(5)} (±{liveCoords.acc}m)
               {lastFixAt ? <> · fix {lastFixAt}</> : null}
             </p>
+            {isGpsTracking && !lastFixAt && (
+              <p className="text-[10px] font-bold text-amber-300 mt-0.5 animate-pulse">Acquiring GPS… (allow location permission &amp; stay outdoors)</p>
+            )}
             {!isNativeApk && isGpsTracking && (
               <p className="text-[9px] text-slate-300/80 mt-0.5">Browser mode: keep this tab open for continuous tracking.</p>
             )}
@@ -708,6 +711,32 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
             )}
           </div>
 
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const p = await nativeGpsService.getCurrentPosition();
+                if (gpsPosHandlerRef.current) {
+                  gpsPosHandlerRef.current(p);
+                } else {
+                  setLiveCoords({ lat: p.latitude, lng: p.longitude, acc: p.accuracyMeters });
+                  setLastFixAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+                  updateSalesAgentLocation(matchedAgent.id, {
+                    latitude: p.latitude, longitude: p.longitude, accuracyMeters: p.accuracyMeters,
+                    areaName: `GPS: ${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`, status: 'On Field Visit',
+                    batteryPercent: batteryRef.current
+                  });
+                }
+                setStatusBanner({ ok: true, text: `GPS Locked (±${p.accuracyMeters}m): ${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}` });
+              } catch (err: any) {
+                setStatusBanner({ ok: false, text: err?.message || 'Unable to read GPS. Turn on Location and tap Retry GPS.' });
+              }
+            }}
+            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl font-black text-[11px] shadow-md bg-white/10 hover:bg-white/20 text-white border border-white/20 transition cursor-pointer shrink-0 min-h-9"
+            title="Retry / refresh GPS fix now"
+          >
+            <LocateFixed className="w-3.5 h-3.5" /> Retry GPS
+          </button>
           <button
             type="button"
             onClick={handleToggleGpsTracking}

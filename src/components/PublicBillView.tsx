@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Invoice, AgencyProfile } from '../types';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
+import { printElementById } from '../utils/printUtils';
 import { formatINR } from '../utils/gstCalculator';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
@@ -56,7 +57,7 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
   };
 
   const handlePrint = () => {
-    window.print();
+    printElementById('invoice-print-root');
   };
 
   return (
@@ -119,7 +120,7 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
       )}
 
       {/* Main Printable Tax Invoice Sheet */}
-      <div className="w-full max-w-4xl bg-white rounded-2xl shadow-xl border border-slate-300 p-6 sm:p-8 text-xs print:p-0 print:border-none print:shadow-none">
+      <div id="invoice-print-root" className="w-full max-w-4xl bg-white rounded-2xl shadow-xl border border-slate-300 p-6 sm:p-8 text-xs print:p-0 print:border-none print:shadow-none">
         
         {/* Header Block */}
         <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b-2 border-[#061A48]">
@@ -299,9 +300,26 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
               <span>Grand Total:</span>
               <span className="text-orange-400">{formatINR(invoice.grandTotal)}</span>
             </div>
-            <div className="flex justify-between py-1 pt-2">
-              <span className="text-slate-600">Amount Received / Paid:</span>
+            {/* Payment Summary */}
+            <div className="flex items-center justify-between py-1 pt-2">
+              <span className="text-[10px] font-black uppercase tracking-wide text-slate-500">Payment Summary</span>
+              <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                (invoice.paymentStatus || '') === 'PAID' || (Number(invoice.amountDue) || 0) <= 0
+                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  : (Number(invoice.amountPaid) || 0) > 0
+                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                    : 'bg-rose-100 text-rose-800 border border-rose-300'
+              }`}>
+                {(invoice.paymentStatus || ((Number(invoice.amountDue) || 0) <= 0 ? 'PAID' : (Number(invoice.amountPaid) || 0) > 0 ? 'PARTIAL' : 'UNPAID'))}
+              </span>
+            </div>
+            <div className="flex justify-between py-1">
+              <span className="text-slate-600">Amount Collected:</span>
               <span className="font-bold text-emerald-700">{formatINR(invoice.amountPaid)}</span>
+            </div>
+            <div className="flex justify-between py-1">
+              <span className="text-slate-600">Payment Mode:</span>
+              <span className="font-semibold text-slate-800">{invoice.paymentMode === 'Credit' ? 'Credit (Pending)' : invoice.paymentMode}{invoice.paymentDate ? ` · ${invoice.paymentDate}` : ''}</span>
             </div>
             <div className="flex justify-between py-1 border-t border-slate-200">
               <span className="text-slate-700 font-bold">Balance Due:</span>

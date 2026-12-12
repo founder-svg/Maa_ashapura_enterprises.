@@ -46,6 +46,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   const [editAmountPaid, setEditAmountPaid] = useState<number>(0);
   const [editNotes, setEditNotes] = useState('');
   const [editItems, setEditItems] = useState<InvoiceItem[]>([]);
+  const [saveToast, setSaveToast] = useState<string>('');
 
   const recalculateItems = (items: InvoiceItem[], isInterState: boolean) =>
     items.map(item => {
@@ -117,12 +118,18 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
       grandTotal: editTotals.grandTotal,
       amountInWords: numberToWordsINR(editTotals.grandTotal),
       paymentMode: editPaymentMode,
+      paymentStatus: editTotals.amountDue <= 0 ? 'PAID' : (editTotals.safePaid > 0 ? 'PARTIAL' : 'UNPAID'),
+      paymentDate: editTotals.safePaid > 0 ? (editingInvoice.paymentDate || editDate) : undefined,
       amountPaid: editTotals.safePaid,
       amountDue: editTotals.amountDue,
       status: editTotals.status,
       notes: editNotes.trim() || undefined,
     });
     setEditingInvoice(null);
+    const toastMsg = `Bill #${editingInvoice.invoiceNumber} saved`;
+    setSaveToast(`${toastMsg} successfully`);
+    window.dispatchEvent(new CustomEvent('mae-toast', { detail: { text: toastMsg } }));
+    window.setTimeout(() => setSaveToast(''), 4000);
   };
 
   const handleDeleteInvoice = (inv: Invoice) => {
@@ -181,6 +188,11 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {saveToast && (
+        <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 rounded-xl px-3.5 py-2.5">
+          <CheckCircle className="w-4 h-4" /> {saveToast}
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
         <div>
@@ -193,6 +205,11 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5">
+          {saveToast && (
+            <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
+              {saveToast}
+            </span>
+          )}
           <button
             onClick={handleExportCSV}
             className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl text-xs font-semibold transition-colors"
@@ -604,7 +621,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-[#061A48] hover:bg-blue-900 text-white font-bold cursor-pointer"
               >
-                Update GST Invoice
+                Save Bill
               </button>
             </div>
           </form>

@@ -97,10 +97,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
         setLocationLabel(prev => prev ? `${prev.replace(/\s*\([^)]*\)$/, '')} (${lat}, ${lng})` : `Live GPS (${lat}, ${lng})`);
         setGpsStatusMsg(`GPS Locked (±${Math.round(pos.coords.accuracy)}m)`);
       },
-      () => {
-        setGpsStatusMsg('Could not access GPS permission — enter landmark manually.');
+      (err) => {
+        setGpsStatusMsg(err.code === 1
+          ? 'Location permission denied — allow Location in browser Site Settings, or enter landmark manually (booking can still be saved).'
+          : err.code === 3
+            ? 'GPS timed out — move outdoors and tap Capture again, or enter landmark manually.'
+            : 'GPS position unavailable — turn on device Location, or enter landmark manually.');
       },
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
     );
   };
 
@@ -219,6 +223,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     setShowFormModal(false);
     setEditingBooking(null);
     if (status === 'Confirmed') setStatusFilter('Confirmed');
+    window.dispatchEvent(new CustomEvent('mae-toast', { detail: { text: editingBooking ? `Booking ${editingBooking.bookingNumber} updated` : 'Booking saved' } }));
   };
 
   const handleDelete = (b: Booking) => {

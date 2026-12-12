@@ -390,6 +390,12 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F2 8.5 Tf 328 ${summaryBoxY - 144} Td (Balance Outstanding Due:) Tj ET`);
     streamCommands.push(`BT /F2 9.5 Tf 485 ${summaryBoxY - 144} Td (Rs. ${this.amt(invoice.amountDue)}) Tj ET`);
 
+    // Payment Summary line (status / mode / date)
+    const payStatus = invoice.paymentStatus || ((Number(invoice.amountDue) || 0) <= 0 ? 'PAID' : (Number(invoice.amountPaid) || 0) > 0 ? 'PARTIAL' : 'UNPAID');
+    const payDetail = `${payStatus} via ${invoice.paymentMode === 'Credit' ? 'Credit (Pending)' : (invoice.paymentMode || 'Cash')}${invoice.paymentDate ? ` on ${invoice.paymentDate}` : ''}`;
+    streamCommands.push(`0 0 0 rg`);
+    streamCommands.push(`BT /F2 7.5 Tf 328 ${summaryBoxY - 160} Td (${this.escapePdfText(`Payment: ${payDetail}`)}) Tj ET`);
+
     // Signatures
     const bottomY = summaryBoxY - 180;
     streamCommands.push(`0 0 0 rg`);
@@ -428,7 +434,8 @@ class LpgPdfGenerator {
     if (wixfoxLogo) pdfImages.push({ name: 'Im1', ...wixfoxLogo });
     const { blob, sizeKB } = this.buildPdfBlob(contentStream, pdfImages);
     const cleanInvNo = (invoice.invoiceNumber || 'INV').replace(/[^a-zA-Z0-9-_]/g, '_');
-    const fileName = `Invoice_${cleanInvNo}.pdf`;
+    const cleanCust = (invoice.customerName || 'Customer').replace(/[^a-zA-Z0-9-_]+/g, '_').replace(/^_+|_+$/g, '') || 'Customer';
+    const fileName = `Invoice_${cleanInvNo}_${cleanCust}.pdf`;
 
     return { blob, sizeKB, fileName };
   }

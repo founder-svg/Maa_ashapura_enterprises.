@@ -1,10 +1,9 @@
-﻿import React from 'react';
+import React from 'react';
 import { 
   LayoutDashboard, 
   ReceiptText, 
   FileSpreadsheet, 
-  Flame, 
-  Truck, 
+  Flame,
   Users, 
   CreditCard, 
   Building2, 
@@ -19,7 +18,8 @@ import {
   DatabaseBackup,
   Navigation,
   LogOut,
-  UserPlus
+  UserPlus,
+  ShoppingCart
 } from 'lucide-react';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
@@ -53,7 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'invoices' as NavTab, label: 'Invoices & Sales', icon: FileSpreadsheet },
         { id: 'tally' as NavTab, label: 'Tally Accounting Module', icon: Database, badge: 'XML' },
         { id: 'bookings' as NavTab, label: 'Bookings & Refills', icon: CalendarCheck },
-        { id: 'deliveries' as NavTab, label: 'Delivery Runs', icon: Truck },
+        { id: 'purchases' as NavTab, label: 'Purchases', icon: ShoppingCart },
         { id: 'sales_tracking' as NavTab, label: 'Salesman GPS & Visits', icon: Navigation, badge: 'LIVE' },
       ]
     },
@@ -112,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="min-w-0">
               <p className="text-[9px] font-bold text-amber-300 tracking-wider uppercase leading-none mb-1">
-                || à¤œà¤¯ à¤¶à¥à¤°à¥€ à¤†à¤¶à¤¾à¤ªà¥à¤°à¤¾ à¤®à¤¾à¤ ||
+                || जय श्री आशापुरा माँ ||
               </p>
               <h1 className="font-black text-white text-sm tracking-tight leading-tight drop-shadow-xs">
                 MAA ASHAPURA
@@ -122,7 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
               <span className="text-[9px] text-amber-100/80 flex items-center gap-1 mt-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>
-                Anjar â€“ Kutch | FY 26-27
+                Anjar – Kutch | FY 26-27
               </span>
             </div>
           </div>
@@ -233,7 +233,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </a>
 
-          <p className="text-center text-[9px] text-slate-600 font-medium" title="Running build â€” use this to confirm the latest deploy">
+          <p className="text-center text-[9px] text-slate-600 font-medium" title="Running build — use this to confirm the latest deploy">
             Build {typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : 'dev'}
           </p>
         </div>

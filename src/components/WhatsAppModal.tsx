@@ -76,7 +76,8 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
   if (invoice) {
     const cleanInvNo = (invoice.invoiceNumber || 'INV').replace(/[^a-zA-Z0-9-_]/g, '_');
-    fileName = `Invoice_${cleanInvNo}.pdf`;
+    const cleanCustName = (invoice.customerName || 'Customer').replace(/[^a-zA-Z0-9-_]+/g, '_').replace(/^_+|_+$/g, '') || 'Customer';
+    fileName = `Invoice_${cleanInvNo}_${cleanCustName}.pdf`;
     title = `Send Invoice PDF to WhatsApp (${invoice.invoiceNumber})`;
     subtitle = `Official GST Tax Invoice vector PDF for ${invoice.customerName}`;
     whatsappMessage = formatWhatsAppInvoicePdfMessage(invoice, agencyName, agencyPhone, fileName);
@@ -147,6 +148,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
    */
   const handleDownloadAndLaunchWhatsApp = () => {
     downloadFn();
+    window.alert(`PDF bill "${fileName}" has been downloaded to your Downloads folder.\n\nWhatsApp will open next — please attach the downloaded PDF file in the chat (paperclip icon → Document).`);
 
     const targetPhone = getFormattedPhone();
     const encodedText = encodeURIComponent(whatsappMessage);

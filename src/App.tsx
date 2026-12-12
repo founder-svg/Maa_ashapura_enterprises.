@@ -9,7 +9,7 @@ import { NewBillingView } from './views/NewBillingView';
 import { InvoicesListView } from './views/InvoicesListView';
 import { InventoryView } from './views/InventoryView';
 import { BookingsView } from './views/BookingsView';
-import { DeliveriesView } from './views/DeliveriesView';
+import { PurchaseView } from './views/PurchaseView';
 import { SalesTrackingView } from './views/SalesTrackingView';
 import { CustomersView } from './views/CustomersView';
 import { AddCustomerView } from './views/AddCustomerView';
@@ -33,7 +33,7 @@ import { AuthUser, canUserAccessTab, getDefaultLandingTab } from './types/auth';
 
 const TAB_LABELS: Partial<Record<NavTab, string>> = {
   dashboard: 'Dashboard', billing: 'New Billing', invoices: 'Invoices', bookings: 'Bookings',
-  deliveries: 'Deliveries', sales_tracking: 'Sales Tracking', inventory: 'Inventory',
+  purchases: 'Purchases', sales_tracking: 'Sales Tracking', inventory: 'Inventory',
   customers: 'Customers', add_customer: 'Add New Customer', payments: 'Payments',
   expenses: 'Expenses', tally: 'Tally Center', drives: 'Cloud Drive', data: 'Data Manager', reports: 'Reports',
   settings: 'Settings'
@@ -56,6 +56,23 @@ export const App: React.FC = () => {
   // Public Online Bill Viewer State (opened from WhatsApp link)
   const [publicBillInvoice, setPublicBillInvoice] = useState<Invoice | null>(null);
   const [bookingDraft, setBookingDraft] = useState<Booking | null>(null);
+  const [globalToast, setGlobalToast] = useState<string>('');
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const onToast = (e: Event) => {
+      const text = (e as CustomEvent<{ text?: string }>).detail?.text || '';
+      if (!text) return;
+      setGlobalToast(text);
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => setGlobalToast(''), 4000);
+    };
+    window.addEventListener('mae-toast', onToast);
+    return () => {
+      window.removeEventListener('mae-toast', onToast);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
 
   const {
     agency,
@@ -172,8 +189,10 @@ export const App: React.FC = () => {
     setWhatsappCustomer(cust);
   };
 
-  const handleInvoiceCreated = (inv: Invoice) => {
-    setSelectedInvoice(inv);
+  const handleInvoiceCreated = (inv: Invoice, openPreview = true) => {
+    if (openPreview) {
+      setSelectedInvoice(inv);
+    }
   };
 
   const handleConvertBookingToBill = (b: Booking) => {
@@ -280,8 +299,8 @@ export const App: React.FC = () => {
         return renderProtectedTab('inventory', <InventoryView />);
       case 'bookings':
         return renderProtectedTab('bookings', <BookingsView onConvertBookingToBill={handleConvertBookingToBill} />);
-      case 'deliveries':
-        return renderProtectedTab('deliveries', <DeliveriesView />);
+      case 'purchases':
+        return renderProtectedTab('purchases', <PurchaseView />);
       case 'sales_tracking':
         return renderProtectedTab(
           'sales_tracking',
@@ -430,6 +449,14 @@ export const App: React.FC = () => {
         onPushToCloud={syncPushAllToCloud}
         lastSyncedAt={lastSyncedAt}
       />
+
+      {/* Global Save Toast Banner (above modals) */}
+      {globalToast && (
+        <div className="no-print fixed bottom-5 right-5 z-[90] bg-emerald-700 text-white px-4 py-2.5 rounded-xl shadow-2xl border border-emerald-400/50 text-xs font-extrabold flex items-center gap-2">
+          <span>✓</span>
+          <span>{globalToast}</span>
+        </div>
+      )}
     </div>
   );
 };

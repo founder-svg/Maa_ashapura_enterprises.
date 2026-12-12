@@ -1,4 +1,4 @@
-﻿import { todayLocalISO } from '../utils/dateUtils';
+import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { 
   TrendingUp, 
@@ -40,15 +40,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSendWhatsApp,
   currentUser = null
 }) => {
-  const { invoices, products, customers, bookings, deliveries, deleteInvoice, tallyMapping } = useLPGStore();
+  const { invoices, products, customers, bookings, deleteInvoice, tallyMapping } = useLPGStore();
+
+  // Cancelled bookings/refills NEVER count toward dashboard metrics (Issue #11).
+  const isCancelledBooking = (b: { status?: string }) => {
+    const s = (b.status || '').trim().toLowerCase();
+    return s === 'cancelled' || s === 'canceled';
+  };
+  const activeBookings = bookings.filter(b => !isCancelledBooking(b));
+  const activeBookedCylinders = activeBookings.reduce((acc, b) => acc + (Number(b.quantity) || 0), 0);
   const canOpen = (tab: NavTab) => canUserAccessTab(currentUser, tab);
 
-  // Financial calculations
+  // Financial calculations (cancelled invoices excluded from every metric)
+  const activeInvoices = invoices.filter(i => !isCancelledBooking(i));
   const todayDateStr = todayLocalISO();
-  const todayInvoices = invoices.filter(i => i.date === todayDateStr);
-  const todaySales = todayInvoices.reduce((acc, i) => acc + i.grandTotal, 0);
-  const totalOutstanding = customers.reduce((acc, c) => acc + (c.outstandingBalance || 0), 0);
-  const totalInvoicesCount = invoices.length;
+  const todayInvoices = activeInvoices.filter(i => i.date === todayDateStr);
+  const todaySales = todayInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
+  const totalOutstanding = customers.reduce((acc, c) => acc + (Number(c.outstandingBalance) || 0), 0);
+  const totalInvoicesCount = activeInvoices.length;
 
   // Inventory totals
   const totalFilled = products.reduce((acc, p) => acc + (Number(p.stockFilled) || 0), 0);
@@ -57,16 +66,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalInTransit = products.reduce((acc, p) => acc + (Number(p.stockInTransit) || 0), 0);
   const filledPct = totalFilled + totalEmpty > 0 ? Math.round((totalFilled / (totalFilled + totalEmpty)) * 100) : 0;
 
-  // Active bookings & deliveries
-  const pendingDeliveries = deliveries.filter(d => d.status === 'Out for Delivery' || d.status === 'Pending').length;
-
   // Tally module state + handlers
   const [tallyErr, setTallyErr] = useState('');
   const [tallyMsg, setTallyMsg] = useState('');
 
-  const grandTallyTotal = invoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
-  const grandTallyCgst = invoices.reduce((acc, i) => acc + (Number(i.cgstTotal) || 0), 0);
-  const grandTallySgst = invoices.reduce((acc, i) => acc + (Number(i.sgstTotal) || 0), 0);
+  const grandTallyTotal = activeInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
+  const grandTallyCgst = activeInvoices.reduce((acc, i) => acc + (Number(i.cgstTotal) || 0), 0);
+  const grandTallySgst = activeInvoices.reduce((acc, i) => acc + (Number(i.sgstTotal) || 0), 0);
 
   const handleTallyExport = (kind: 'csv' | 'excel' | 'xml') => {
     if (invoices.length === 0) {
@@ -233,7 +239,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {totalEmpty} <span className="text-sm font-normal text-slate-500">Nos</span>
           </p>
           <div className="flex items-center gap-1.5 mt-2 text-xs text-indigo-700 font-medium">
-            <span>{totalInTransit} in transit on routes</span>
+            <span>{totalInTransit} in transit (plant refill)</span>
           </div>
         </div>
       </div>
@@ -487,7 +493,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {invoices.slice(0, 5).map(inv => (
+                  {activeInvoices.slice(0, 5).map(inv => (
                     <tr key={inv.id} className="hover:bg-slate-50 group">
                       <td className="py-2.5 font-mono font-semibold text-blue-900">
                         {inv.invoiceNumber}
@@ -575,12 +581,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-bold text-slate-900 text-sm">Refill Bookings Queue</h3>
               <span className="text-xs bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">
-                {bookings.length} Orders
+                {activeBookings.length} Orders · {activeBookedCylinders} Cyl
               </span>
             </div>
+            <p className="text-[11px] text-slate-500 -mt-1 mb-2">Cancelled bookings are excluded from counts &amp; cylinder totals.</p>
 
             <div className="space-y-2.5">
-              {bookings.slice(0, 4).map(b => (
+              {activeBookings.slice(0, 4).map(b => (
                 <div key={b.id} className="p-3 rounded-xl border border-slate-200/90 bg-slate-50/50 hover:bg-slate-50 transition-colors text-xs">
                   <div className="flex justify-between items-start">
                     <p className="font-bold text-slate-900">{b.customerName}</p>

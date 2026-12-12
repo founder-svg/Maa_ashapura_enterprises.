@@ -66,10 +66,32 @@
   animation: sacredHaloBreath 3.4s ease-in-out infinite;
 }
 
+#print-portal {
+  display: none;
+}
+
 @media print {
   body {
     background: white !important;
     color: black !important;
+  }
+  /* Single-copy invoice printing: only the cloned invoice sheet prints. */
+  body.printing-invoice #root {
+    display: none !important;
+  }
+  body.printing-invoice #print-portal {
+    display: block !important;
+  }
+  #print-portal .print-clone {
+    max-height: none !important;
+    overflow: visible !important;
+    width: 100% !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  #print-portal .print-clone * {
+    max-height: none !important;
   }
   .divine-logo-glow,
   .divine-logo-badge {

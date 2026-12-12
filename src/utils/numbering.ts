@@ -35,6 +35,40 @@ export function nextSequentialCode(
   return make(max + 1);
 }
 
+/**
+ * GAPLESS GST invoice numbering (compliance requirement):
+ * returns the LOWEST missing positive integer among active invoice numbers.
+ * Example: active {001, 002, 004} -> 003 (a deleted 003 is reused, NOT skipped
+ * to 005). Once 003 is filled, next is 005.
+ *
+ * Width: preserves the trailing-digit width already in use (existing series
+ * like MAE/2026-27/00029 stays zero-padded to 5); a fresh series uses 3
+ * (001, 002, ...). Pass `existingNumbers` = ACTIVE invoices only
+ * (non-deleted; callers should also exclude Cancelled).
+ */
+export function getNextAvailableInvoiceNumber(
+  existingNumbers: Array<string | null | undefined>,
+  opts?: { prefix?: string; width?: number }
+): string {
+  const prefix = opts?.prefix ?? 'MAE/2026-27/';
+  const used = new Set<number>();
+  let detectedWidth = 0;
+  for (const code of existingNumbers || []) {
+    if (!code) continue;
+    const m = String(code).match(/(\d+)\s*$/);
+    if (!m) continue;
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > 0) {
+      used.add(n);
+      if (m[1].length > detectedWidth) detectedWidth = m[1].length;
+    }
+  }
+  let next = 1;
+  while (used.has(next)) next++;
+  const width = opts?.width ?? Math.max(3, detectedWidth);
+  return `${prefix}${next.toString().padStart(width, '0')}`;
+}
+
 const COUNTER_PREFIX = 'mae_number_counter:';
 
 /**

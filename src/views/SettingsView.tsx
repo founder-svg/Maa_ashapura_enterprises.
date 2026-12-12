@@ -341,7 +341,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
         <div>
           <h4 className="font-bold text-rose-900 text-sm">Factory Reset (Go-Live) - Clear All Business Data</h4>
           <p className="text-xs text-rose-700 mt-0.5">
-            Clears customers, invoices, bookings, deliveries, payments, expenses, sales visits, drive files and logs so the client can start fresh. Keeps agency profile, product catalog, and cloud/backend connection settings.
+            Clears customers, invoices, bookings, purchases, payments, expenses, sales visits, drive files and logs so the client can start fresh. Keeps agency profile, product catalog, and cloud/backend connection settings.
           </p>
         </div>
         <button

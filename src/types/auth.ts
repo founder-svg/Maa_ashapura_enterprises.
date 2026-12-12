@@ -7,7 +7,7 @@ export type NavTab =
   | 'billing'
   | 'invoices'
   | 'bookings'
-  | 'deliveries'
+  | 'purchases'
   | 'sales_tracking'
   | 'inventory'
   | 'customers'
@@ -58,7 +58,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'billing',
     'invoices',
     'bookings',
-    'deliveries',
+    'purchases',
     'sales_tracking',
     'inventory',
     'customers',
@@ -76,7 +76,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'billing',
     'invoices',
     'bookings',
-    'deliveries',
+    'purchases',
     'sales_tracking',
     'inventory',
     'customers',
@@ -88,7 +88,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
   godown: [
     'dashboard',
     'bookings',
-    'deliveries',
+    'purchases',
     'inventory',
     'sales_tracking',
     'customers',
@@ -98,8 +98,7 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'sales_tracking',
     'bookings',
     'customers',
-    'add_customer',
-    'deliveries'
+    'add_customer'
   ],
   accountant: [
     'dashboard',

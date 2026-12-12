@@ -122,6 +122,10 @@ export interface Invoice {
   amountDue: number;
   paymentMode: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque' | 'Credit';
   paymentReference?: string;
+  /** Derived payment state shown on the invoice: PAID / PARTIAL / UNPAID. */
+  paymentStatus?: 'PAID' | 'PARTIAL' | 'UNPAID';
+  /** Date the amountPaid was collected (billing date when paid at billing). */
+  paymentDate?: string;
   status: InvoiceStatus;
   notes?: string;
   emptyReturnedTotal: number;
@@ -253,6 +257,59 @@ export interface AgencyProfile {
   /** Optional explicit logo width/height (pt) for PDF rendering. */
   logoWidth?: number;
   logoHeight?: number;
+}
+
+export type PurchasePaymentStatus = 'PAID' | 'PARTIAL' | 'UNPAID';
+
+export interface PurchaseItem {
+  id: string;
+  productId: string;
+  productName: string;
+  hsnCode: string;
+  /** Filled cylinders purchased (received into filled stock). */
+  quantityFilled: number;
+  /** Empty cylinders returned to supplier/plant with this purchase. */
+  emptyReturnedQty: number;
+  unit: string;
+  rate: number;
+  discount: number;
+  taxableAmount: number;
+  gstRate: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  totalTax: number;
+  lineTotal: number;
+}
+
+/** Incoming cylinder purchase from supplier/plant (mirrors the sales invoice structure). */
+export interface PurchaseBill {
+  id: string;
+  /** Purchase bill / supplier invoice number, e.g. PUR/2026-27/001 or supplier's own number. */
+  purchaseNumber: string;
+  supplierInvoiceNumber?: string;
+  date: string;
+  supplierName: string;
+  vehicleNo?: string;
+  isInterState: boolean;
+  items: PurchaseItem[];
+  taxableTotal: number;
+  cgstTotal: number;
+  sgstTotal: number;
+  igstTotal: number;
+  totalGst: number;
+  roundOff: number;
+  grandTotal: number;
+  amountInWords: string;
+  amountPaid: number;
+  amountDue: number;
+  paymentMode: 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque' | 'Credit';
+  paymentStatus: PurchasePaymentStatus;
+  paymentDate?: string;
+  status: 'Active' | 'Cancelled';
+  notes?: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface TallyMapping {

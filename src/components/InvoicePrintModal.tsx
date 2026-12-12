@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { 
   X, 
   Printer, 
@@ -23,6 +23,7 @@ const amt = (value: unknown): string => {
   return (Number.isFinite(n) ? n : 0).toFixed(2);
 };
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
+import { printElementById } from '../utils/printUtils';
 import { WhatsAppModal } from './WhatsAppModal';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
@@ -45,7 +46,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
   if (!invoice) return null;
 
   const handlePrint = () => {
-    window.print();
+    printElementById('invoice-print-root');
   };
 
   const handleDownloadPdf = () => {
@@ -110,8 +111,8 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
             </div>
           </div>
 
-        {/* Invoice Printable Document Sheet */}
-        <div className="p-6 sm:p-8 overflow-y-auto text-slate-800 text-xs bg-white print:p-0">
+        {/* Invoice Printable Document Sheet (single print target) */}
+        <div id="invoice-print-root" className="p-6 sm:p-8 overflow-y-auto text-slate-800 text-xs bg-white print:p-0">
           {/* Main Printable Card */}
           <div className="border border-slate-300 rounded-lg p-6 print:border-none print:p-0">
             {/* Invoice Top Header */}
@@ -298,10 +299,27 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   <span>{formatINR(invoice.grandTotal)}</span>
                 </div>
 
+                {/* Payment Summary */}
                 <div className="pt-2 border-t border-slate-200 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wide text-slate-500">Payment Summary</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                      (invoice.paymentStatus || '') === 'PAID' || (Number(invoice.amountDue) || 0) <= 0
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                        : (Number(invoice.amountPaid) || 0) > 0
+                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                          : 'bg-rose-100 text-rose-800 border border-rose-300'
+                    }`}>
+                      {(invoice.paymentStatus || ((Number(invoice.amountDue) || 0) <= 0 ? 'PAID' : (Number(invoice.amountPaid) || 0) > 0 ? 'PARTIAL' : 'UNPAID'))}
+                    </span>
+                  </div>
                   <div className="flex justify-between text-emerald-700 font-semibold text-xs">
-                    <span>Amount Paid:</span>
+                    <span>Amount Collected:</span>
                     <span>{formatINR(invoice.amountPaid)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600 text-xs">
+                    <span>Payment Mode:</span>
+                    <span className="font-semibold">{invoice.paymentMode === 'Credit' ? 'Credit (Pending)' : invoice.paymentMode}{invoice.paymentDate ? ` · ${invoice.paymentDate}` : ''}</span>
                   </div>
                   <div className="flex justify-between text-amber-800 font-bold text-xs">
                     <span>Balance Due:</span>

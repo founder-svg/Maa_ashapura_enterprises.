@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+﻿import React, { useRef, useState } from 'react';
 import {
   Upload,
   Download,
@@ -40,7 +40,7 @@ function loadAutoBackupConfig(): AutoBackupConfig {
 export const DataView: React.FC = () => {
   const {
     agency, customers, products, invoices, bookings, deliveries, movements, receipts, expenses,
-    salesTeam, salesVisits, tallyMapping, driveFiles, auditLogs, savedBankAccounts,
+    salesTeam, salesVisits, tallyMapping, driveFiles, auditLogs, savedBankAccounts, purchases,
     syncPushAllToCloud, syncPullFromCloud, restoreFromVault,
     uploadCloudinarySnapshots, runAutoBackupNow, lastSyncedAt, syncStatus
   } = useLPGStore();
@@ -67,11 +67,11 @@ export const DataView: React.FC = () => {
   const totalRecords =
     customers.length + products.length + invoices.length + bookings.length + deliveries.length +
     movements.length + receipts.length + expenses.length + salesTeam.length + salesVisits.length +
-    driveFiles.length + auditLogs.length + savedBankAccounts.length;
+    driveFiles.length + auditLogs.length + savedBankAccounts.length + purchases.length;
 
   const buildVaultState = (): MasterVaultState => ({
     agency, customers, products, invoices, bookings, deliveries, movements, receipts, expenses,
-    salesTeam, salesVisits, auditLogs, driveFiles, tallyMapping, savedBankAccounts
+    salesTeam, salesVisits, auditLogs, driveFiles, tallyMapping, savedBankAccounts, purchases
   });
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -91,7 +91,7 @@ export const DataView: React.FC = () => {
     if (res.ok) {
       setBanner({ ok: true, text: `Uploaded to cloud: ${res.synced} collections synced successfully.` });
     } else {
-      setBanner({ ok: false, text: res.errors[0] || 'Upload did not complete — check Cloud Backend settings (GitHub token / Supabase). Data is still safe on this device.' });
+      setBanner({ ok: false, text: res.errors[0] || 'Upload did not complete â€” check Cloud Backend settings (GitHub token / Supabase). Data is still safe on this device.' });
     }
   });
 
@@ -101,7 +101,7 @@ export const DataView: React.FC = () => {
       const res = await syncPullFromCloud();
       setBanner(res.ok
         ? { ok: true, text: `Downloaded ${res.updatedCount} collections from ${res.source}.` }
-        : { ok: false, text: 'Nothing was downloaded. Check the cloud connection in Cloud Backend settings — your on-device data is unchanged.' });
+        : { ok: false, text: 'Nothing was downloaded. Check the cloud connection in Cloud Backend settings â€” your on-device data is unchanged.' });
     });
   };
 
@@ -131,7 +131,8 @@ export const DataView: React.FC = () => {
         ['bookings', 'bookings'], ['deliveries', 'deliveries'], ['movements', 'movements'], ['receipts', 'receipts'],
         ['expenses', 'expenses'], ['sales_team', 'salesTeam'], ['sales_visits', 'salesVisits'],
         ['tally_mapping', 'tallyMapping'], ['drive_files', 'driveFiles'], ['audit_logs', 'auditLogs'],
-        ['saved_bank_accounts', 'savedBankAccounts']
+        ['saved_bank_accounts', 'savedBankAccounts'],
+        ['purchases', 'purchases']
       ];
       const vault: Record<string, unknown> = {};
       for (const [name, key] of mapping) {
@@ -152,13 +153,13 @@ export const DataView: React.FC = () => {
     try { setLastAuto(localStorage.getItem(AUTO_BACKUP_LAST_KEY) || ''); } catch {}
     setBanner(res.push.ok
       ? { ok: true, text: `Backup complete: ${res.push.synced} collections pushed to cloud${res.snap.configured ? `, ${res.snap.uploaded} Cloudinary snapshots uploaded` : ''}.` }
-      : { ok: false, text: res.push.errors[0] || 'Backup push did not complete — data remains safe on this device.' });
+      : { ok: false, text: res.push.errors[0] || 'Backup push did not complete â€” data remains safe on this device.' });
   });
 
   const handleSaveAutoBackup = () => {
     try {
       localStorage.setItem(AUTO_BACKUP_CFG_KEY, JSON.stringify(autoCfg));
-      setBanner({ ok: true, text: autoCfg.enabled ? `Auto-backup ON — runs every ${autoCfg.hours} hour(s) while the app is open.` : 'Auto-backup OFF.' });
+      setBanner({ ok: true, text: autoCfg.enabled ? `Auto-backup ON â€” runs every ${autoCfg.hours} hour(s) while the app is open.` : 'Auto-backup OFF.' });
     } catch {
       setBanner({ ok: false, text: 'Could not save the auto-backup setting on this device.' });
     }
@@ -192,7 +193,7 @@ export const DataView: React.FC = () => {
     ['Products', products.length],
     ['Invoices', invoices.length],
     ['Bookings', bookings.length],
-    ['Deliveries', deliveries.length],
+    ['Purchases', purchases.length],
     ['Movements', movements.length],
     ['Receipts', receipts.length],
     ['Expenses', expenses.length],
@@ -215,7 +216,7 @@ export const DataView: React.FC = () => {
             Data Manager
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Upload, download, backup and restore all business data — to the cloud backend and Cloudinary micro-files.
+            Upload, download, backup and restore all business data â€” to the cloud backend and Cloudinary micro-files.
           </p>
         </div>
         <span className="bg-[#061A48] text-white text-[11px] font-bold px-3 py-1.5 rounded-lg">
@@ -271,7 +272,7 @@ export const DataView: React.FC = () => {
       {/* Cloud sync (both directions) */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
         <h3 className="font-bold text-sm text-slate-900 border-b pb-2 flex items-center gap-2">
-          <RefreshCw className="w-4 h-4 text-[#061A48]" /> Cloud Sync — Upload &amp; Download
+          <RefreshCw className="w-4 h-4 text-[#061A48]" /> Cloud Sync â€” Upload &amp; Download
         </h3>
         <p className="text-xs text-slate-500">
           <strong>Upload</strong> pushes everything on this device to the cloud so every PC/phone sees it.
@@ -279,16 +280,16 @@ export const DataView: React.FC = () => {
         </p>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy !== null} onClick={handleUploadAll} className={`${actionBtn} bg-[#061A48] hover:bg-[#092159] text-white`}>
-            <Upload className="w-4 h-4" /> {busy === 'upload-all' ? 'Uploading…' : 'Upload All Data to Cloud'}
+            <Upload className="w-4 h-4" /> {busy === 'upload-all' ? 'Uploadingâ€¦' : 'Upload All Data to Cloud'}
           </button>
           <button type="button" disabled={busy !== null} onClick={handleDownloadAll} className={`${actionBtn} bg-white hover:bg-slate-50 text-slate-800 border border-slate-300`}>
-            <Download className="w-4 h-4" /> {busy === 'download-all' ? 'Downloading…' : 'Download from Cloud'}
+            <Download className="w-4 h-4" /> {busy === 'download-all' ? 'Downloadingâ€¦' : 'Download from Cloud'}
           </button>
           <button type="button" disabled={busy !== null} onClick={handleCloudinaryUpload} className={`${actionBtn} bg-amber-600 hover:bg-amber-700 text-white`}>
-            <HardDrive className="w-4 h-4" /> {busy === 'cloudinary-upload' ? 'Uploading…' : 'Upload Snapshots to Cloudinary'}
+            <HardDrive className="w-4 h-4" /> {busy === 'cloudinary-upload' ? 'Uploadingâ€¦' : 'Upload Snapshots to Cloudinary'}
           </button>
           <button type="button" disabled={busy !== null} onClick={handleCloudinaryRestore} className={`${actionBtn} bg-white hover:bg-slate-50 text-slate-800 border border-slate-300`}>
-            <RotateCcw className="w-4 h-4" /> {busy === 'cloudinary-restore' ? 'Restoring…' : 'Restore from Cloudinary'}
+            <RotateCcw className="w-4 h-4" /> {busy === 'cloudinary-restore' ? 'Restoringâ€¦' : 'Restore from Cloudinary'}
           </button>
         </div>
       </div>
@@ -296,7 +297,7 @@ export const DataView: React.FC = () => {
       {/* Backup files (download / restore) */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
         <h3 className="font-bold text-sm text-slate-900 border-b pb-2 flex items-center gap-2">
-          <Archive className="w-4 h-4 text-[#061A48]" /> Backup Files — Download &amp; Restore (vice-versa)
+          <Archive className="w-4 h-4 text-[#061A48]" /> Backup Files â€” Download &amp; Restore (vice-versa)
         </h3>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy !== null} onClick={handleDownloadVault} className={`${actionBtn} bg-emerald-600 hover:bg-emerald-700 text-white`}>
@@ -317,7 +318,7 @@ export const DataView: React.FC = () => {
           />
         </div>
         <p className="text-[11px] text-slate-500">
-          Keep backup files somewhere safe (pen-drive / email / this project's Backups). To move data to another PC: download here → upload file there → Restore → Upload All to Cloud.
+          Keep backup files somewhere safe (pen-drive / email / this project's Backups). To move data to another PC: download here â†’ upload file there â†’ Restore â†’ Upload All to Cloud.
         </p>
       </div>
 
@@ -327,7 +328,7 @@ export const DataView: React.FC = () => {
           <Clock className="w-4 h-4 text-amber-300" /> Auto Backup
         </h3>
         <p className="text-xs text-blue-100">
-          Automatically uploads everything to the cloud backend (and Cloudinary snapshots) at your chosen interval while the app is open — so no entry stays only on one device.
+          Automatically uploads everything to the cloud backend (and Cloudinary snapshots) at your chosen interval while the app is open â€” so no entry stays only on one device.
           {lastAuto ? ` Last auto-backup: ${new Date(lastAuto).toLocaleString('en-IN')}.` : ' No auto-backup has run yet on this device.'}
         </p>
         <div className="flex flex-wrap items-end gap-3">
@@ -357,7 +358,7 @@ export const DataView: React.FC = () => {
             <ShieldCheck className="w-4 h-4" /> Save Auto-Backup Setting
           </button>
           <button type="button" disabled={busy !== null} onClick={handleAutoBackupNow} className={`${actionBtn} bg-white/10 hover:bg-white/20 text-white border border-white/30`}>
-            <RefreshCw className="w-4 h-4" /> {busy === 'auto-backup-now' ? 'Backing up…' : 'Run Backup Now'}
+            <RefreshCw className="w-4 h-4" /> {busy === 'auto-backup-now' ? 'Backing upâ€¦' : 'Run Backup Now'}
           </button>
         </div>
       </div>

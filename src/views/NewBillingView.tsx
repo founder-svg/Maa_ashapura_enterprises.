@@ -20,7 +20,7 @@ import { useLPGStore } from '../store/useLPGStore';
 import { Booking, Invoice, InvoiceItem } from '../types';
 import { calculateLineGST, formatINR, numberToWordsINR } from '../utils/gstCalculator';
 import { todayLocalISO } from '../utils/dateUtils';
-import { nextPersistedNumber } from '../utils/numbering';
+import { getNextAvailableInvoiceNumber } from '../utils/numbering';
 
 const GST_MEMORY_STORAGE_KEY = 'mae_gst_rate_memory_v1';
 
@@ -79,7 +79,7 @@ function saveGstRateToMemory(
 }
 
 interface NewBillingViewProps {
-  onInvoiceCreated: (inv: Invoice) => void;
+  onInvoiceCreated: (inv: Invoice, openPreview?: boolean) => void;
   prefillBooking?: Booking | null;
   onConsumePrefillBooking?: () => void;
 }
@@ -517,16 +517,19 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     : (paymentMode === 'Credit' ? 0 : roundedGrandTotal);
   const amountDue = Math.max(0, roundedGrandTotal - amountPaidNumber);
 
-  // Generate new Invoice Number: next after the highest existing sequence (fresh go-live starts at 00001)
-  const maxExistingSeq = invoices.reduce((max, inv) => {
-    const m = (inv.invoiceNumber || '').match(/(\d+)\s*$/);
-    const n = m ? parseInt(m[1], 10) : 0;
-    return Number.isFinite(n) ? Math.max(max, n) : max;
-  }, 0);
-  const nextSeq = maxExistingSeq > 0 ? maxExistingSeq + 1 : invoices.length + 1;
-  const newInvoiceNumber = `MAE/2026-27/${String(nextSeq).padStart(5, '0')}`;
+  // Gapless GST numbering: LOWEST missing number among active (non-Cancelled)
+  // invoices — deleting 003 makes the next bill 003 again, never a skip.
+  const activeInvoiceNumbers = invoices.filter(inv => inv.status !== 'Cancelled').map(inv => inv.invoiceNumber);
+  const newInvoiceNumber = getNextAvailableInvoiceNumber(activeInvoiceNumbers);
+  const [saveToast, setSaveToast] = useState<string>('');
 
-  const handleGenerateInvoice = () => {
+  useEffect(() => {
+    if (!saveToast) return;
+    const t = window.setTimeout(() => setSaveToast(''), 4500);
+    return () => window.clearTimeout(t);
+  }, [saveToast]);
+
+  const handleGenerateInvoice = (openPreview = true) => {
     if (!selectedCustomer) {
       alert('Please add a customer first (left menu: Add New Customer), then create the bill.');
       return;
@@ -565,11 +568,24 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
       }
     }
 
-    // Final number from the PERSISTED counter (never reused, even if the
-    // highest invoice is later deleted). The render-time preview above is
-    // display-only.
-    const finalSeq = nextPersistedNumber('invoice', invoices.map(inv => inv.invoiceNumber));
-    const finalInvoiceNumber = `MAE/2026-27/${String(finalSeq).padStart(5, '0')}`;
+    // Final number recomputed AT SAVE from the latest persisted invoices
+    // (localStorage is authoritative — another tab/device may have billed in
+    // between): lowest missing active number, gapless even after deletions.
+    const latestNumbers = (() => {
+      try {
+        const raw = localStorage.getItem('mae_lpg_invoices');
+        const stored = raw ? JSON.parse(raw) : [];
+        const arr = Array.isArray(stored) ? stored : [];
+        const byNumber = new Map<string, string>();
+        [...arr, ...invoices].forEach((inv: any) => {
+          if (inv?.invoiceNumber && inv.status !== 'Cancelled') byNumber.set(inv.invoiceNumber, inv.invoiceNumber);
+        });
+        return [...byNumber.values()];
+      } catch {
+        return invoices.filter(inv => inv.status !== 'Cancelled').map(inv => inv.invoiceNumber);
+      }
+    })();
+    const finalInvoiceNumber = getNextAvailableInvoiceNumber(latestNumbers);
 
     const emptyBottlesCollected = Math.max(0, Number(emptyReturnedTotal) || 0);
     const cylinderIdx = items.findIndex(it => products.find(p => p.id === it.productId)?.category === 'LPG Cylinder');
@@ -613,6 +629,8 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
       amountPaid: amountPaidNumber,
       amountDue,
       paymentMode,
+      paymentStatus: amountDue <= 0 ? 'PAID' : (amountPaidNumber > 0 ? 'PARTIAL' : 'UNPAID'),
+      paymentDate: amountPaidNumber > 0 ? invoiceDate : undefined,
       status: amountDue <= 0 ? 'Paid' : (amountPaidNumber > 0 ? 'Partially Paid' : 'Unpaid'),
       emptyReturnedTotal: emptyBottlesCollected,
       createdBy: 'Billing Operator (Harish)',
@@ -640,13 +658,44 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     }
 
     addInvoice(newInv);
+    const toastMsg = `Bill #${finalInvoiceNumber} saved`;
+    setSaveToast(`${toastMsg} successfully`);
+    window.dispatchEvent(new CustomEvent('mae-toast', { detail: { text: toastMsg } }));
+    setAmountPaidCustom('');
 
     // Billing confirmation is handled atomically inside addInvoice via newInv.bookingId.
     if (sourceBooking) {
       setSourceBooking(null);
     }
 
-    onInvoiceCreated(newInv);
+    if (!openPreview) {
+      const defProd = products.find(p => p.category === 'LPG Cylinder') || products[0];
+      if (defProd) {
+        const gstR = isGstBill ? defProd.gstRate : 0;
+        const c = calculateLineGST(1, defProd.sellingPrice, 0, gstR, isInterState);
+        setItems([{
+          id: `item-${Date.now()}`,
+          productId: defProd.id,
+          productName: defProd.name,
+          hsnCode: defProd.hsnCode,
+          quantity: 1,
+          unit: defProd.unit,
+          rate: defProd.sellingPrice,
+          discount: 0,
+          taxableAmount: c.taxableAmount,
+          gstRate: gstR,
+          cgstAmount: c.cgstAmount,
+          sgstAmount: c.sgstAmount,
+          igstAmount: c.igstAmount,
+          totalTax: c.totalTax,
+          lineTotal: c.totalAmount,
+          emptyCylindersReturned: 0
+        }]);
+      }
+      setEmptyReturnedTotal(0);
+    }
+
+    onInvoiceCreated(newInv, openPreview);
   };
 
   return (
@@ -1301,14 +1350,30 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
             </div>
           </div>
 
-          {/* Action Button */}
-          <button
-            onClick={handleGenerateInvoice}
-            className="w-full bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white font-extrabold text-sm py-3 rounded-xl shadow-lg shadow-orange-600/35 border border-amber-300/40 transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Check className="w-5 h-5 text-amber-200" />
-            <span>{isGstBill ? 'Generate & Preview Tax Invoice' : 'Generate & Preview Non-GST Bill'}</span>
-          </button>
+          {/* Save Bill actions */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => handleGenerateInvoice(false)}
+              className="w-full bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#D97706] hover:from-[#B91C1C] hover:to-[#EA580C] text-white font-extrabold text-sm py-3 rounded-xl shadow-lg shadow-orange-600/35 border border-amber-300/40 transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Check className="w-5 h-5 text-amber-200" />
+              <span>Save Bill</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleGenerateInvoice(true)}
+              className="w-full bg-white/10 hover:bg-white/20 text-amber-200 font-bold text-xs py-2.5 rounded-xl border border-amber-300/30 transition-all active:scale-98 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Check className="w-4 h-4" />
+              <span>{isGstBill ? 'Save Bill & Preview Tax Invoice' : 'Save Bill & Preview Non-GST Bill'}</span>
+            </button>
+          </div>
+          {saveToast && (
+            <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 rounded-xl px-3 py-2">
+              <Check className="w-4 h-4" /> {saveToast}
+            </p>
+          )}
         </div>
       </div>
     </div>

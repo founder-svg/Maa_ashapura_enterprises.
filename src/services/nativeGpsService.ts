@@ -44,6 +44,20 @@ export function enqueueOfflineGpsPing(ping: QueuedGpsPing): QueuedGpsPing[] {
   return next;
 }
 
+/** Actionable messages for the standard GeolocationPositionError codes. */
+export function describeGeolocationError(code?: number, fallback?: string): string {
+  switch (code) {
+    case 1: // PERMISSION_DENIED
+      return 'Location permission denied. Please allow Location access (browser Site Settings → Location), then tap Retry GPS.';
+    case 2: // POSITION_UNAVAILABLE
+      return 'GPS position unavailable. Turn ON device Location/GPS (and move to open sky), then tap Retry GPS.';
+    case 3: // TIMEOUT
+      return 'GPS took too long to lock. Move outdoors / near a window, then tap Retry GPS.';
+    default:
+      return fallback || 'Unable to read GPS. Turn on Location and tap Retry GPS.';
+  }
+}
+
 export function clearOfflineGpsQueue(): void {
   if (typeof window !== 'undefined') {
     localStorage.removeItem(OFFLINE_GPS_QUEUE_KEY);
@@ -64,7 +78,7 @@ export const nativeGpsService = {
       await Geolocation.requestPermissions();
       const pos = await Geolocation.getCurrentPosition({
         enableHighAccuracy: true,
-        timeout: 12000
+        timeout: 15000
       });
       return {
         latitude: Number(pos.coords.latitude.toFixed(6)),
@@ -92,8 +106,8 @@ export const nativeGpsService = {
             source: 'web_browser'
           });
         },
-        (err) => reject(new Error(err.message || 'Location permission denied.')),
-        { enableHighAccuracy: true, timeout: 10000 }
+        (err) => reject(new Error(describeGeolocationError(err?.code, err?.message))),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
       );
     });
   },
@@ -160,9 +174,9 @@ export const nativeGpsService = {
         });
       },
       (err) => {
-        onError?.(err.message || 'Browser GPS permission denied.');
+        onError?.(describeGeolocationError(err.code, err.message));
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
 
     return async () => {

@@ -442,11 +442,22 @@ export const supabaseRestService = {
   subscribeToSalesGps(onSyncTrigger: (payload: any) => void): () => void {
     const client = this.getRealtimeClient();
     if (!client) return () => {};
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const channel = client
-      .channel('mae-sales-gps-live')
+      .channel(`mae-crm-live-${suffix}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'lpg_crm_sync' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'invoices' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bookings' },
         (payload) => onSyncTrigger(payload)
       )
       .on(
