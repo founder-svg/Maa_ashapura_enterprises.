@@ -133,8 +133,8 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
         const rawDigits = (phone || '').replace(/\D/g, '');
         const isDummy = !rawDigits || /^9{8,}|^0{8,}/.test(rawDigits);
         const whatsappUrl = targetPhone && targetPhone.length >= 10 && !isDummy
-          ? `https://api.whatsapp.com/send?phone=${targetPhone}&text=${encodedText}`
-          : `https://api.whatsapp.com/send?text=${encodedText}`;
+          ? `https://wa.me/${targetPhone}?text=${encodedText}`
+          : `https://wa.me/?text=${encodedText}`;
         const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
         setShareStatus(popup ? 'opened' : 'error');
       } else {
@@ -155,8 +155,8 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
     const rawDigits = (phone || '').replace(/\D/g, '');
     const isDummy = !rawDigits || /^9{8,}|^0{8,}/.test(rawDigits);
     const whatsappUrl = targetPhone && targetPhone.length >= 10 && !isDummy
-      ? `https://api.whatsapp.com/send?phone=${targetPhone}&text=${encodedText}`
-      : `https://api.whatsapp.com/send?text=${encodedText}`;
+      ? `https://wa.me/${targetPhone}?text=${encodedText}`
+      : `https://wa.me/?text=${encodedText}`;
 
     const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
     setShareStatus(popup ? 'opened' : 'error');
@@ -302,9 +302,21 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
             <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-[11px] flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">PDF file downloaded & WhatsApp chat opened!</p>
+                <p className="font-bold">PDF file downloaded &amp; WhatsApp chat opened!</p>
                 <p className="text-[10px] text-blue-700 mt-0.5">
-                  The PDF file <strong className="font-mono">{fileName}</strong> is in your Downloads folder. Simply drag or attach the downloaded PDF file into WhatsApp.
+                  The PDF file <strong className="font-mono">{fileName}</strong> is in your Downloads folder. Attach the downloaded PDF file in the WhatsApp chat.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {shareStatus === 'error' && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">PDF downloaded — WhatsApp popup was blocked</p>
+                <p className="text-[10px] text-amber-800 mt-0.5">
+                  Saved <strong className="font-mono">{fileName}</strong> to Downloads. Allow popups or open WhatsApp manually and attach this PDF.
                 </p>
               </div>
             </div>

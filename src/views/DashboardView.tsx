@@ -40,24 +40,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSendWhatsApp,
   currentUser = null
 }) => {
-  const { invoices, products, customers, bookings, deleteInvoice, tallyMapping } = useLPGStore();
+  const { invoices, products, customers, bookings, purchases, deleteInvoice, tallyMapping } = useLPGStore();
 
   // Cancelled bookings/refills NEVER count toward dashboard metrics (Issue #11).
-  const isCancelledBooking = (b: { status?: string }) => {
-    const s = (b.status || '').trim().toLowerCase();
+  const isCancelledBooking = (r: { status?: string }) => {
+    const s = (r.status || '').trim().toLowerCase();
     return s === 'cancelled' || s === 'canceled';
   };
   const activeBookings = bookings.filter(b => !isCancelledBooking(b));
+  const pendingRefillBookings = activeBookings.filter(b => b.status !== 'Delivered');
   const activeBookedCylinders = activeBookings.reduce((acc, b) => acc + (Number(b.quantity) || 0), 0);
+  const pendingBookedCylinders = pendingRefillBookings.reduce((acc, b) => acc + (Number(b.quantity) || 0), 0);
   const canOpen = (tab: NavTab) => canUserAccessTab(currentUser, tab);
 
-  // Financial calculations (cancelled invoices excluded from every metric)
-  const activeInvoices = invoices.filter(i => !isCancelledBooking(i));
+  // Financial calculations (cancelled & draft invoices excluded from every metric)
+  const activeInvoices = invoices.filter(i => !isCancelledBooking(i) && i.status !== 'Draft');
   const todayDateStr = todayLocalISO();
   const todayInvoices = activeInvoices.filter(i => i.date === todayDateStr);
   const todaySales = todayInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
+  const totalRevenue = activeInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
+  const pendingInvoiceDues = activeInvoices.reduce((acc, i) => acc + (Number(i.amountDue) || 0), 0);
+  const cylindersSoldTotal = activeInvoices.reduce(
+    (acc, inv) => acc + (Array.isArray(inv.items) ? inv.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : 0),
+    0
+  );
   const totalOutstanding = customers.reduce((acc, c) => acc + (Number(c.outstandingBalance) || 0), 0);
-  const totalInvoicesCount = activeInvoices.length;
+
+  // Active purchases (non-cancelled)
+  const activePurchases = purchases.filter(p => !isCancelledBooking(p));
+  const totalPurchaseSpend = activePurchases.reduce((acc, p) => acc + (Number(p.grandTotal) || 0), 0);
+  const purchasedCylindersTotal = activePurchases.reduce(
+    (acc, p) => acc + (Array.isArray(p.items) ? p.items.reduce((s, it) => s + (Number(it.quantityFilled) || 0), 0) : 0),
+    0
+  );
 
   // Inventory totals
   const totalFilled = products.reduce((acc, p) => acc + (Number(p.stockFilled) || 0), 0);
@@ -75,30 +90,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const grandTallySgst = activeInvoices.reduce((acc, i) => acc + (Number(i.sgstTotal) || 0), 0);
 
   const handleTallyExport = (kind: 'csv' | 'excel' | 'xml') => {
-    if (invoices.length === 0) {
+    if (activeInvoices.length === 0) {
       setTallyMsg('');
-      setTallyErr('No GST invoices available yet. Create a bill first, then export the Tally CSV / Excel sheet.');
+      setTallyErr('No active GST invoices available yet. Create a bill first, then export the Tally CSV / Excel sheet.');
       return;
     }
     try {
       const stamp = todayLocalISO();
       if (kind === 'xml') {
         downloadFile(
-          generateTallyXML(invoices, tallyMapping),
+          generateTallyXML(activeInvoices, tallyMapping),
           `Maa_Ashapura_Tally_Vouchers_${stamp}.xml`,
           'application/xml;charset=utf-8',
         );
-        setTallyMsg(`Tally XML downloaded — ${invoices.length} vouchers.`);
+        setTallyMsg(`Tally XML downloaded — ${activeInvoices.length} vouchers.`);
       } else if (kind === 'excel') {
-        downloadTallyExcel(invoices, tallyMapping, 'All Time');
-        setTallyMsg(`Tally Excel (.xlsx) downloaded — ${invoices.length} vouchers with professional bordered sheet.`);
+        downloadTallyExcel(activeInvoices, tallyMapping, 'All Time');
+        setTallyMsg(`Tally Excel (.xlsx) downloaded — ${activeInvoices.length} vouchers with professional bordered sheet.`);
       } else {
         downloadFile(
-          '\uFEFF' + generateTallyCSV(invoices),
+          '\uFEFF' + generateTallyCSV(activeInvoices),
           `Maa_Ashapura_Tally_Excel_${stamp}.csv`,
           'text/csv;charset=utf-8',
         );
-        setTallyMsg(`Tally CSV downloaded — ${invoices.length} vouchers.`);
+        setTallyMsg(`Tally CSV downloaded — ${activeInvoices.length} vouchers.`);
       }
       setTallyErr('');
     } catch (e) {
@@ -181,14 +196,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
           <div className="flex items-center gap-1.5 mt-2 text-xs text-emerald-600 font-medium">
             <ArrowUpRight className="w-3.5 h-3.5" />
-            <span>{todayInvoices.length} invoices generated today</span>
+            <span>{todayInvoices.length} bills today · Total {formatINR(totalRevenue)} ({cylindersSoldTotal} cyls)</span>
           </div>
         </div>
 
-        {/* Total Outstanding Dues */}
+        {/* Pending Payments / Outstanding Dues */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-amber-400 transition-all">
           <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider">Total Outstanding</span>
+            <span className="text-xs font-bold uppercase tracking-wider">Pending Payments</span>
             <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
               <CreditCard className="w-4 h-4" />
             </div>
@@ -197,11 +212,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {formatINR(totalOutstanding)}
           </p>
           <div className="flex items-center gap-1.5 mt-2 text-xs text-slate-500">
-            <span>Across commercial & credit parties</span>
+            <span>Invoice due: {formatINR(pendingInvoiceDues)}</span>
           </div>
         </div>
 
-        {/* Filled Cylinders In Stock (clickable -> Inventory) */}
+        {/* Filled Cylinders In Stock & Purchases */}
         <div
           role={canOpen('inventory') ? 'button' : undefined}
           onClick={() => canOpen('inventory') && onNavigateTab('inventory')}
@@ -209,37 +224,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           title={canOpen('inventory') ? 'Open Inventory / Stock' : undefined}
         >
           <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider">Filled Cylinders</span>
+            <span className="text-xs font-bold uppercase tracking-wider">Stock / Purchases</span>
             <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <Flame className="w-4 h-4" />
             </div>
           </div>
           <p className="text-2xl font-black text-emerald-950 tracking-tight">
-            {totalFilled} <span className="text-sm font-normal text-slate-500">Nos</span>
+            {totalFilled} <span className="text-sm font-normal text-slate-500">Filled</span>
           </p>
           <div className="flex items-center gap-1.5 mt-2 text-xs text-emerald-700 font-medium">
-            <span>Ready for dispatch in godown</span>
+            <span>Purchased: +{purchasedCylindersTotal} ({formatINR(totalPurchaseSpend)})</span>
           </div>
         </div>
 
-        {/* Empty Cylinders Awaiting Refill (clickable -> Inventory) */}
+        {/* Active Bookings & Empty Bottles */}
         <div
-          role={canOpen('inventory') ? 'button' : undefined}
-          onClick={() => canOpen('inventory') && onNavigateTab('inventory')}
-          className={`bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-indigo-400 transition-all ${canOpen('inventory') ? 'cursor-pointer' : ''}`}
-          title={canOpen('inventory') ? 'Open Inventory / Stock' : undefined}
+          role={canOpen('bookings') ? 'button' : undefined}
+          onClick={() => canOpen('bookings') && onNavigateTab('bookings')}
+          className={`bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-indigo-400 transition-all ${canOpen('bookings') ? 'cursor-pointer' : ''}`}
+          title={canOpen('bookings') ? 'Open Bookings & Refills' : undefined}
         >
           <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider">Empty Returns</span>
+            <span className="text-xs font-bold uppercase tracking-wider">Active Bookings / Empties</span>
             <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
               <Truck className="w-4 h-4" />
             </div>
           </div>
           <p className="text-2xl font-black text-indigo-950 tracking-tight">
-            {totalEmpty} <span className="text-sm font-normal text-slate-500">Nos</span>
+            {pendingBookedCylinders} <span className="text-sm font-normal text-slate-500">Pending Cyls</span>
           </p>
           <div className="flex items-center gap-1.5 mt-2 text-xs text-indigo-700 font-medium">
-            <span>{totalInTransit} in transit (plant refill)</span>
+            <span>{pendingRefillBookings.length} active ({activeBookedCylinders} cyl booked) · {totalEmpty} empty</span>
           </div>
         </div>
       </div>
@@ -322,14 +337,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <span className="inline-flex items-center gap-2 text-[11px] font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-400/30 px-3 py-1.5 rounded-full shrink-0">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-            Sync Ready · {invoices.length} Vouchers
+            Sync Ready · {activeInvoices.length} Vouchers
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
           <div className="bg-white/5 rounded-xl p-3 border border-white/10">
             <p className="text-[10px] uppercase font-bold text-slate-400">Vouchers Ready</p>
-            <p className="font-black text-white text-lg mt-0.5">{invoices.length}</p>
+            <p className="font-black text-white text-lg mt-0.5">{activeInvoices.length}</p>
           </div>
           <div className="bg-white/5 rounded-xl p-3 border border-white/10">
             <p className="text-[10px] uppercase font-bold text-slate-400">Today&apos;s Vouchers</p>

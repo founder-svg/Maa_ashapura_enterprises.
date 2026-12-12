@@ -734,7 +734,16 @@ export function useLPGStore() {
             const newPaid = inv.amountPaid + receipt.amount;
             const newDue = Math.max(0, inv.grandTotal - newPaid);
             const newStatus: Invoice['status'] = newDue <= 0 ? 'Paid' : 'Partially Paid';
-            return { ...inv, amountPaid: newPaid, amountDue: newDue, status: newStatus };
+            const paymentStatus: Invoice['paymentStatus'] = newDue <= 0 ? 'PAID' : (newPaid > 0 ? 'PARTIAL' : 'UNPAID');
+            return {
+              ...inv,
+              amountPaid: newPaid,
+              amountDue: newDue,
+              status: newStatus,
+              paymentStatus,
+              paymentDate: receipt.date || inv.paymentDate,
+              paymentMode: inv.paymentMode === 'Credit' ? receipt.paymentMode : inv.paymentMode
+            };
           }
           return inv;
         });
@@ -1278,7 +1287,15 @@ export function useLPGStore() {
         const newStatus: Invoice['status'] = inv.status === 'Cancelled' || inv.status === 'Draft'
           ? inv.status
           : newPaid <= 0 ? 'Unpaid' : newDue <= 0 ? 'Paid' : 'Partially Paid';
-        return { ...inv, amountPaid: newPaid, amountDue: newDue, status: newStatus };
+        const paymentStatus: Invoice['paymentStatus'] = newDue <= 0 ? 'PAID' : (newPaid > 0 ? 'PARTIAL' : 'UNPAID');
+        return {
+          ...inv,
+          amountPaid: newPaid,
+          amountDue: newDue,
+          status: newStatus,
+          paymentStatus,
+          paymentDate: newPaid > 0 ? (newRec?.date || inv.paymentDate || inv.date) : undefined
+        };
       });
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
       apiClient.syncCollection('invoices', next, `Linked invoice reconciliation ${(oldRec || newRec)?.receiptNumber}`).catch(() => {});
