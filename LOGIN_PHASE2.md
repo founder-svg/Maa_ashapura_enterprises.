@@ -1,5 +1,15 @@
 # Login System — Phase 2 Workout (2026-12-13)
 
+> **CUTOVER EXECUTED 2026-12-14:** Demo logins are REMOVED (UI, code, env vars, and the
+> three demo Supabase users deleted). Boss OTP now dispatches only to
+> `info@maaashapuraentrprises.online` (`OTP_APPROVAL_EMAIL`); the legacy Gmail remains
+> recognized as boss for existing sessions/accounts but is no longer the OTP inbox or the
+> seeded proprietor email. Real confirmed Auth accounts exist for all 5 staff
+> (info@ boss, billing@, godown@, ramesh@ sa-01, mukesh@ sa-02) with temporary passwords
+> handed over via the gitignored `LOCAL_CREDENTIALS.txt` on the dev machine — each person
+> changes theirs via Forgot Password (Boss OTP to info@). Existing demo sessions are
+> terminated on load; business data untouched.
+
 ## How login works today (dual system, Supabase-first)
 1. **Supabase Auth first** (`authenticate()` step 0): real credential check server-side,
    role from `profiles` table (`account_type`, `sales_agent_id`), revoked profiles refused.
