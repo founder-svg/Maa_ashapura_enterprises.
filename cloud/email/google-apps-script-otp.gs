@@ -1,25 +1,33 @@
 // ==============================================================================
 // MAA ASHAPURA ENTERPRISE - FREE GOOGLE APPS SCRIPT MAIL RELAY
-// Official Proprietor Inbox: maaashapura.gogas@gmail.com (Up to 1,500 emails/day free)
+// Recipient inbox: info@maaashapuraentrprises.online (approval emails land in
+// ~1-3s via this relay vs ~60s+ through FormSubmit). Sender is YOUR Google
+// account used for "Execute as: Me" — any Gmail/Workspace account works.
 //
-// ONE-TIME SETUP (~2 minutes):
-// 1. Sign in to Chrome with maaashapura.gogas@gmail.com
+// ONE-TIME SETUP (~3 minutes):
+// 1. Sign in to Chrome with the Google account that should SEND mail
+//    (e.g. maaashapura.gogas@gmail.com)
 // 2. Open https://script.google.com -> Click "New project"
 // 3. Paste ALL code from this file and Save (Ctrl+S)
-// 4. Click "Deploy" -> "New deployment" -> Select type: "Web app"
-//    - Description: Maa Ashapura CRM OTP Mailer
-//    - Execute as: "Me (maaashapura.gogas@gmail.com)"
+// 4. Project Settings (gear) -> Script Properties -> Add:
+//      RELAY_SHARED_SECRET = <long random value, e.g. PowerShell:
+//        -join ((1..48) | % {[char](Get-Random -Minimum 33 -Maximum 126)})>
+// 5. Click "Deploy" -> "New deployment" -> Select type: "Web app"
+//    - Description: Maa Ashapura CRM Mail Relay
+//    - Execute as: "Me (<your sending account>)"
 //    - Who has access: "Anyone"
-// 5. Click "Deploy" -> Authorize Gmail access ("Allow")
-// 6. Copy the Web App URL (ends with /exec) and paste inside Maa Ashapura CRM
-// 7. SECURITY: Project Settings -> Script Properties -> add
-//    RELAY_SHARED_SECRET = <a long random value, e.g. from `openssl rand -hex 24`>
-//    and configure the same secret in the CRM mail gateway settings.
-//    Without it, doPost rejects every send request (anyone with the /exec
-//    URL could otherwise burn the daily Gmail quota / send phishing mail).
+// 6. Click "Deploy" -> Authorize Gmail access ("Allow")
+// 7. Copy the Web App URL (ends with /exec) and paste it in the CRM
+//    (login screen -> mail relay settings) together with the SAME secret.
+//    It syncs to all devices via the cloud config.
+// Without the secret, doPost rejects every send request (anyone with the
+// /exec URL could otherwise burn the daily Gmail quota / send phishing mail).
+// Updates later: paste new code -> Deploy -> Manage deployments -> Edit ->
+// Version: New version -> Deploy (keeps the same /exec URL).
 // ==============================================================================
 
-var OFFICIAL_HQ_EMAIL = 'maaashapura.gogas@gmail.com';
+var OFFICIAL_HQ_EMAIL = 'info@maaashapuraentrprises.online';
+var ALLOWED_RECIPIENTS = ['info@maaashapuraentrprises.online', 'maaashapura.gogas@gmail.com'];
 
 function isAuthorizedRelay(data) {
   var expected = PropertiesService.getScriptProperties().getProperty('RELAY_SHARED_SECRET');
@@ -65,7 +73,8 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    var recipient = OFFICIAL_HQ_EMAIL;
+    var requestedTo = String(data.to || '').toLowerCase();
+    var recipient = ALLOWED_RECIPIENTS.indexOf(requestedTo) >= 0 ? requestedTo : OFFICIAL_HQ_EMAIL;
     var subject = data.subject || 'Maa Ashapura Enterprise CRM Verification OTP';
     var htmlBody = data.htmlBody || '';
     var textBody = data.textBody || 'Please view HTML email for Maa Ashapura Enterprise CRM OTP.';

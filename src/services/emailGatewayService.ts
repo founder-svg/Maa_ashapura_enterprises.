@@ -295,29 +295,37 @@ export const emailGatewayService = {
     const isReset = params.kind === 'reset';
     const subject = `Maa Ashapura CRM — ${isReset ? 'Password Reset' : 'New Team Member'} Approval Needed: ${params.applicantName}`;
 
-    // 0) Server Resend relay (fixed proprietor inbox, branded template server-side)
-    try {
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 4000);
-      const serverRes = await fetch(`${getExpressApiUrl()}/api/auth/send-approval-email`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          kind: params.kind,
-          applicantName: params.applicantName,
-          applicantEmail: params.applicantEmail,
-          phone: params.phone || '',
-          roleLabel: params.roleLabel,
-          approveUrl: params.approveUrl,
-          rejectUrl: params.rejectUrl
-        })
-      }).catch(() => null);
-      window.clearTimeout(timer);
-      if (serverRes && serverRes.ok) return { ok: true, provider: 'server_resend' };
-    } catch {
-      // fall through
-    }
+    // Delivery race (delay fix): server Resend relay and the browser gateway
+    // (Apps Script/FormSubmit) run IN PARALLEL; first success wins and the
+    // loser is aborted. Previously these ran serially, so a slow/dead server
+    // attempt added seconds before the browser gateway even started.
+    type MailResult = { ok: boolean; provider: string; error?: string; needsActivation?: boolean };
+    const serverController = new AbortController();
+    const gatewayController = new AbortController();
+    const tryServer = async (): Promise<MailResult> => {
+      try {
+        const timer = window.setTimeout(() => serverController.abort(), 4000);
+        const serverRes = await fetch(`${getExpressApiUrl()}/api/auth/send-approval-email`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: serverController.signal,
+          body: JSON.stringify({
+            kind: params.kind,
+            applicantName: params.applicantName,
+            applicantEmail: params.applicantEmail,
+            phone: params.phone || '',
+            roleLabel: params.roleLabel,
+            approveUrl: params.approveUrl,
+            rejectUrl: params.rejectUrl
+          })
+        }).catch(() => null);
+        window.clearTimeout(timer);
+        if (serverRes && serverRes.ok) return { ok: true, provider: 'server_resend' };
+        return { ok: false, provider: 'server_resend', error: 'Server relay unavailable.' };
+      } catch {
+        return { ok: false, provider: 'server_resend', error: 'Server relay unreachable.' };
+      }
+    };
 
     const btn = (url: string, label: string, bg: string, fg: string) =>
       `<a href="${escapeHtml(url)}" style="display:inline-block;padding:13px 30px;border-radius:10px;background:${bg};color:${fg};font-weight:800;font-size:14px;text-decoration:none;">${label}</a>`;
@@ -353,11 +361,13 @@ export const emailGatewayService = {
     const textBody =
       `${params.applicantName} (${params.applicantEmail}, ${params.phone || 'N/A'}, ${params.roleLabel}) wants to ${isReset ? 'reset their password' : 'join the Maa Ashapura CRM team'}.\nApprove: ${params.approveUrl}\nReject: ${params.rejectUrl}`;
 
+    const tryGateway = async (): Promise<MailResult> => {
     if (cfg.hasGas) {
       try {
         const res = await fetch(cfg.gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          signal: gatewayController.signal,
           body: JSON.stringify({ action: 'staff-approval', secret: cfg.relaySecret || undefined, to: targetEmail, subject, textBody, htmlBody })
         });
         const data = await res.json().catch(() => ({ ok: res.ok }));
@@ -373,6 +383,7 @@ export const emailGatewayService = {
       const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        signal: gatewayController.signal,
         body: JSON.stringify({
           _subject: subject,
           _template: 'box',
@@ -401,5 +412,32 @@ export const emailGatewayService = {
     } catch (err: any) {
       return { ok: false, provider: 'formsubmit', error: err?.message || 'Unable to send approval email. Check internet or connect Google Apps Script.' };
     }
+    };
+
+    // Race both paths: fastest successful delivery wins (loser aborted).
+    // Skip the server leg entirely for the localhost default on the HTTPS
+    // site (mixed-content fail is fast, but skipping is cleaner).
+    const expressUrl = getExpressApiUrl();
+    const skipServer = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl) && window.location.protocol === 'https:';
+    const serverPromise: Promise<MailResult> = skipServer
+      ? Promise.resolve({ ok: false, provider: 'server_resend', error: 'Express server not configured on this device.' })
+      : tryServer();
+    const gatewayPromise = tryGateway();
+    const first = await Promise.race([
+      serverPromise.then(r => ({ src: 'server' as const, r })),
+      gatewayPromise.then(r => ({ src: 'gateway' as const, r }))
+    ]);
+    if (first.r.ok) {
+      if (first.src === 'gateway') serverController.abort();
+      else gatewayController.abort();
+      return first.r;
+    }
+    const second = await (first.src === 'server' ? gatewayPromise : serverPromise);
+    if (second.ok) {
+      if (first.src === 'server') gatewayController.abort();
+      return second;
+    }
+    // Both failed: surface the gateway error (carries activation guidance).
+    return first.src === 'gateway' ? first.r : second;
   }
 };
