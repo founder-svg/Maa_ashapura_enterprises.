@@ -34,3 +34,5 @@ backups/
 *.sw?
 .aisha
 APK/*.apk
+
+LOCAL_CREDENTIALS.txt

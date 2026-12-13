@@ -26,7 +26,7 @@ export const initialAgencyProfile: AgencyProfile = {
   dealerFor: 'Go Gas (Confidence Petroleum India Ltd.)',
   proprietor: 'Mr. Bharatbhai K. Patel',
   phone: '7801921514',
-  email: 'maaashapura.gogas@gmail.com',
+  email: 'info@maaashapuraentrprises.online',
   address: 'Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Near Bharat Petroleum Pump, Anjar - Kutch',
   city: 'Anjar',
   state: 'Gujarat',

@@ -1,12 +1,14 @@
 // ==============================================================================
 // MAA ASHAPURA ENTERPRISE CRM - AUTHENTICATION, BOSS OTP APPROVAL & RBAC ENGINE
 // Mirrors Shashwat Group SaaS Auth Architecture + Supabase Cloud User Sync
-// Confirmation OTP dispatches strictly to Official Boss Inbox (maaashapura.gogas@gmail.com)
+// Confirmation OTP dispatches strictly to the proprietor inbox (info@maaashapuraentrprises.online)
 // ==============================================================================
 import {
   AccountType,
   AuthUser,
   OFFICIAL_BOSS_EMAIL,
+  LEGACY_BOSS_EMAIL,
+  OTP_APPROVAL_EMAIL,
   OFFICIAL_BOSS_PHONE,
   deriveRoleType,
   deriveAllowedPlatform
@@ -243,7 +245,7 @@ function findStoredRegisteredUser(email: string): AuthUser | undefined {
 export function determineAccountType(email: string, role: string): AccountType {
   const e = (email || '').trim().toLowerCase();
   const r = (role || '').trim().toLowerCase();
-  if (e === OFFICIAL_BOSS_EMAIL || r.includes('boss') || r.includes('proprietor') || r.includes('owner')) {
+  if (e === OFFICIAL_BOSS_EMAIL || e === LEGACY_BOSS_EMAIL || r.includes('boss') || r.includes('proprietor') || r.includes('owner')) {
     return 'boss';
   }
   if (r.includes('billing') || r.includes('cashier') || r.includes('office')) {
@@ -378,20 +380,10 @@ function notifyAuthChange(): void {
   }
 }
 
-/**
- * Phase-1 demo access (client continuity): one-tap demo sign-in for the
- * seeded demo accounts while real per-user passwords are rolled out.
- * Enabled by default in this phase; disable with VITE_DEMO_LOGIN=false.
- * Remove/gate off before the production auth cutover (Step 6).
- */
-export function isDemoLoginEnabled(): boolean {
-  try {
-    const v = (import.meta as { env?: { VITE_DEMO_LOGIN?: string } }).env?.VITE_DEMO_LOGIN;
-    return v !== 'false';
-  } catch {
-    return true;
-  }
-}
+// NOTE: Phase-1 demo login was REMOVED at go-live cutover (2026-12-14).
+// All accounts are real staff logins (Supabase Auth + profiles, or the
+// OTP-gated directory). Existing demo sessions are terminated in
+// getActiveUser() above; business data on the device is untouched.
 
 export const authService = {
   isBossUser(user: AuthUser | null): boolean {
@@ -454,11 +446,15 @@ export const authService = {
               clearStoredSession();
               return null;
             }
+            // Demo sessions are terminated on sight (demo login removed at
+            // go-live cutover 2026-12-14): devices must sign in with a real
+            // staff account. Local business data is untouched by this.
+            if (parsed.demoLogin) {
+              clearStoredSession();
+              return null;
+            }
             // Terminate stale real sessions whose credential was retired.
-            // Demo sessions (demoLogin flag) are exempt — otherwise the
-            // Phase-1 demo login would be killed on reload/background sync
-            // whenever a cloud row still carries the old shared hash.
-            if (!parsed.demoLogin) {
+            {
               const registered = findStoredRegisteredUser(parsed.email);
               const wasRetired = getRetiredCredentialEmails().has(parsed.email.toLowerCase());
               if (wasRetired && (!registered || !registered.password)) {
@@ -798,58 +794,6 @@ export const authService = {
     throw new Error('Account not registered yet. Click "Create Account" and verify with Boss OTP first.');
   },
 
-  /** One-tap demo sign-in for a seeded demo account (Phase 1 only). */
-  demoLoginByEmail(email: string, rememberMe = true): AuthUser {
-    if (!isDemoLoginEnabled()) {
-      throw new Error('Demo login is disabled on this build (VITE_DEMO_LOGIN=false). Sign in with your account password.');
-    }
-    const cleanEmail = email.trim().toLowerCase();
-    if (getRevokedEmails().includes(cleanEmail)) {
-      throw new Error('This demo account has been revoked by the Proprietor.');
-    }
-    const found = DEFAULT_AUTHORIZED_USERS.find((u) => u.email.toLowerCase() === cleanEmail);
-    if (!found) throw new Error('Demo account not found.');
-    const { password: _demoPassword, ...safeUser } = found;
-    clearRetiredCredential(cleanEmail);
-    const sessionUser: AuthUser = {
-      ...safeUser,
-      accountType: found.accountType,
-      roleType: deriveRoleType(found.accountType, found.role),
-      roleLabel: found.role,
-      allowedPlatform: deriveAllowedPlatform(found.accountType),
-      isVerified: true,
-      demoLogin: true,
-      loggedInAt: new Date().toISOString()
-    };
-    this.setActiveUser(sessionUser, rememberMe);
-    // Phase-1 live sync: quietly establish a real Supabase Auth session
-    // (demo account) so RLS-authenticated sync reads/writes actually pass
-    // on this device. Fire-and-forget; local session above already works.
-    try {
-      if (getSupabaseConfig().configured) {
-        // Role-split demo identities (Phase 2): the BOSS demo button signs
-        // into a real boss-profile Supabase user and the SALESMAN demo into a
-        // salesman-profile user, so RLS role policies apply correctly per
-        // role (previously every demo login shared one salesman JWT).
-        // Falls back to the legacy shared pair when role vars are absent.
-        const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
-        const isBossDemo = found.accountType === 'boss';
-        const isSalesmanDemo = found.accountType === 'salesman';
-        const demoEmail = (isBossDemo ? viteEnv?.VITE_DEMO_BOSS_SUPABASE_EMAIL : undefined)
-          || (isSalesmanDemo ? viteEnv?.VITE_DEMO_SALESMAN_SUPABASE_EMAIL : undefined)
-          || viteEnv?.VITE_DEMO_SUPABASE_EMAIL;
-        const demoPassword = (isBossDemo ? viteEnv?.VITE_DEMO_BOSS_SUPABASE_PASSWORD : undefined)
-          || (isSalesmanDemo ? viteEnv?.VITE_DEMO_SALESMAN_SUPABASE_PASSWORD : undefined)
-          || viteEnv?.VITE_DEMO_SUPABASE_PASSWORD;
-        const sbClient = supabaseRestService.getRealtimeClient();
-        if (sbClient && demoEmail && demoPassword) {
-          void sbClient.auth.signInWithPassword({ email: demoEmail, password: demoPassword }).catch(() => {});
-        }
-      }
-    } catch {}
-    return sessionUser;
-  },
-
   async dispatchOtp(params: {
     email: string;
     firstName?: string;
@@ -882,7 +826,7 @@ export const authService = {
     const actionLabel = params.purpose === 'reset' ? 'Password Reset Approval' : 'New Staff Account Approval';
 
     const res = await emailGatewayService.sendOtpEmail({
-      targetEmail: OFFICIAL_BOSS_EMAIL,
+      targetEmail: OTP_APPROVAL_EMAIL,
       code,
       actionLabel,
       applicantFullName,
@@ -895,7 +839,7 @@ export const authService = {
       writeStoredOtpChallenges(readStoredOtpChallenges().filter((c) => c.codeHash !== challengeHash));
       throw new Error(
         res.error ||
-          `OTP email failed to deliver. Connect Google Apps Script OTP below or activate FormSubmit on ${OFFICIAL_BOSS_EMAIL}.`
+          `OTP email failed to deliver. Connect Google Apps Script OTP below or activate FormSubmit on ${OTP_APPROVAL_EMAIL}.`
       );
     }
 
@@ -907,7 +851,7 @@ export const authService = {
         `Name: ${applicantFullName}\n` +
         `Email: ${cleanEmail}\n` +
         `Role: ${params.role || 'Staff'}\n` +
-        `OTP sent to: ${OFFICIAL_BOSS_EMAIL}\n\n` +
+        `OTP sent to: ${OTP_APPROVAL_EMAIL}\n\n` +
         `Kindly share the 6-digit OTP to activate my device access.`
     );
 
@@ -993,7 +937,7 @@ export const authService = {
     );
     let accountType = determineAccountType(cleanEmail, params.role);
     let roleLabel = params.role.trim();
-    if (accountType === 'boss' && bossExists && cleanEmail !== OFFICIAL_BOSS_EMAIL) {
+    if (accountType === 'boss' && bossExists && cleanEmail !== OFFICIAL_BOSS_EMAIL && cleanEmail !== LEGACY_BOSS_EMAIL) {
       accountType = 'salesman';
       roleLabel = 'Field Salesman (Android APK)';
     }
@@ -1139,7 +1083,7 @@ export const authService = {
   async deleteUserAccount(targetEmail: string): Promise<{ remaining: AuthUser[]; cloudDeleted: boolean; cloudError?: string }> {
     const cleanEmail = targetEmail.trim().toLowerCase();
     if (!cleanEmail) throw new Error('Email required.');
-    if (cleanEmail === OFFICIAL_BOSS_EMAIL) {
+    if (cleanEmail === OFFICIAL_BOSS_EMAIL || cleanEmail === LEGACY_BOSS_EMAIL) {
       throw new Error(`Primary Proprietor account (${OFFICIAL_BOSS_EMAIL}) cannot be revoked.`);
     }
     addRevokedEmail(cleanEmail);

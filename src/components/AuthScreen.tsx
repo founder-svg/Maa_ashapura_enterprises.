@@ -23,7 +23,7 @@ import {
   EMPLOYEE_ROLES,
   OFFICIAL_BOSS_EMAIL
 } from '../types/auth';
-import { authService, DEFAULT_AUTHORIZED_USERS, isDemoLoginEnabled } from '../services/authService';
+import { authService } from '../services/authService';
 import { getSupabaseConfig } from '../services/supabaseClient';
 import {
   getEmailGatewayConfig,
@@ -306,19 +306,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handleDemoLogin = (demoEmail: string) => {
-    // Phase-1 demo access: opens the app as that demo account so the client
-    // can continue working (all local entries stay untouched).
-    setErrorMsg('');
-    setInfoMsg('');
-    try {
-      const user = authService.demoLoginByEmail(demoEmail);
-      onLoginSuccess(user);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Demo login failed.');
-    }
-  };
-
   const handleSaveGasUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -430,7 +417,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. maaashapura.gogas@gmail.com"
+                      placeholder="e.g. info@maaashapuraentrprises.online"
                       className="w-full pl-9 pr-9 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:border-[#061A48] focus:bg-white outline-none"
                     />
                     {email && email === authService.getLastLoginEmail() && (
@@ -501,31 +488,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   {loading ? 'Verifying Credentials...' : 'Sign In to Maa Ashapura CRM'}
                 </button>
 
-                {/* Phase-1 demo login: one tap opens the app as that demo account */}
-                {isDemoLoginEnabled() && (
-                  <div className="pt-3 border-t border-slate-200">
-                    <p className="text-[10px] font-bold uppercase text-slate-400 tracking-wider mb-2">
-                      Demo Login (Phase 1) — tap your role to open the app
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {DEFAULT_AUTHORIZED_USERS.filter((u) =>
-                        isSalesmanApk ? u.accountType === 'salesman' : true
-                      ).map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => handleDemoLogin(u.email)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 border border-slate-200 hover:border-amber-300 text-[10px] font-bold text-slate-700 cursor-pointer transition"
-                        >
-                          {u.firstName} ({u.accountType.toUpperCase()})
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-[10px] text-slate-400 mt-2">
-                      Demo access for client review — entries already saved on this device stay untouched. Real per-user passwords roll out with Supabase Auth.
-                    </p>
-                  </div>
-                )}
               </form>
             )}
 

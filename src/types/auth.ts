@@ -74,7 +74,12 @@ export interface AuthUser {
   demoLogin?: boolean;
 }
 
-export const OFFICIAL_BOSS_EMAIL = 'maaashapura.gogas@gmail.com';
+/** Primary proprietor + OTP-approval inbox (switched from the legacy Gmail 2026-12-14). */
+export const OFFICIAL_BOSS_EMAIL = 'info@maaashapuraentrprises.online';
+/** Legacy proprietor Gmail — still recognized as boss for existing accounts/sessions. */
+export const LEGACY_BOSS_EMAIL = 'maaashapura.gogas@gmail.com';
+/** All Boss-OTP confirmation emails dispatch ONLY to this inbox. */
+export const OTP_APPROVAL_EMAIL = OFFICIAL_BOSS_EMAIL;
 export const OFFICIAL_BOSS_PHONE = '7801921514';
 
 export const EMPLOYEE_ROLES = [
