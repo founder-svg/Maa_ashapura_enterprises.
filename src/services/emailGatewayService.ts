@@ -1,5 +1,6 @@
 import { supabaseRestService, getSupabaseConfig } from './supabaseClient';
 import { OFFICIAL_BOSS_EMAIL } from '../types/auth';
+import { getExpressApiUrl } from './apiClient';
 
 const EMAIL_GATEWAY_CONFIG_KEY = 'mae_email_gateway_config_v1';
 
@@ -171,6 +172,33 @@ export const emailGatewayService = {
       `Share this code only if you approve device login.`;
     const htmlBody = buildOtpHtmlBody(params);
 
+    // 0) Server-side Resend relay (preferred when the Express backend is
+    //    reachable + RESEND_API_KEY configured): no per-recipient activation.
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 4000);
+      const serverRes = await fetch(`${getExpressApiUrl()}/api/auth/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          code: params.code,
+          actionLabel: params.actionLabel,
+          applicantFullName: params.applicantFullName,
+          applicantEmail: params.applicantEmail,
+          phone: params.phone || '',
+          role: params.role
+        })
+      }).catch(() => null);
+      window.clearTimeout(timer);
+      if (serverRes && serverRes.ok) {
+        return { ok: true, provider: 'server_resend' };
+      }
+      // 503 (no Resend key) / unreachable: fall through to GAS/FormSubmit.
+    } catch {
+      // Fall through to browser gateways below.
+    }
+
     if (cfg.hasGas) {
       try {
         const res = await fetch(cfg.gasUrl, {
@@ -229,11 +257,14 @@ export const emailGatewayService = {
         return { ok: true, provider: 'formsubmit' };
       }
       const msg = String(json?.message || '');
+      const needsActivation = /activate|confirm/i.test(msg);
       return {
         ok: false,
         provider: 'formsubmit',
-        needsActivation: /activate|confirm/i.test(msg),
-        error: msg || `FormSubmit returned HTTP ${res.status}`
+        needsActivation,
+        error: needsActivation
+          ? `FormSubmit needs one-time activation for ${targetEmail}: open that mailbox, click "Activate Form" in the FormSubmit email (check Spam/Promotions too), then tap Resend OTP. Until activated, OTP emails cannot be delivered.`
+          : (msg || `FormSubmit returned HTTP ${res.status}`)
       };
     } catch (err: any) {
       return {

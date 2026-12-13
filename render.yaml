@@ -28,3 +28,7 @@ services:
         sync: false
       - key: CLOUDINARY_API_SECRET
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: OTP_FROM_EMAIL
+        value: Maa Ashapura CRM OTP <otp@maaashapuraentrprises.online>
