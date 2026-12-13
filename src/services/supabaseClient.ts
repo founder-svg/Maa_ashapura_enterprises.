@@ -524,6 +524,31 @@ export const supabaseRestService = {
     }
   },
 
+  /**
+   * Upserts the caller's profile mapping (Phase-1 schema fields).
+   * profiles.id is the Supabase Auth UUID — callers pass the auth uid, never
+   * a local usr-* id. RLS allows own-row update; boss can update staff rows.
+   */
+  async upsertProfileMapping(row: Record<string, unknown>): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !row?.id) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/profiles?on_conflict=id`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify([row])
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
   /** Fetch the auth-linked profile row for an email (role source of truth). */
   async fetchProfileByEmail(email: string): Promise<Record<string, any> | null> {
     const cfg = getSupabaseConfig();

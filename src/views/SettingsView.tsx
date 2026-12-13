@@ -49,7 +49,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   };
 
   const handleActivateCloudLogin = async (u: AuthUser) => {
-    const ok = await authService.upsertStaffAuthUserViaServer({
+    const res = await authService.upsertStaffAuthUserViaServer({
       action: 'confirm',
       email: u.email,
       metadata: {
@@ -61,7 +61,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
         salesAgentId: u.salesAgentId ?? null,
         phone: u.phone
       }
-    }).catch(() => false);
+    }).catch(() => ({ ok: false }));
+    const ok = res.ok;
     setStaffStatus(ok
       ? `Cloud login activated for ${u.email} — they can now sign in with their password and sync to Supabase.`
       : `Could not activate cloud login for ${u.email} automatically (Express server unreachable?). Set the password via Supabase Dashboard → Authentication → Users, or start the backend and retry.`);

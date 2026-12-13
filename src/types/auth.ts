@@ -20,6 +20,35 @@ export type NavTab =
   | 'reports'
   | 'settings';
 
+export type RoleType = 'ADMIN_BILLING' | 'SALESMAN' | 'CUSTOM';
+export type AllowedPlatform = 'WEB_CRM' | 'SALESMAN_APK';
+
+/** Known preset role labels (anything else typed by the user is CUSTOM). */
+export const KNOWN_ROLE_LABELS = [
+  'Boss / Proprietor (Full Access)',
+  'Office Billing Operator',
+  'Godown & Inventory Manager',
+  'Field Salesman (Android APK)',
+  'Delivery & Sales Rider',
+  'Accountant / CA Desk',
+  'Owner',
+  'Billing Operator',
+  'Inventory Manager',
+  'Delivery Staff',
+  'Admin / Billing',
+  'Salesman'
+] as const;
+
+export function deriveRoleType(accountType: AccountType, roleLabel: string): RoleType {
+  const label = (roleLabel || '').trim();
+  if (label && !(KNOWN_ROLE_LABELS as readonly string[]).includes(label)) return 'CUSTOM';
+  return accountType === 'salesman' ? 'SALESMAN' : 'ADMIN_BILLING';
+}
+
+export function deriveAllowedPlatform(accountType: AccountType): AllowedPlatform {
+  return accountType === 'salesman' ? 'SALESMAN_APK' : 'WEB_CRM';
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -30,6 +59,11 @@ export interface AuthUser {
   phone: string;
   role: string;
   accountType: AccountType;
+  /** Phase-1 (Master Prompt) profile mapping, mirrored to/from Supabase profiles. */
+  roleType?: RoleType;
+  roleLabel?: string;
+  allowedPlatform?: AllowedPlatform;
+  isVerified?: boolean;
   salesAgentId?: string | null;
   approvedByEmail?: string;
   isActive?: boolean;

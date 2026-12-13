@@ -7,7 +7,9 @@ import {
   AccountType,
   AuthUser,
   OFFICIAL_BOSS_EMAIL,
-  OFFICIAL_BOSS_PHONE
+  OFFICIAL_BOSS_PHONE,
+  deriveRoleType,
+  deriveAllowedPlatform
 } from '../types/auth';
 import { getSupabaseConfig, supabaseRestService } from './supabaseClient';
 import { emailGatewayService } from './emailGatewayService';
@@ -15,6 +17,15 @@ import { getExpressApiUrl } from './apiClient';
 import { showToast } from '../utils/toast';
 
 const REGISTERED_USERS_KEY = 'mae_registered_users_v1';
+const LAST_LOGIN_EMAIL_KEY = 'mae_last_login_email';
+
+/** Remembers the last successful login email for prefill (cleared manually in the UI). */
+function rememberLastLoginEmail(email: string): void {
+  try {
+    const clean = (email || '').trim().toLowerCase();
+    if (clean) localStorage.setItem(LAST_LOGIN_EMAIL_KEY, clean);
+  } catch {}
+}
 const ACTIVE_SESSION_USER_KEY = 'mae_active_user_v1';
 const PENDING_OTP_CHALLENGES_KEY = 'mae_pending_otp_challenges_v1';
 const REVOKED_USERS_KEY = 'mae_revoked_users_v1';
@@ -388,6 +399,42 @@ export const authService = {
     return user.accountType === 'boss' || determineAccountType(user.email, user.role) === 'boss';
   },
 
+  /** Last successful login email for AuthScreen prefill (user-clearable). */
+  getLastLoginEmail(): string {
+    try { return localStorage.getItem(LAST_LOGIN_EMAIL_KEY) || ''; } catch { return ''; }
+  },
+
+  clearLastLoginEmail(): void {
+    try { localStorage.removeItem(LAST_LOGIN_EMAIL_KEY); } catch {}
+  },
+
+  /**
+   * Mirrors the Phase-1 profile mapping (role_type/role_label/allowed_platform/
+   * is_verified) into Supabase `profiles` for a Supabase Auth uid.
+   * Best-effort: profiles self-heal on next Supabase login (step 0).
+   */
+  async syncProfileMapping(user: AuthUser, supabaseUid?: string | null): Promise<void> {
+    const uid = supabaseUid || (/^[0-9a-f]{8}-[0-9a-f]{4}/i.test(user.id || '') ? user.id : null);
+    if (!uid || !getSupabaseConfig().configured) return;
+    const roleLabel = user.roleLabel || user.role;
+    await supabaseRestService.upsertProfileMapping({
+      id: uid,
+      email: user.email.trim().toLowerCase(),
+      first_name: user.firstName || '',
+      last_name: user.lastName || '',
+      name: user.name || user.email,
+      phone: user.phone || '',
+      role: roleLabel,
+      account_type: user.accountType,
+      sales_agent_id: user.salesAgentId || null,
+      role_type: user.roleType || deriveRoleType(user.accountType, roleLabel),
+      role_label: roleLabel,
+      allowed_platform: user.allowedPlatform || deriveAllowedPlatform(user.accountType),
+      is_verified: user.isVerified ?? true,
+      is_active: user.isActive !== false
+    }).catch(() => {});
+  },
+
   getActiveUser(): AuthUser | null {
     try {
       for (const storage of [
@@ -437,6 +484,7 @@ export const authService = {
         localStorage.removeItem(ACTIVE_SESSION_USER_KEY);
         sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY);
       } else {
+        rememberLastLoginEmail(user.email);
         // The session must never persist a password (hash or plaintext).
         const { password: _sessionPassword, ...safeUser } = user;
         if (rememberMe) {
@@ -587,22 +635,22 @@ export const authService = {
     email: string;
     password?: string;
     metadata?: Record<string, unknown>;
-  }): Promise<boolean> {
+  }): Promise<{ ok: boolean; userId?: string }> {
     try {
       const sbClient = supabaseRestService.getRealtimeClient();
-      if (!sbClient) return false;
+      if (!sbClient) return { ok: false };
       const { data } = await sbClient.auth.getSession();
       const token = data?.session?.access_token;
-      if (!token) return false;
+      if (!token) return { ok: false };
       const res = await fetch(`${getExpressApiUrl()}/api/auth/staff-upsert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(params)
       });
       const json = await res.json().catch(() => ({}));
-      return Boolean(res.ok && json?.success);
+      return { ok: Boolean(res.ok && json?.success), userId: json?.userId || undefined };
     } catch {
-      return false;
+      return { ok: false };
     }
   },
 
@@ -642,12 +690,18 @@ export const authService = {
             phone: String(profile?.phone || meta.phone || ''),
             role,
             accountType,
+            roleType: (profile?.role_type as AuthUser['roleType']) || deriveRoleType(accountType, String(profile?.role_label || role)),
+            roleLabel: String(profile?.role_label || role),
+            allowedPlatform: (profile?.allowed_platform as AuthUser['allowedPlatform']) || deriveAllowedPlatform(accountType),
+            isVerified: profile?.is_verified ?? true,
             salesAgentId: (profile?.sales_agent_id as string) || meta.salesAgentId || null,
             approvedByEmail: OFFICIAL_BOSS_EMAIL,
             isActive: profile?.is_active !== false,
             loggedInAt: new Date().toISOString()
           };
           this.setActiveUser(sessionUser, rememberMe);
+          // Self-heal Phase-1 mapping columns for profiles created before the migration.
+          void this.syncProfileMapping(sessionUser, sbUser.id);
           return sessionUser;
         }
         // Supabase Auth rejected the credentials — continue to the legacy
@@ -699,6 +753,10 @@ export const authService = {
       const sessionUser: AuthUser = {
         ...safeMatched,
         accountType: matched.accountType || determineAccountType(matched.email, matched.role),
+        roleType: matched.roleType || deriveRoleType(matched.accountType || determineAccountType(matched.email, matched.role), matched.roleLabel || matched.role),
+        roleLabel: matched.roleLabel || matched.role,
+        allowedPlatform: matched.allowedPlatform || deriveAllowedPlatform(matched.accountType || determineAccountType(matched.email, matched.role)),
+        isVerified: matched.isVerified ?? true,
         loggedInAt: new Date().toISOString()
       };
       this.setActiveUser(sessionUser, rememberMe);
@@ -756,6 +814,10 @@ export const authService = {
     const sessionUser: AuthUser = {
       ...safeUser,
       accountType: found.accountType,
+      roleType: deriveRoleType(found.accountType, found.role),
+      roleLabel: found.role,
+      allowedPlatform: deriveAllowedPlatform(found.accountType),
+      isVerified: true,
       demoLogin: true,
       loggedInAt: new Date().toISOString()
     };
@@ -948,6 +1010,10 @@ export const authService = {
       phone: params.phone.trim(),
       role: roleLabel,
       accountType,
+      roleType: deriveRoleType(accountType, roleLabel),
+      roleLabel,
+      allowedPlatform: deriveAllowedPlatform(accountType),
+      isVerified: true,
       salesAgentId: params.salesAgentId ?? existing?.salesAgentId ?? null,
       approvedByEmail: OFFICIAL_BOSS_EMAIL,
       isActive: true,
@@ -973,29 +1039,39 @@ export const authService = {
       lastName: params.lastName.trim(),
       role: roleLabel,
       accountType,
+      roleType: savedUser.roleType,
+      roleLabel,
+      allowedPlatform: savedUser.allowedPlatform,
+      isVerified: true,
       salesAgentId: params.salesAgentId ?? existing?.salesAgentId ?? null,
       phone: params.phone
     };
-    let provisionedViaServer = false;
+    let provisionedUserId: string | undefined;
     if (activeIsBoss) {
-      provisionedViaServer = await this.upsertStaffAuthUserViaServer({
+      const provisioned = await this.upsertStaffAuthUserViaServer({
         action: 'create',
         email: cleanEmail,
         password: params.password.trim(),
         metadata: staffMetadata
-      }).catch(() => false);
+      }).catch(() => ({ ok: false, userId: undefined as string | undefined }));
+      if (provisioned.ok) provisionedUserId = provisioned.userId;
     }
-    if (!provisionedViaServer) {
+    if (!provisionedUserId) {
       const sbClient = supabaseRestService.getRealtimeClient();
       if (sbClient) {
-        await sbClient.auth
+        const signUpRes = await sbClient.auth
           .signUp({
             email: cleanEmail,
             password: params.password.trim(),
             options: { data: staffMetadata }
           })
-          .catch(() => {});
+          .catch(() => null);
+        provisionedUserId = signUpRes?.data?.user?.id || undefined;
       }
+    }
+    // Mirror the Phase-1 mapping into profiles (best-effort; step-0 login self-heals).
+    if (provisionedUserId) {
+      await this.syncProfileMapping(savedUser, provisionedUserId).catch(() => {});
     }
 
     if (params.autoLogin !== false) {

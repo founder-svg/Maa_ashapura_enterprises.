@@ -117,6 +117,12 @@ exports.upsertStaffAuthUser = async (req, res) => {
     if (user) {
       const allowedTypes = ['boss', 'billing', 'godown', 'salesman', 'accountant'];
       const accountType = allowedTypes.includes(metadata.accountType) ? metadata.accountType : undefined;
+      const roleLabel = String(metadata.roleLabel || metadata.role || '');
+      const KNOWN_LABELS = [
+        'Boss / Proprietor (Full Access)', 'Office Billing Operator', 'Godown & Inventory Manager',
+        'Field Salesman (Android APK)', 'Delivery & Sales Rider', 'Accountant / CA Desk',
+        'Owner', 'Billing Operator', 'Inventory Manager', 'Delivery Staff', 'Admin / Billing', 'Salesman'
+      ];
       const profilePatch = { id: user.id, email: cleanEmail };
       if (accountType) profilePatch.account_type = accountType;
       if (metadata.role) profilePatch.role = String(metadata.role);
@@ -125,6 +131,18 @@ exports.upsertStaffAuthUser = async (req, res) => {
       if (metadata.fullName) profilePatch.name = String(metadata.fullName);
       if (metadata.phone !== undefined) profilePatch.phone = String(metadata.phone || '');
       if (metadata.salesAgentId !== undefined) profilePatch.sales_agent_id = metadata.salesAgentId || null;
+      // Phase-1 (Master Prompt) mapping columns, derived boss-side.
+      profilePatch.role_label = roleLabel || metadata.role || '';
+      profilePatch.role_type = ['ADMIN_BILLING', 'SALESMAN', 'CUSTOM'].includes(metadata.roleType)
+        ? metadata.roleType
+        : (roleLabel && !KNOWN_LABELS.includes(roleLabel)
+            ? 'CUSTOM'
+            : (accountType === 'salesman' ? 'SALESMAN' : 'ADMIN_BILLING'));
+      profilePatch.allowed_platform = ['WEB_CRM', 'SALESMAN_APK'].includes(metadata.allowedPlatform)
+        ? metadata.allowedPlatform
+        : (accountType === 'salesman' ? 'SALESMAN_APK' : 'WEB_CRM');
+      // Boss-provisioned/confirmed accounts count as verified.
+      profilePatch.is_verified = metadata.isVerified !== undefined ? Boolean(metadata.isVerified) : true;
       profilePatch.is_active = true;
       await svc.from('profiles').upsert(profilePatch, { onConflict: 'id' });
     }
