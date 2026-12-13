@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const config = require('../config');
 
 let serviceClient = null;
@@ -51,6 +52,136 @@ async function requireBoss(req) {
   }
   return null;
 }
+
+const approvalHits = new Map();
+function approvalRateLimited(ip) {
+  const now = Date.now();
+  const rec = approvalHits.get(ip);
+  if (!rec || now - rec.since > 15 * 60 * 1000) {
+    approvalHits.set(ip, { since: now, count: 1 });
+    return false;
+  }
+  rec.count += 1;
+  return rec.count > 20;
+}
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value || '')).digest('hex');
+}
+
+function tempPassword() {
+  return crypto.randomBytes(18).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+}
+
+/**
+ * POST /api/auth/staff-approval { requestId, token, decision }
+ * Token-guarded decision endpoint for the email Approve/Reject links.
+ * Reject: marks the request rejected.
+ * Approve: provisions/confirms the Supabase Auth user with a generated
+ * temporary password (returned ONCE here for the boss to hand over securely)
+ * and writes the Phase-1 profile mapping. Password resets follow the same path.
+ */
+exports.decideStaffRequest = async (req, res) => {
+  try {
+    if (approvalRateLimited(req.ip || 'unknown')) {
+      return res.status(429).json({ success: false, message: 'Too many attempts. Please wait a few minutes.' });
+    }
+    const svc = getServiceClient();
+    if (!svc) {
+      return res.status(503).json({ success: false, message: 'Server Supabase service is not configured.', unavailable: true });
+    }
+    const { requestId, token, decision } = req.body || {};
+    if (!requestId || !token || !['approve', 'reject'].includes(decision)) {
+      return res.status(400).json({ success: false, message: 'requestId, token and decision (approve|reject) are required.' });
+    }
+    const { data: row, error } = await svc.from('staff_requests').select('*').eq('id', requestId).maybeSingle();
+    if (error || !row) {
+      return res.status(404).json({ success: false, message: 'Approval request not found.' });
+    }
+    if (row.token_hash !== sha256Hex(token)) {
+      return res.status(403).json({ success: false, message: 'This approval link is invalid.' });
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      if (row.status === 'pending') await svc.from('staff_requests').update({ status: 'expired' }).eq('id', row.id);
+      return res.status(410).json({ success: false, message: 'This approval link has expired. Ask the applicant to submit a fresh request.' });
+    }
+    if (row.status !== 'pending') {
+      return res.status(409).json({ success: false, message: `This request was already ${row.status}.`, status: row.status });
+    }
+
+    if (decision === 'reject') {
+      await svc.from('staff_requests').update({ status: 'rejected', decided_at: new Date().toISOString() }).eq('id', row.id);
+      return res.json({ success: true, decision: 'reject', kind: row.kind, email: row.email });
+    }
+
+    // --- Approve ---
+    const pw = tempPassword();
+    const metadata = {
+      fullName: `${row.first_name} ${row.last_name}`.trim() || row.email,
+      firstName: row.first_name || '',
+      lastName: row.last_name || '',
+      role: row.role_label || '',
+      accountType: row.account_type,
+      roleType: row.role_type || undefined,
+      roleLabel: row.role_label || undefined,
+      allowedPlatform: row.allowed_platform || undefined,
+      salesAgentId: row.sales_agent_id || null,
+      phone: row.phone || ''
+    };
+    const existing = await findAuthUserByEmail(svc, row.email);
+    let user = existing;
+    if (existing) {
+      const { data, error: updErr } = await svc.auth.admin.updateUserById(existing.id, {
+        password: pw,
+        email_confirm: true,
+        user_metadata: { ...(existing.user_metadata || {}), ...metadata }
+      });
+      if (updErr) return res.status(400).json({ success: false, message: updErr.message });
+      user = data.user;
+    } else {
+      const { data, error: createErr } = await svc.auth.admin.createUser({
+        email: row.email,
+        password: pw,
+        email_confirm: true,
+        user_metadata: metadata
+      });
+      if (createErr) return res.status(400).json({ success: false, message: createErr.message });
+      user = data.user;
+    }
+
+    if (user) {
+      await svc.from('profiles').upsert({
+        id: user.id,
+        email: row.email,
+        first_name: row.first_name || '',
+        last_name: row.last_name || '',
+        name: metadata.fullName,
+        phone: row.phone || '',
+        role: row.role_label || '',
+        account_type: row.account_type,
+        sales_agent_id: row.sales_agent_id || null,
+        role_type: row.role_type || undefined,
+        role_label: row.role_label || undefined,
+        allowed_platform: row.allowed_platform || undefined,
+        is_verified: true,
+        is_active: true
+      }, { onConflict: 'id' });
+    }
+
+    await svc.from('staff_requests').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', row.id);
+    return res.json({
+      success: true,
+      decision: 'approve',
+      kind: row.kind,
+      email: row.email,
+      name: metadata.fullName,
+      phone: row.phone || '',
+      tempPassword: pw
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Approval failed.' });
+  }
+};
 
 async function findAuthUserByEmail(svc, email) {
   const target = String(email || '').trim().toLowerCase();

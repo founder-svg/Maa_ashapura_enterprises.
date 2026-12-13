@@ -27,6 +27,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ProtectedRoute } from './components/ProtectedRoute';
 const SalesmanMobileApp = lazy(() => import('./views/SalesmanMobileApp').then(m => ({ default: m.SalesmanMobileApp })));
 import { FeedbackHost } from './components/FeedbackHost';
+import { StaffApprovalView } from './views/StaffApprovalView';
 import { useLPGStore } from './store/useLPGStore';
 import { apiClient } from './services/apiClient';
 import { authService } from './services/authService';
@@ -186,6 +187,11 @@ export const App: React.FC = () => {
     setBookingDraft(b);
     navigateTab('billing');
   };
+
+  // Boss email Approve/Reject links land here (no login needed — token-verified).
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('staff-decision')) {
+    return <StaffApprovalView />;
+  }
 
   // If viewing a public bill opened directly from WhatsApp link:
   if (publicBillInvoice) {

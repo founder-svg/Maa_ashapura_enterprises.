@@ -10,8 +10,9 @@ import {
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { authService } from '../services/authService';
-import { AuthUser, OFFICIAL_BOSS_EMAIL } from '../types/auth';
+import { AuthUser, OFFICIAL_BOSS_EMAIL, LEGACY_BOSS_EMAIL } from '../types/auth';
 import { showToast, confirmDialog } from '../utils/toast';
+import { supabaseRestService } from '../services/supabaseClient';
 
 interface SettingsViewProps {
   currentUser?: AuthUser | null;
@@ -302,7 +303,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
 
         <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
           {staffUsers.map((u) => {
-            const isPrimaryBoss = u.email.toLowerCase() === OFFICIAL_BOSS_EMAIL;
+            const isPrimaryBoss = u.email.toLowerCase() === OFFICIAL_BOSS_EMAIL || u.email.toLowerCase() === LEGACY_BOSS_EMAIL;
             return (
               <div key={u.id} className="p-3 bg-slate-50/40 hover:bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -352,6 +353,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             );
           })}
         </div>
+      </div>
+
+      {/* Change My Password (logged-in user, Supabase session) */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
+        <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-600" /> Change My Password
+        </h4>
+        <p className="text-xs text-slate-500">
+          Signed in as <strong>{currentUser?.email || '—'}</strong>. Use this after first login with a temporary password.
+          For a forgotten password, use Forgot Password on the login screen (Bharatbhai approves by email).
+        </p>
+        <form
+          className="flex flex-col sm:flex-row gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            const pwInput = form.querySelector<HTMLInputElement>('input[name="newPassword"]');
+            const cfInput = form.querySelector<HTMLInputElement>('input[name="confirmNewPassword"]');
+            const pw = pwInput?.value || '';
+            if (pw.length < 6) { showToast('Password must be at least 6 characters.'); return; }
+            if (pw !== (cfInput?.value || '')) { showToast('Passwords do not match.'); return; }
+            const client = supabaseRestService.getRealtimeClient();
+            if (!client) { showToast('Supabase is not configured on this device — password cannot be changed here.', 'info'); return; }
+            const { error } = await client.auth.updateUser({ password: pw }).catch((err: any) => ({ error: err }));
+            if (error) {
+              showToast(`Password change failed: ${error.message || 'no active cloud session. Sign in again and retry.'}`);
+              return;
+            }
+            form.reset();
+            showToast('Password changed successfully.', 'success');
+          }}
+        >
+          <input name="newPassword" type="password" required placeholder="New password (min 6 chars)" className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold outline-none focus:border-blue-500" />
+          <input name="confirmNewPassword" type="password" required placeholder="Confirm new password" className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold outline-none focus:border-blue-500" />
+          <button type="submit" className="min-h-9 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer shrink-0">Update Password</button>
+        </form>
       </div>
 
       {/* Demo Reset Card */}

@@ -13,6 +13,7 @@ import {
   EyeOff,
   ExternalLink,
   MessageSquare,
+  MailCheck,
   RefreshCw,
   Database,
   X,
@@ -21,20 +22,25 @@ import {
 import {
   AuthUser,
   EMPLOYEE_ROLES,
-  OFFICIAL_BOSS_EMAIL
+  OFFICIAL_BOSS_EMAIL,
+  OTP_APPROVAL_EMAIL,
+  OFFICIAL_BOSS_PHONE,
+  deriveRoleType,
+  deriveAllowedPlatform
 } from '../types/auth';
-import { authService } from '../services/authService';
-import { getSupabaseConfig } from '../services/supabaseClient';
+import { authService, determineAccountType } from '../services/authService';
+import { getSupabaseConfig, supabaseRestService } from '../services/supabaseClient';
 import {
   getEmailGatewayConfig,
   saveEmailGatewayConfig,
-  syncEmailGatewayFromCloud
+  syncEmailGatewayFromCloud,
+  emailGatewayService
 } from '../services/emailGatewayService';
 import logoCylinders from '../assets/logo-cylinders.png';
 import wixfoxLogo from '../assets/wixfox-logo.png';
 import { nativeGpsService } from '../services/nativeGpsService';
 
-type AuthMode = 'login' | 'signup' | 'otp_signup' | 'forgot_password' | 'otp_reset';
+type AuthMode = 'login' | 'signup' | 'forgot_password' | 'approval_pending';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: AuthUser) => void;
@@ -72,9 +78,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
 
-  // OTP states
-  const [otpCode, setOtpCode] = useState('');
-  const [timer, setTimer] = useState(60);
+  // (OTP code/timer states removed — approval now happens via email links)
   const [dispatchDetails, setDispatchDetails] = useState<{
     targetEmail: string;
     whatsappNotifyUrl: string;
@@ -108,12 +112,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if ((mode !== 'otp_signup' && mode !== 'otp_reset') || timer <= 0) return;
-    const id = setInterval(() => setTimer((t) => Math.max(0, t - 1)), 1000);
-    return () => clearInterval(id);
-  }, [mode, timer]);
-
   const isSalesmanApk = nativeGpsService.isAndroidNativeApk();
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -138,6 +136,69 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  /**
+   * Email Approve/Reject flow (replaces the Boss-OTP relay):
+   * creates a pending staff_requests row (only the token HASH is stored),
+   * then emails the proprietor Approve/Reject links. The decision happens on
+   * the hosted confirmation page — no codes to relay by hand.
+   */
+  const submitApprovalRequest = async (
+    kind: 'signup' | 'reset',
+    person: { firstName: string; lastName: string; phone: string; roleLabel: string }
+  ): Promise<string> => {
+    const cleanEmail = email.trim().toLowerCase();
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    const tokenHash = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    const accountType = determineAccountType(cleanEmail, person.roleLabel);
+    const existingUser = authService.getRegisteredUsers().find(u => u.email.toLowerCase() === cleanEmail);
+    const expiresAt = new Date(Date.now() + (kind === 'reset' ? 48 : 7 * 24) * 3600 * 1000).toISOString();
+    const created = await supabaseRestService.createStaffRequest({
+      kind,
+      first_name: person.firstName,
+      last_name: person.lastName,
+      email: cleanEmail,
+      phone: person.phone,
+      role_label: person.roleLabel,
+      account_type: accountType,
+      role_type: deriveRoleType(accountType, person.roleLabel),
+      allowed_platform: deriveAllowedPlatform(accountType),
+      sales_agent_id: existingUser?.salesAgentId || null,
+      token_hash: tokenHash,
+      expires_at: expiresAt
+    });
+    if (!created.ok || !created.id) {
+      throw new Error(created.error
+        ? `Could not submit your request (${created.error}). Check connection and try again.`
+        : 'Could not submit your request. Please try again.');
+    }
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const approveUrl = `${base}?staff-decision=approve&req=${created.id}&token=${token}`;
+    const rejectUrl = `${base}?staff-decision=reject&req=${created.id}&token=${token}`;
+    const applicantName = `${person.firstName} ${person.lastName}`.trim() || cleanEmail;
+    const mailRes = await emailGatewayService.sendStaffApprovalEmail({
+      kind,
+      applicantName,
+      applicantEmail: cleanEmail,
+      phone: person.phone,
+      roleLabel: person.roleLabel,
+      approveUrl,
+      rejectUrl
+    });
+    if (!mailRes.ok) {
+      throw new Error(mailRes.error || 'Could not send the approval email. Please try again.');
+    }
+    const waText = encodeURIComponent(
+      `Namaste Bharatbhai Sir,\n` +
+      `I just requested ${kind === 'reset' ? 'a password reset' : 'access to join the Maa Ashapura CRM team'}.\n` +
+      `An approval email has been sent to ${OTP_APPROVAL_EMAIL} — please tap YES, APPROVE in that email.\n\n` +
+      `Name: ${applicantName}\nEmail: ${cleanEmail}\nRole: ${person.roleLabel}`
+    );
+    return `https://wa.me/91${OFFICIAL_BOSS_PHONE}?text=${waText}`;
+  };
+
   const handleSignUpInit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -154,69 +215,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setErrorMsg('Please enter a valid Email address.');
       return;
     }
-    if (password.length < 6) {
-      setErrorMsg('Password must be at least 6 characters.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setErrorMsg('Passwords do not match.');
-      return;
-    }
     if (rolePreset === 'custom' && !roleCustom.trim()) {
       setErrorMsg('Please type your company role (or pick a preset above).');
       return;
     }
-
     setLoading(true);
     try {
-      const res = await authService.dispatchOtp({
-        email,
-        firstName,
-        lastName,
-        role: effectiveRole,
-        phone,
-        purpose: 'signup'
+      const whatsappNotifyUrl = await submitApprovalRequest('signup', {
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        phone: phone.trim(),
+        roleLabel: effectiveRole
       });
-      setDispatchDetails({
-        targetEmail: res.targetEmail,
-        whatsappNotifyUrl: res.whatsappNotifyUrl,
-        sentAt: res.sentAt
-      });
-      setTimer(60);
-      setOtpCode('');
-      setInfoMsg(
-        `Approval OTP sent strictly to Proprietor Email (${res.targetEmail}) — NOT to ${email}. Request the 6-digit code from Bharatbhai Sir.`
-      );
-      setMode('otp_signup');
+      setDispatchDetails({ targetEmail: OTP_APPROVAL_EMAIL, whatsappNotifyUrl, sentAt: '' });
+      setInfoMsg(`Approval email sent to ${OTP_APPROVAL_EMAIL}. Bharatbhai just needs to tap YES, APPROVE.`);
+      setMode('approval_pending');
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to send verification OTP.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifySignUpOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    setLoading(true);
-    try {
-      const valid = authService.verifyOtp(email, otpCode);
-      if (!valid) {
-        setErrorMsg('Invalid or expired 6-digit Boss Approval OTP.');
-        setLoading(false);
-        return;
-      }
-      const user = await authService.register({
-        email,
-        password,
-        firstName,
-        lastName,
-        phone,
-        role: effectiveRole
-      });
-      onLoginSuccess(user);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not complete registration.');
+      setErrorMsg(err?.message || 'Failed to send approval request.');
     } finally {
       setLoading(false);
     }
@@ -226,81 +241,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
-    setLoading(true);
-    try {
-      const res = await authService.dispatchOtp({
-        email,
-        purpose: 'reset'
-      });
-      setDispatchDetails({
-        targetEmail: res.targetEmail,
-        whatsappNotifyUrl: res.whatsappNotifyUrl,
-        sentAt: res.sentAt
-      });
-      setTimer(60);
-      setOtpCode('');
-      setPassword('');
-      setConfirmPassword('');
-      setInfoMsg(`Password reset OTP sent strictly to ${res.targetEmail}.`);
-      setMode('otp_reset');
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to send reset OTP.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyResetOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    if (password.length < 6) {
-      setErrorMsg('New password must be at least 6 characters.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setErrorMsg('New passwords do not match.');
+    if (!email.trim() || !email.includes('@')) {
+      setErrorMsg('Please enter your registered staff email.');
       return;
     }
     setLoading(true);
     try {
-      const valid = authService.verifyOtp(email, otpCode);
-      if (!valid) {
-        setErrorMsg('Invalid or expired 6-digit Boss Approval OTP.');
-        setLoading(false);
-        return;
-      }
-      await authService.resetPassword(email, password);
-      setInfoMsg('Password updated! Please sign in with your new password.');
-      setMode('login');
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to reset password.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResendOtp = async () => {
-    if (timer > 0) return;
-    setLoading(true);
-    setErrorMsg('');
-    try {
-      const res = await authService.dispatchOtp({
-        email,
-        firstName,
-        lastName,
-        role,
-        phone,
-        purpose: mode === 'otp_reset' ? 'reset' : 'signup'
+      const existingUser = authService.getRegisteredUsers().find(u => u.email.toLowerCase() === email.trim().toLowerCase());
+      const whatsappNotifyUrl = await submitApprovalRequest('reset', {
+        firstName: existingUser?.firstName || '',
+        lastName: existingUser?.lastName || '',
+        phone: existingUser?.phone || '',
+        roleLabel: existingUser?.role || 'Staff Password Reset'
       });
-      setDispatchDetails({
-        targetEmail: res.targetEmail,
-        whatsappNotifyUrl: res.whatsappNotifyUrl,
-        sentAt: res.sentAt
-      });
-      setTimer(60);
-      setInfoMsg(`Fresh 6-digit OTP sent to ${res.targetEmail} at ${res.sentAt}.`);
+      setDispatchDetails({ targetEmail: OTP_APPROVAL_EMAIL, whatsappNotifyUrl, sentAt: '' });
+      setInfoMsg(`Password reset approval email sent to ${OTP_APPROVAL_EMAIL}.`);
+      setMode('approval_pending');
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not resend OTP.');
+      setErrorMsg(err?.message || 'Failed to send reset approval request.');
     } finally {
       setLoading(false);
     }
@@ -380,7 +338,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   setInfoMsg('');
                 }}
                 className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
-                  mode === 'signup' || mode === 'otp_signup'
+                  mode === 'signup' || mode === 'approval_pending'
                     ? 'bg-[#061A48] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -598,35 +556,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Password</label>
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Min 6 chars"
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Confirm</label>
-                    <input
-                      type="password"
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Repeat password"
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                    />
-                  </div>
-                </div>
-
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
                   <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    Boss Approval Security: 6-digit OTP goes strictly to <strong>{OFFICIAL_BOSS_EMAIL}</strong>.
+                    Boss Approval Security: an approval email goes strictly to <strong>{OFFICIAL_BOSS_EMAIL}</strong> with
+                    <strong> YES / NO</strong> buttons. On approval you receive a temporary password to sign in
+                    (change it anytime via Forgot Password). Your data on this device stays untouched.
                   </span>
                 </div>
 
@@ -635,72 +570,47 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   disabled={loading}
                   className="w-full py-2.5 rounded-xl bg-[#061A48] hover:bg-[#092159] text-white font-black text-xs uppercase tracking-wider shadow-md transition cursor-pointer disabled:opacity-60"
                 >
-                  {loading ? 'Sending Approval OTP...' : 'Request Boss OTP Approval →'}
+                  {loading ? 'Sending Approval Request...' : 'Send Approval Request to Bharatbhai →'}
                 </button>
               </form>
             )}
 
-            {/* 3. VERIFY SIGNUP OTP */}
-            {mode === 'otp_signup' && (
-              <form onSubmit={handleVerifySignUpOtp} className="space-y-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Enter 6-Digit Proprietor Approval OTP
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      maxLength={6}
-                      required
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                      placeholder="6-digit OTP"
-                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold tracking-widest text-center"
-                    />
-                  </div>
+            {/* 3. APPROVAL PENDING (email Approve/Reject flow) */}
+            {mode === 'approval_pending' && (
+              <div className="space-y-4 py-2 text-center">
+                <div className="mx-auto w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+                  <MailCheck className="w-7 h-7 text-emerald-600" />
                 </div>
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs uppercase tracking-wider shadow-md cursor-pointer"
-                >
-                  {loading ? 'Activating Account...' : 'Verify OTP & Activate Access'}
-                </button>
-
+                <div>
+                  <h3 className="font-black text-slate-900 text-sm">Request sent to Bharatbhai</h3>
+                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                    An approval email has been sent to <strong>{OTP_APPROVAL_EMAIL}</strong> with
+                    <strong className="text-emerald-700"> YES, APPROVE</strong> and
+                    <strong className="text-rose-600"> NO, REJECT</strong> buttons.
+                    Once approved, you'll receive a temporary password to sign in (Bharatbhai can share it securely).
+                    You can close this page — approval works from the email itself.
+                  </p>
+                </div>
                 {dispatchDetails?.whatsappNotifyUrl && (
                   <a
                     href={dispatchDetails.whatsappNotifyUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs hover:bg-emerald-100"
+                    className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs hover:bg-emerald-100"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Ping Bharatbhai Sir on WhatsApp for OTP</span>
+                    <span>Ping Bharatbhai on WhatsApp</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
-
-                <div className="flex justify-between text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setMode('signup')}
-                    className="font-bold text-slate-500 hover:text-slate-800"
-                  >
-                    ← Edit Details
-                  </button>
-                  <button
-                    type="button"
-                    disabled={timer > 0 || loading}
-                    onClick={handleResendOtp}
-                    className="font-bold text-[#061A48] disabled:text-slate-400 flex items-center gap-1"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>{timer > 0 ? `Resend (${timer}s)` : 'Resend OTP'}</span>
-                  </button>
-                </div>
-              </form>
+                <button
+                  type="button"
+                  onClick={() => setMode('login')}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  ← Back to Sign In
+                </button>
+              </div>
             )}
 
             {/* 4. FORGOT PASSWORD */}
@@ -724,7 +634,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   disabled={loading}
                   className="w-full py-2.5 rounded-xl bg-[#061A48] text-white font-black text-xs uppercase tracking-wider cursor-pointer"
                 >
-                  {loading ? 'Sending Reset OTP...' : 'Send Boss Approval Reset OTP'}
+                  {loading ? 'Sending Reset Request...' : 'Request Boss Approval for Reset'}
                 </button>
                 <div className="text-center">
                   <button
@@ -738,61 +648,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </form>
             )}
 
-            {/* 5. RESET PASSWORD OTP */}
-            {mode === 'otp_reset' && (
-              <form onSubmit={handleVerifyResetOtp} className="space-y-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">6-Digit Boss OTP</label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    required
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Enter 6-digit OTP"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-center tracking-widest"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">New Password</label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Confirm New Password</label>
-                  <input
-                    type="password"
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repeat password"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-black text-xs uppercase tracking-wider"
-                >
-                  Update Password &amp; Sign In
-                </button>
-                <div className="text-center">
-                  <button
-                    type="button"
-                    onClick={() => setMode('login')}
-                    className="text-xs font-bold text-slate-500 hover:text-slate-800"
-                  >
-                    ← Back to Sign In
-                  </button>
-                </div>
-              </form>
-            )}
           </div>
         </div>
 

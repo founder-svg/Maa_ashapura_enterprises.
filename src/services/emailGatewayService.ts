@@ -273,5 +273,133 @@ export const emailGatewayService = {
         error: err?.message || 'Unable to send OTP email. Check internet or connect Google Apps Script.'
       };
     }
+  },
+
+  /**
+   * Branded boss approval email (replaces OTP relay for signup/reset):
+   * "XYZ wants to join/are you sure?" with big Approve/Reject buttons linking
+   * to the hosted confirmation page. Tries server Resend first, then the
+   * Apps Script relay (HTML buttons), then FormSubmit (link fields).
+   */
+  async sendStaffApprovalEmail(params: {
+    kind: 'signup' | 'reset';
+    applicantName: string;
+    applicantEmail: string;
+    phone?: string;
+    roleLabel: string;
+    approveUrl: string;
+    rejectUrl: string;
+  }): Promise<{ ok: boolean; provider: string; error?: string; needsActivation?: boolean }> {
+    const targetEmail = OFFICIAL_BOSS_EMAIL;
+    const cfg = getEmailGatewayConfig();
+    const isReset = params.kind === 'reset';
+    const subject = `Maa Ashapura CRM — ${isReset ? 'Password Reset' : 'New Team Member'} Approval Needed: ${params.applicantName}`;
+
+    // 0) Server Resend relay (fixed proprietor inbox, branded template server-side)
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 4000);
+      const serverRes = await fetch(`${getExpressApiUrl()}/api/auth/send-approval-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          kind: params.kind,
+          applicantName: params.applicantName,
+          applicantEmail: params.applicantEmail,
+          phone: params.phone || '',
+          roleLabel: params.roleLabel,
+          approveUrl: params.approveUrl,
+          rejectUrl: params.rejectUrl
+        })
+      }).catch(() => null);
+      window.clearTimeout(timer);
+      if (serverRes && serverRes.ok) return { ok: true, provider: 'server_resend' };
+    } catch {
+      // fall through
+    }
+
+    const btn = (url: string, label: string, bg: string, fg: string) =>
+      `<a href="${escapeHtml(url)}" style="display:inline-block;padding:13px 30px;border-radius:10px;background:${bg};color:${fg};font-weight:800;font-size:14px;text-decoration:none;">${label}</a>`;
+    const htmlBody = `
+      <div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;border:2px solid #F59E0B;border-radius:16px;overflow:hidden;">
+        <div style="background:#061A48;color:#FFFFFF;padding:22px 26px;">
+          <p style="margin:0;color:#FBBF24;font-size:11px;font-weight:bold;letter-spacing:1px;">|| JAY SHREE ASHAPURA MAA ||</p>
+          <h2 style="margin:6px 0 0;font-size:20px;">Maa Ashapura Enterprise — Go Gas CRM</h2>
+          <p style="margin:4px 0 0;color:#CBD5E1;font-size:12px;">${isReset ? 'Password Reset' : 'New Team Member'} · Boss Approval Needed</p>
+        </div>
+        <div style="padding:24px 26px;background:#FFFBEB;">
+          <p style="margin:0 0 14px;font-size:14px;color:#1E293B;">Namaste Bharatbhai Sir,</p>
+          <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#1E293B;">
+            <strong>${escapeHtml(params.applicantName)}</strong> ${isReset ? 'requested a <strong>password reset</strong> for their Maa Ashapura CRM account.' : 'wants to join the Maa Ashapura Enterprise team on the CRM.'}<br>
+            Are you sure you want to ${isReset ? 'reset their password' : 'add them to the team'}?
+          </p>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;background:#FFFFFF;border-radius:10px;margin-bottom:20px;">
+            <tr><td style="padding:9px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;width:130px;">Name</td><td style="padding:9px 12px;border-bottom:1px solid #E2E8F0;">${escapeHtml(params.applicantName)}</td></tr>
+            <tr><td style="padding:9px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;width:130px;">Email</td><td style="padding:9px 12px;border-bottom:1px solid #E2E8F0;">${escapeHtml(params.applicantEmail)}</td></tr>
+            <tr><td style="padding:9px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;width:130px;">Phone</td><td style="padding:9px 12px;border-bottom:1px solid #E2E8F0;">${escapeHtml(params.phone || 'N/A')}</td></tr>
+            <tr><td style="padding:9px 12px;font-weight:bold;width:130px;">Role</td><td style="padding:9px 12px;">${escapeHtml(params.roleLabel)}</td></tr>
+          </table>
+          <table role="presentation" style="width:100%;margin-bottom:16px;">
+            <tr>
+              <td style="text-align:center;padding-right:8px;">${btn(params.approveUrl, '&#10003;&nbsp; YES, APPROVE', '#059669', '#FFFFFF')}</td>
+              <td style="text-align:center;padding-left:8px;">${btn(params.rejectUrl, '&#10007;&nbsp; NO, REJECT', '#FFFFFF', '#DC2626')}</td>
+            </tr>
+          </table>
+          <p style="margin:0;font-size:11px;color:#64748B;line-height:1.5;">These buttons open a secure confirmation page on maaashapuraentrprises.online. Links are personal to this request and expire soon — if you did not expect this request, ignore this email or tap Reject.</p>
+        </div>
+        <div style="background:#F1F5F9;padding:12px 26px;font-size:11px;color:#64748B;">Maa Ashapura Enterprise · Authorized Dealer for Go Gas · Anjar – Kutch · Helpline: 7801921514</div>
+      </div>`;
+    const textBody =
+      `${params.applicantName} (${params.applicantEmail}, ${params.phone || 'N/A'}, ${params.roleLabel}) wants to ${isReset ? 'reset their password' : 'join the Maa Ashapura CRM team'}.\nApprove: ${params.approveUrl}\nReject: ${params.rejectUrl}`;
+
+    if (cfg.hasGas) {
+      try {
+        const res = await fetch(cfg.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'staff-approval', secret: cfg.relaySecret || undefined, to: targetEmail, subject, textBody, htmlBody })
+        });
+        const data = await res.json().catch(() => ({ ok: res.ok }));
+        if (data?.ok) return { ok: true, provider: 'google_apps_script' };
+        return { ok: false, provider: 'google_apps_script', error: data?.error || 'Apps Script relay rejected the approval email.' };
+      } catch (err: any) {
+        return { ok: false, provider: 'google_apps_script', error: err?.message || 'Network error calling Apps Script relay.' };
+      }
+    }
+
+    // FormSubmit fallback (link fields; template renders them as a table)
+    try {
+      const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          _subject: subject,
+          _template: 'box',
+          _captcha: 'false',
+          Applicant_Name: params.applicantName,
+          Applicant_Email: params.applicantEmail,
+          Applicant_Phone: params.phone || 'N/A',
+          Requested_Role: params.roleLabel,
+          APPROVE_LINK: params.approveUrl,
+          REJECT_LINK: params.rejectUrl,
+          Note: 'Open the Approve or Reject link to confirm your decision on the secure CRM page.'
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.success !== 'false') return { ok: true, provider: 'formsubmit' };
+      const msg = String(json?.message || '');
+      const needsActivation = /activate|confirm/i.test(msg);
+      return {
+        ok: false,
+        provider: 'formsubmit',
+        needsActivation,
+        error: needsActivation
+          ? `FormSubmit needs one-time activation for ${targetEmail}: open that mailbox, click "Activate Form" in the FormSubmit email (check Spam/Promotions too), then resubmit. Until activated, approval emails cannot be delivered.`
+          : (msg || `FormSubmit returned HTTP ${res.status}`)
+      };
+    } catch (err: any) {
+      return { ok: false, provider: 'formsubmit', error: err?.message || 'Unable to send approval email. Check internet or connect Google Apps Script.' };
+    }
   }
 };

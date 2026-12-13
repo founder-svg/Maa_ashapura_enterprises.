@@ -549,6 +549,104 @@ export const supabaseRestService = {
     }
   },
 
+  /**
+   * Creates a pending staff approval request (Phase: email Approve/Reject flow).
+   * Only the SHA-256 hash of the decision token is stored; the raw token goes
+   * into the boss's email links. Returns the request id.
+   */
+  async createStaffRequest(row: Record<string, unknown>): Promise<{ ok: boolean; id?: string; error?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false, error: 'Supabase is not configured on this device.' };
+    try {
+      // Via SECURITY DEFINER RPC: direct INSERT…RETURNING would need a SELECT
+      // policy on staff_requests (deliberately not granted to anon).
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/create_staff_request`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          p_kind: row.kind,
+          p_first_name: row.first_name || '',
+          p_last_name: row.last_name || '',
+          p_email: row.email,
+          p_phone: row.phone || '',
+          p_role_label: row.role_label || '',
+          p_account_type: row.account_type || 'salesman',
+          p_role_type: row.role_type || null,
+          p_allowed_platform: row.allowed_platform || null,
+          p_sales_agent_id: row.sales_agent_id || null,
+          p_token_hash: row.token_hash,
+          p_expires_at: row.expires_at
+        })
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      const id = typeof body === 'string' ? body : (body?.id || null);
+      return { ok: Boolean(id), id: id || undefined, error: id ? undefined : 'Insert returned no id.' };
+    } catch (err: any) {
+      return { ok: false, error: err?.message };
+    }
+  },
+
+  /** Token-validated summary for the approval page (RPC; null when invalid/expired). */
+  async getStaffRequest(id: string, token: string): Promise<Record<string, any> | null> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return null;
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/get_staff_request`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_id: id, p_token: token })
+      });
+      if (!res.ok) return null;
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Fallback decision via RPC when the Express server is unreachable. */
+  async decideStaffRequestRpc(id: string, token: string, decision: 'approve' | 'reject'): Promise<{ ok: boolean; message?: string; status?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false, message: 'Supabase is not configured on this device.' };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/decide_staff_request`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_id: id, p_token: token, p_decision: decision })
+      });
+      const body = await res.json().catch(() => ({}));
+      return { ok: Boolean(body?.ok), message: body?.message, status: body?.status };
+    } catch (err: any) {
+      return { ok: false, message: err?.message };
+    }
+  },
+
+  /** Server-side staff approval decision (provisions account on approve). */
+  async decideStaffRequestViaServer(requestId: string, token: string, decision: 'approve' | 'reject'): Promise<{ ok: boolean; status?: number; body?: any }> {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 6000);
+      const base = (typeof localStorage !== 'undefined' ? localStorage.getItem('mae_express_api_url') : '') || 'http://localhost:5000';
+      const res = await fetch(`${base.replace(/\/$/, '')}/api/auth/staff-approval`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({ requestId, token, decision })
+      }).catch(() => null);
+      window.clearTimeout(timer);
+      if (!res) return { ok: false };
+      const body = await res.json().catch(() => ({}));
+      return { ok: Boolean(res.ok && body?.success), status: res.status, body };
+    } catch {
+      return { ok: false };
+    }
+  },
+
   /** Fetch the auth-linked profile row for an email (role source of truth). */
   async fetchProfileByEmail(email: string): Promise<Record<string, any> | null> {
     const cfg = getSupabaseConfig();
