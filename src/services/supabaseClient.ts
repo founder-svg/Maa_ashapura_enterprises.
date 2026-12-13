@@ -647,6 +647,61 @@ export const supabaseRestService = {
     }
   },
 
+  /** Pending staff approval requests (boss RLS SELECT). Newest first. */
+  async fetchPendingStaffRequests(): Promise<any[]> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return [];
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/staff_requests?status=eq.pending&select=id,kind,first_name,last_name,email,phone,role_label,account_type&order=created_at.asc&limit=50`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+      if (!res.ok) return [];
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  },
+
+  /** Boss in-app decision (Settings pending panel) via the Express endpoint. */
+  async decideStaffRequestByBoss(requestId: string, decision: 'approve' | 'reject'): Promise<{ ok: boolean; body?: any }> {
+    try {
+      const client = this.getRealtimeClient();
+      if (!client) return { ok: false, body: {} };
+      const { data } = await client.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) return { ok: false, body: {} };
+      const base = (typeof localStorage !== 'undefined' ? localStorage.getItem('mae_express_api_url') : '') || 'http://localhost:5000';
+      const res = await fetch(`${base.replace(/\/$/, '')}/api/auth/staff-approval-by-boss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ requestId, decision })
+      }).catch(() => null);
+      if (!res) return { ok: false, body: {} };
+      const body = await res.json().catch(() => ({}));
+      return { ok: Boolean(res.ok && body?.success), body };
+    } catch {
+      return { ok: false, body: {} };
+    }
+  },
+
+  /** Realtime INSERT events on staff_requests (boss instant alerts). Returns unsubscribe. */
+  subscribeStaffRequests(onInsert: (row: any) => void): () => void {
+    const client = this.getRealtimeClient();
+    if (!client) return () => {};
+    const channel = client
+      .channel('mae-staff-requests-live')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'staff_requests' },
+        (payload) => onInsert((payload as any).new)
+      )
+      .subscribe();
+    return () => {
+      client.removeChannel(channel).catch(() => {});
+    };
+  },
+
   /** Fetch the auth-linked profile row for an email (role source of truth). */
   async fetchProfileByEmail(email: string): Promise<Record<string, any> | null> {
     const cfg = getSupabaseConfig();

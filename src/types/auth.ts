@@ -78,7 +78,7 @@ export interface AuthUser {
 export const OFFICIAL_BOSS_EMAIL = 'info@maaashapuraentrprises.online';
 /** Legacy proprietor Gmail — still recognized as boss for existing accounts/sessions. */
 export const LEGACY_BOSS_EMAIL = 'maaashapura.gogas@gmail.com';
-/** All Boss-OTP confirmation emails dispatch ONLY to this inbox. */
+/** All staff approval emails (Approve/Reject) dispatch ONLY to this inbox. */
 export const OTP_APPROVAL_EMAIL = OFFICIAL_BOSS_EMAIL;
 export const OFFICIAL_BOSS_PHONE = '7801921514';
 

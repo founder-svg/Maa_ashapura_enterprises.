@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import {
   Lock,
   Mail,
@@ -78,14 +78,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
 
-  // (OTP code/timer states removed — approval now happens via email links)
+  // (OTP code/timer states removed â€” approval now happens via email links)
   const [dispatchDetails, setDispatchDetails] = useState<{
     targetEmail: string;
     whatsappNotifyUrl: string;
     sentAt: string;
   } | null>(null);
 
-  // Inline Apps Script OTP URL modal
+  // Inline Apps Script mail-relay URL modal
   const [showGasModal, setShowGasModal] = useState(false);
   const [gasUrlInput, setGasUrlInput] = useState(() => getEmailGatewayConfig().gasUrl);
   const [gasSecretInput, setGasSecretInput] = useState(() => getEmailGatewayConfig().relaySecret);
@@ -140,7 +140,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
    * Email Approve/Reject flow (replaces the Boss-OTP relay):
    * creates a pending staff_requests row (only the token HASH is stored),
    * then emails the proprietor Approve/Reject links. The decision happens on
-   * the hosted confirmation page — no codes to relay by hand.
+   * the hosted confirmation page â€” no codes to relay by hand.
    */
   const submitApprovalRequest = async (
     kind: 'signup' | 'reset',
@@ -193,7 +193,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     const waText = encodeURIComponent(
       `Namaste Bharatbhai Sir,\n` +
       `I just requested ${kind === 'reset' ? 'a password reset' : 'access to join the Maa Ashapura CRM team'}.\n` +
-      `An approval email has been sent to ${OTP_APPROVAL_EMAIL} — please tap YES, APPROVE in that email.\n\n` +
+      `An approval email has been sent to ${OTP_APPROVAL_EMAIL} â€” please tap YES, APPROVE in that email.\n\n` +
       `Name: ${applicantName}\nEmail: ${cleanEmail}\nRole: ${person.roleLabel}`
     );
     return `https://wa.me/91${OFFICIAL_BOSS_PHONE}?text=${waText}`;
@@ -270,7 +270,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       const saved = await saveEmailGatewayConfig(gasUrlInput, gasSecretInput);
       setGasCfg(saved);
       setShowGasModal(false);
-      setInfoMsg('Google Apps Script OTP relay saved and synced across cloud devices.');
+      setInfoMsg('Google Apps Script mail relay saved and synced across cloud devices — approval emails will now arrive in seconds.');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Invalid Apps Script URL.');
     }
@@ -293,7 +293,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             />
           </div>
           <p className="text-[11px] font-bold text-amber-300 tracking-widest uppercase">
-            || जय श्री आशापुरा माँ ||
+            || à¤œà¤¯ à¤¶à¥à¤°à¥€ à¤†à¤¶à¤¾à¤ªà¥à¤°à¤¾ à¤®à¤¾à¤ ||
           </p>
           <h1 className="text-2xl font-black text-white tracking-tight mt-0.5">
             Maa Ashapura Enterprise
@@ -302,8 +302,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <Flame className="w-3.5 h-3.5 text-orange-400" />
             <span>
               {isSalesmanApk
-                ? 'Field Salesman APK • Live GPS & Order Upload'
-                : 'Authorized Go Gas Dealer • 5-Device Secure Portal'}
+                ? 'Field Salesman APK â€¢ Live GPS & Order Upload'
+                : 'Authorized Go Gas Dealer â€¢ 5-Device Secure Portal'}
             </span>
           </div>
         </div>
@@ -570,7 +570,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   disabled={loading}
                   className="w-full py-2.5 rounded-xl bg-[#061A48] hover:bg-[#092159] text-white font-black text-xs uppercase tracking-wider shadow-md transition cursor-pointer disabled:opacity-60"
                 >
-                  {loading ? 'Sending Approval Request...' : 'Send Approval Request to Bharatbhai →'}
+                  {loading ? 'Sending Approval Request...' : 'Send Approval Request to Bharatbhai â†’'}
                 </button>
               </form>
             )}
@@ -588,7 +588,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <strong className="text-emerald-700"> YES, APPROVE</strong> and
                     <strong className="text-rose-600"> NO, REJECT</strong> buttons.
                     Once approved, you'll receive a temporary password to sign in (Bharatbhai can share it securely).
-                    You can close this page — approval works from the email itself.
+                    You can close this page â€” approval works from the email itself.
                   </p>
                 </div>
                 {dispatchDetails?.whatsappNotifyUrl && (
@@ -608,7 +608,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onClick={() => setMode('login')}
                   className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
                 >
-                  ← Back to Sign In
+                  â† Back to Sign In
                 </button>
               </div>
             )}
@@ -642,7 +642,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     onClick={() => setMode('login')}
                     className="text-xs font-bold text-slate-500 hover:text-slate-800"
                   >
-                    ← Back to Sign In
+                    â† Back to Sign In
                   </button>
                 </div>
               </form>
@@ -651,7 +651,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </div>
 
-        {/* Cloud DB & OTP Relay Footer Pills */}
+        {/* Cloud DB & Mail Relay Footer Pills */}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
@@ -668,7 +668,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-[11px] font-bold text-slate-800 shadow-sm cursor-pointer"
           >
             <Mail className={`w-3.5 h-3.5 ${gasCfg.hasGas ? 'text-emerald-600' : 'text-[#DC2626]'}`} />
-            <span>{gasCfg.hasGas ? 'Apps Script OTP Ready' : 'Connect Google Apps Script OTP'}</span>
+            <span>{gasCfg.hasGas ? 'Mail Relay Ready (Fast)' : 'Connect Mail Relay (Fast Email)'}</span>
           </button>
         </div>
 
@@ -693,7 +693,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-black text-sm text-slate-900">Connect Google Apps Script OTP Relay</h3>
+              <h3 className="font-black text-sm text-slate-900">Connect Mail Relay (Fast Email) Relay</h3>
               <button
                 type="button"
                 onClick={() => setShowGasModal(false)}

@@ -1,22 +1,19 @@
-// ==============================================================================
-// MAA ASHAPURA ENTERPRISE CRM - AUTHENTICATION, BOSS OTP APPROVAL & RBAC ENGINE
+﻿// ==============================================================================
+// MAA ASHAPURA ENTERPRISE CRM - AUTHENTICATION, BOSS EMAIL-APPROVAL & RBAC ENGINE
 // Mirrors Shashwat Group SaaS Auth Architecture + Supabase Cloud User Sync
-// Confirmation OTP dispatches strictly to the proprietor inbox (info@maaashapuraentrprises.online)
+// Staff approvals are confirmed by the proprietor via email Approve/Reject links (no OTP codes)
 // ==============================================================================
 import {
   AccountType,
   AuthUser,
   OFFICIAL_BOSS_EMAIL,
   LEGACY_BOSS_EMAIL,
-  OTP_APPROVAL_EMAIL,
   OFFICIAL_BOSS_PHONE,
   deriveRoleType,
   deriveAllowedPlatform
 } from '../types/auth';
 import { getSupabaseConfig, supabaseRestService } from './supabaseClient';
-import { emailGatewayService } from './emailGatewayService';
 import { getExpressApiUrl } from './apiClient';
-import { showToast } from '../utils/toast';
 
 const REGISTERED_USERS_KEY = 'mae_registered_users_v1';
 const LAST_LOGIN_EMAIL_KEY = 'mae_last_login_email';
@@ -29,18 +26,9 @@ function rememberLastLoginEmail(email: string): void {
   } catch {}
 }
 const ACTIVE_SESSION_USER_KEY = 'mae_active_user_v1';
-const PENDING_OTP_CHALLENGES_KEY = 'mae_pending_otp_challenges_v1';
 const REVOKED_USERS_KEY = 'mae_revoked_users_v1';
 
-interface OtpChallenge {
-  email: string;
-  codeHash: string;
-  purpose: 'signup' | 'reset';
-  expiresAt: number;
-  attempts?: number;
-}
 
-const OTP_VERIFIED_PREFIX = 'mae_otp_verified:';
 
 /**
  * Password storage (bugfix): passwords were stored PLAINTEXT in localStorage
@@ -52,7 +40,7 @@ const OTP_VERIFIED_PREFIX = 'mae_otp_verified:';
  *  - verification FAILS CLOSED when no credential is on file;
  *  - the session object never carries the password.
  * NOTE: client-side auth can never be fully secure (anyone with the device
- * can edit localStorage) — server-side Supabase Auth is the Phase-2 fix.
+ * can edit localStorage) â€” server-side Supabase Auth is the Phase-2 fix.
  */
 const PASSWORD_HASH_PREFIXES = ['sha256:', 'fnv:'];
 
@@ -96,7 +84,7 @@ async function verifyPassword(stored: string | undefined | null, candidate: stri
 // by the helpers above). Matching stored values are invalidated on sight so
 // the old shared credential stops working on every updated device, including
 // rows already saved in localStorage or the cloud directory. Only hashes are
-// kept in source — never the retired plaintext.
+// kept in source â€” never the retired plaintext.
 const RETIRED_SHARED_PASSWORD_HASHES = new Set([
   'fnv:196212b3_94b841b8',
   'sha256:9164e45a07f5d6b85eb48e0cf216497aa393f2f8b50b9a744809930a8ae9adcf'
@@ -106,23 +94,8 @@ function isRetiredSharedCredential(stored: string | undefined | null): boolean {
   return !!stored && RETIRED_SHARED_PASSWORD_HASHES.has(stored);
 }
 
-function markOtpVerified(email: string): void {
-  try { sessionStorage.setItem(OTP_VERIFIED_PREFIX + email, String(Date.now())); } catch {}
-}
-
-function consumeOtpVerified(email: string): boolean {
-  try {
-    const raw = sessionStorage.getItem(OTP_VERIFIED_PREFIX + email);
-    if (!raw) return false;
-    sessionStorage.removeItem(OTP_VERIFIED_PREFIX + email);
-    return Date.now() - Number(raw) < 15 * 60 * 1000;
-  } catch {
-    return false;
-  }
-}
-
 // Seeded directory entries intentionally carry NO usable password. Each
-// account must set its own unique password via Forgot Password (Boss OTP)
+// account must set its own unique password via Forgot Password (boss email approval)
 // or registration before first sign-in; the old shared default is retired.
 
 export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
@@ -208,7 +181,7 @@ function isSeededDefaultEmail(email: string | undefined | null): boolean {
  * One-time credential hygiene for a loaded user record:
  *  - retired shared-default hashes are stripped (password must be reset);
  *  - plaintext passwords on seeded default accounts are stripped (they were
- *    the shared default) — reset via Forgot Password;
+ *    the shared default) â€” reset via Forgot Password;
  *  - plaintext passwords on other accounts are hashed at rest.
  * Returns true when the record changed.
  */
@@ -317,63 +290,6 @@ function clearRetiredCredential(email: string): void {
   } catch {}
 }
 
-function hashOtpChallenge(email: string, code: string): string {
-  const input = `${email.trim().toLowerCase()}::${code.replace(/\D/g, '')}::mae_otp_v1`;
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < input.length; i++) {
-    const c = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
-  }
-  return `${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
-}
-
-function readStoredOtpChallenges(): OtpChallenge[] {
-  const now = Date.now();
-  const merged: OtpChallenge[] = [];
-  const seen = new Set<string>();
-  for (const storage of [
-    typeof sessionStorage !== 'undefined' ? sessionStorage : null,
-    typeof localStorage !== 'undefined' ? localStorage : null
-  ]) {
-    if (!storage) continue;
-    try {
-      const raw = storage.getItem(PENDING_OTP_CHALLENGES_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((entry: OtpChallenge) => {
-            if (entry?.email && entry?.codeHash && entry.expiresAt > now && !seen.has(entry.codeHash)) {
-              seen.add(entry.codeHash);
-              merged.push(entry);
-            }
-          });
-        }
-      }
-    } catch {
-      // Ignore
-    }
-  }
-  return merged.slice(0, 5);
-}
-
-function writeStoredOtpChallenges(list: OtpChallenge[]): void {
-  const clean = list.filter((e) => e && e.expiresAt > Date.now()).slice(0, 5);
-  for (const storage of [
-    typeof sessionStorage !== 'undefined' ? sessionStorage : null,
-    typeof localStorage !== 'undefined' ? localStorage : null
-  ]) {
-    if (!storage) continue;
-    try {
-      if (clean.length === 0) storage.removeItem(PENDING_OTP_CHALLENGES_KEY);
-      else storage.setItem(PENDING_OTP_CHALLENGES_KEY, JSON.stringify(clean));
-    } catch {
-      // Ignore
-    }
-  }
-}
-
 function notifyAuthChange(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('mae-auth-changed'));
@@ -382,7 +298,7 @@ function notifyAuthChange(): void {
 
 // NOTE: Phase-1 demo login was REMOVED at go-live cutover (2026-12-14).
 // All accounts are real staff logins (Supabase Auth + profiles, or the
-// OTP-gated directory). Existing demo sessions are terminated in
+// approval-gated directory). Existing demo sessions are terminated in
 // getActiveUser() above; business data on the device is untouched.
 
 export const authService = {
@@ -624,7 +540,7 @@ export const authService = {
    * (POST /api/auth/staff-upsert). Browser signUp alone leaves users
    * unconfirmed (project requires email confirmation), which then blocks
    * RLS-authenticated sync. Best-effort: returns false when the Express
-   * server is unreachable/not configured — callers fall back gracefully.
+   * server is unreachable/not configured â€” callers fall back gracefully.
    */
   async upsertStaffAuthUserViaServer(params: {
     action: 'create' | 'reset' | 'confirm';
@@ -700,7 +616,7 @@ export const authService = {
           void this.syncProfileMapping(sessionUser, sbUser.id);
           return sessionUser;
         }
-        // Supabase Auth rejected the credentials — continue to the legacy
+        // Supabase Auth rejected the credentials â€” continue to the legacy
         // local directory check below ONLY as a migration bridge for
         // accounts that exist solely in crm_users/localStorage so far.
       }
@@ -712,7 +628,7 @@ export const authService = {
 
     if (matched) {
       if (!matched.password || isRetiredSharedCredential(matched.password)) {
-        throw new Error('This account\'s old shared default password has been retired. Use Forgot Password to set a new unique password (Boss OTP required).');
+        throw new Error('This account\'s old shared default password has been retired. Use Forgot Password — Bharatbhai approves resets by email confirmation.');
       }
       // FAIL CLOSED: no stored credential (empty/missing) means NO password
       // authenticates. Previously the check was skipped in that case, so any
@@ -791,108 +707,7 @@ export const authService = {
       }
     }
 
-    throw new Error('Account not registered yet. Click "Create Account" and verify with Boss OTP first.');
-  },
-
-  async dispatchOtp(params: {
-    email: string;
-    firstName?: string;
-    lastName?: string;
-    role?: string;
-    phone?: string;
-    purpose: 'signup' | 'reset';
-  }): Promise<{
-    success: boolean;
-    targetEmail: string;
-    provider: string;
-    sentAt: string;
-    whatsappNotifyUrl: string;
-  }> {
-    const cleanEmail = params.email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      throw new Error('Valid email address is required.');
-    }
-
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const challengeHash = hashOtpChallenge(cleanEmail, code);
-    const expiresAt = Date.now() + 15 * 60 * 1000;
-
-    writeStoredOtpChallenges([
-      { email: cleanEmail, codeHash: challengeHash, purpose: params.purpose, expiresAt },
-      ...readStoredOtpChallenges()
-    ]);
-
-    const applicantFullName = `${params.firstName || ''} ${params.lastName || ''}`.trim() || cleanEmail;
-    const actionLabel = params.purpose === 'reset' ? 'Password Reset Approval' : 'New Staff Account Approval';
-
-    const res = await emailGatewayService.sendOtpEmail({
-      targetEmail: OTP_APPROVAL_EMAIL,
-      code,
-      actionLabel,
-      applicantFullName,
-      applicantEmail: cleanEmail,
-      phone: params.phone,
-      role: params.role || 'Field Salesman (Android APK)'
-    });
-
-    if (!res.ok) {
-      writeStoredOtpChallenges(readStoredOtpChallenges().filter((c) => c.codeHash !== challengeHash));
-      throw new Error(
-        res.error ||
-          `OTP email failed to deliver. Connect Google Apps Script OTP below or activate FormSubmit on ${OTP_APPROVAL_EMAIL}.`
-      );
-    }
-
-    const whatsappText = encodeURIComponent(
-      `|| Jay Shree Ashapura Maa ||\n` +
-        `*Maa Ashapura Enterprise CRM - ${actionLabel}*\n\n` +
-        `Namaste Bharatbhai Sir,\n` +
-        `I submitted my ${params.purpose === 'reset' ? 'password reset' : 'staff account'} request.\n\n` +
-        `Name: ${applicantFullName}\n` +
-        `Email: ${cleanEmail}\n` +
-        `Role: ${params.role || 'Staff'}\n` +
-        `OTP sent to: ${OTP_APPROVAL_EMAIL}\n\n` +
-        `Kindly share the 6-digit OTP to activate my device access.`
-    );
-
-    return {
-      success: true,
-      targetEmail: OFFICIAL_BOSS_EMAIL,
-      provider: res.provider,
-      sentAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-      whatsappNotifyUrl: `https://api.whatsapp.com/send?phone=91${OFFICIAL_BOSS_PHONE}&text=${whatsappText}`
-    };
-  },
-
-  verifyOtp(applicantEmail: string, inputCode: string): boolean {
-    const cleanInput = String(inputCode || '').replace(/\D/g, '');
-    const cleanEmail = applicantEmail.trim().toLowerCase();
-    if (cleanInput.length !== 6 || !cleanEmail) return false;
-    const expectedHash = hashOtpChallenge(cleanEmail, cleanInput);
-    const challenges = readStoredOtpChallenges();
-    const matched = challenges.find(
-      (c) => c.email === cleanEmail && c.codeHash === expectedHash && Date.now() < c.expiresAt
-    );
-    if (matched) {
-      writeStoredOtpChallenges(challenges.filter((c) => c.email !== cleanEmail));
-      // Remember (this session only) that the OTP was verified so register /
-      // resetPassword can require it instead of trusting any direct call.
-      markOtpVerified(cleanEmail);
-      return true;
-    }
-    // Attempt cap: 5 wrong codes burn the challenge (the applicant must
-    // request a fresh OTP — which goes to the Proprietor's inbox again).
-    const forEmail = challenges.filter((c) => c.email === cleanEmail);
-    if (forEmail.length > 0) {
-      const updated = challenges.map((c) =>
-        c.email === cleanEmail ? { ...c, attempts: (c.attempts || 0) + 1 } : c
-      );
-      const exhausted = updated.some((c) => c.email === cleanEmail && (c.attempts || 0) >= 5);
-      writeStoredOtpChallenges(
-        exhausted ? updated.filter((c) => c.email !== cleanEmail) : updated
-      );
-    }
-    return false;
+    throw new Error('Account not registered yet. Tap "Create Account" and submit a request — Bharatbhai will approve it by email confirmation.');
   },
 
   async register(params: {
@@ -913,17 +728,16 @@ export const authService = {
 
     const users = await this.syncUsersFromCloud();
 
-    // Every registration (new or previously revoked) requires either a Boss OTP
-    // verification in this session or an already signed-in Boss performing the action.
+    // Direct registration is boss-only now: public sign-ups go through the
+    // email Approve/Reject flow (staff_requests), never straight to register().
     const wasRevoked = getRevokedEmails().includes(cleanEmail);
     const activeUser = this.getActiveUser();
     const activeIsBoss = !!activeUser && this.isBossUser(activeUser);
-    const otpVerified = consumeOtpVerified(cleanEmail);
-    if (!otpVerified && !activeIsBoss) {
+    if (!activeIsBoss) {
       throw new Error(
         wasRevoked
           ? 'This account was revoked by the Proprietor. Ask the Proprietor to reinstate it before registering again.'
-          : 'Registration requires Boss Approval OTP verification in this session.'
+          : 'Use "Create Account" on the login screen — Bharatbhai approves new members by email confirmation.'
       );
     }
     if (wasRevoked) removeRevokedEmail(cleanEmail);
@@ -976,7 +790,7 @@ export const authService = {
     // Native Supabase Auth sync: when the Proprietor creates the account,
     // provision a CONFIRMED auth user via the boss-guarded server endpoint
     // (browser signUp alone stays unconfirmed and cannot pass RLS).
-    // Self-registrations (OTP path) fall back to signUp best-effort.
+    // Self-registrations fall back to signUp best-effort.
     const staffMetadata = {
       fullName,
       firstName: params.firstName.trim(),
@@ -1034,8 +848,8 @@ export const authService = {
     }
     const activeForReset = this.getActiveUser();
     const activeIsBossForReset = !!activeForReset && this.isBossUser(activeForReset);
-    if (!consumeOtpVerified(cleanEmail) && !activeIsBossForReset) {
-      throw new Error('Password reset requires a verified Boss OTP in this session. Use Forgot Password first.');
+    if (!activeIsBossForReset) {
+      throw new Error('Password reset requires the Proprietor (boss) — use Forgot Password on the login screen and Bharatbhai will approve it by email.');
     }
     const users = await this.syncUsersFromCloud();
     const target = users.find((u) => u.email.toLowerCase() === cleanEmail);
@@ -1051,32 +865,22 @@ export const authService = {
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(next));
     await this.saveUserToCloud(updated);
 
-    // Keep the Supabase Auth password in step (directory-only resets diverge:
-    // Supabase sign-in keeps rejecting the new password and RLS sync stalls).
-    if (activeIsBossForReset) {
-      await this.upsertStaffAuthUserViaServer({
-        action: 'reset',
-        email: cleanEmail,
-        password: newPassword.trim(),
-        metadata: {
-          fullName: target.name,
-          firstName: target.firstName,
-          lastName: target.lastName,
-          role: target.role,
-          accountType: target.accountType,
-          salesAgentId: target.salesAgentId ?? null,
-          phone: target.phone
-        }
-      }).catch(() => false);
-    } else if (getSupabaseConfig().configured) {
-      const sbClient = supabaseRestService.getRealtimeClient();
-      if (sbClient) {
-        const attempt = await sbClient.auth.signInWithPassword({ email: cleanEmail, password: newPassword.trim() }).catch(() => null);
-        if (!attempt || attempt.error) {
-          showToast('Password updated on this device. If cloud sign-in still rejects it, ask the Proprietor to activate/reset your cloud login from Settings → Staff.', 'info');
-        }
+    // Boss-only path (gate above): keep the Supabase Auth password in step via
+    // the server endpoint so directory and cloud credentials never diverge.
+    await this.upsertStaffAuthUserViaServer({
+      action: 'reset',
+      email: cleanEmail,
+      password: newPassword.trim(),
+      metadata: {
+        fullName: target.name,
+        firstName: target.firstName,
+        lastName: target.lastName,
+        role: target.role,
+        accountType: target.accountType,
+        salesAgentId: target.salesAgentId ?? null,
+        phone: target.phone
       }
-    }
+    }).catch(() => ({ ok: false }));
     return updated;
   },
 
@@ -1112,7 +916,7 @@ export const authService = {
     if (typeof window === 'undefined') return '';
     // SECURITY (bugfix): share links previously embedded the Supabase anon
     // key and the GAS relay URL (a capability credential that receives
-    // OTPs). Links now carry no credentials at all — recipients paste the
+    // approval links). Links now carry no credentials at all â€” recipients paste the
     // backend values themselves in the Cloud Backend modal.
     return `${window.location.origin}${window.location.pathname}`;
   }

@@ -1,8 +1,8 @@
--- ============================================================================
--- Maa Ashapura Enterprises — Phase 1 (Master Execution Prompt): profile schema
+﻿-- ============================================================================
+-- Maa Ashapura Enterprises â€” Phase 1 (Master Execution Prompt): profile schema
 -- Adds role_type / role_label / allowed_platform / is_verified to public.profiles
 -- and backfills them from the existing account_type/role + auth confirmation.
--- Idempotent — safe to re-run. No data deleted.
+-- Idempotent â€” safe to re-run. No data deleted.
 -- ============================================================================
 
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS role_type TEXT
@@ -69,8 +69,8 @@ BEGIN
         COALESCE(NEW.raw_user_meta_data ->> 'phone', ''),
         COALESCE(NEW.raw_user_meta_data ->> 'role', 'Field Salesman (Android APK)'),
         CASE
-          WHEN lower(NEW.email) = 'maaashapura.gogas@gmail.com' THEN 'boss'
-          WHEN NEW.raw_user_meta_data ->> 'accountType' IN ('billing','godown','salesman','accountant')
+          WHEN lower(NEW.email) IN ('maaashapura.gogas@gmail.com', 'info@maaashapuraentrprises.online') THEN 'boss'
+          WHEN NEW.raw_user_meta_data ->> 'accountType' IN ('boss','billing','godown','salesman','accountant')
             THEN NEW.raw_user_meta_data ->> 'accountType'
           ELSE 'salesman'
         END,

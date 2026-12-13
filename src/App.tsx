@@ -27,6 +27,8 @@ import { AuthScreen } from './components/AuthScreen';
 import { ProtectedRoute } from './components/ProtectedRoute';
 const SalesmanMobileApp = lazy(() => import('./views/SalesmanMobileApp').then(m => ({ default: m.SalesmanMobileApp })));
 import { FeedbackHost } from './components/FeedbackHost';
+import { supabaseRestService } from './services/supabaseClient';
+import { showToast } from './utils/toast';
 import { StaffApprovalView } from './views/StaffApprovalView';
 import { useLPGStore } from './store/useLPGStore';
 import { apiClient } from './services/apiClient';
@@ -61,6 +63,18 @@ export const App: React.FC = () => {
   const [publicBillInvoice, setPublicBillInvoice] = useState<Invoice | null>(null);
   const [bookingDraft, setBookingDraft] = useState<Booking | null>(null);
   // Toasts are rendered centrally by <FeedbackHost /> (mae-toast events).
+
+  // Instant boss alert: new staff approval requests arrive via Realtime —
+  // no waiting on email. Approving takes one click in Settings → Staff.
+  useEffect(() => {
+    if (!currentUser || !authService.isBossUser(currentUser)) return;
+    const unsub = supabaseRestService.subscribeStaffRequests((row: any) => {
+      const name = `${row?.first_name || ''} ${row?.last_name || ''}`.trim() || row?.email || 'A user';
+      showToast(`New ${row?.kind === 'reset' ? 'password reset' : 'signup'} request from ${name} — open Settings → Pending Staff Approvals to decide.`, 'info');
+    });
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.email, currentUser?.accountType]);
 
   const {
     agency,

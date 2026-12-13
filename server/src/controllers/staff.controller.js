@@ -81,6 +81,62 @@ function tempPassword() {
  * temporary password (returned ONCE here for the boss to hand over securely)
  * and writes the Phase-1 profile mapping. Password resets follow the same path.
  */
+async function provisionApprovedRequest(svc, row) {
+  const pw = tempPassword();
+  const metadata = {
+    fullName: `${row.first_name} ${row.last_name}`.trim() || row.email,
+    firstName: row.first_name || '',
+    lastName: row.last_name || '',
+    role: row.role_label || '',
+    accountType: row.account_type,
+    roleType: row.role_type || undefined,
+    roleLabel: row.role_label || undefined,
+    allowedPlatform: row.allowed_platform || undefined,
+    salesAgentId: row.sales_agent_id || null,
+    phone: row.phone || ''
+  };
+  const existing = await findAuthUserByEmail(svc, row.email);
+  let user = existing;
+  if (existing) {
+    const { data, error: updErr } = await svc.auth.admin.updateUserById(existing.id, {
+      password: pw,
+      email_confirm: true,
+      user_metadata: { ...(existing.user_metadata || {}), ...metadata }
+    });
+    if (updErr) { const e = new Error(updErr.message); e.status = 400; throw e; }
+    user = data.user;
+  } else {
+    const { data, error: createErr } = await svc.auth.admin.createUser({
+      email: row.email,
+      password: pw,
+      email_confirm: true,
+      user_metadata: metadata
+    });
+    if (createErr) { const e = new Error(createErr.message); e.status = 400; throw e; }
+    user = data.user;
+  }
+  if (user) {
+    await svc.from('profiles').upsert({
+      id: user.id,
+      email: row.email,
+      first_name: row.first_name || '',
+      last_name: row.last_name || '',
+      name: metadata.fullName,
+      phone: row.phone || '',
+      role: row.role_label || '',
+      account_type: row.account_type,
+      sales_agent_id: row.sales_agent_id || null,
+      role_type: row.role_type || undefined,
+      role_label: row.role_label || undefined,
+      allowed_platform: row.allowed_platform || undefined,
+      is_verified: true,
+      is_active: true
+    }, { onConflict: 'id' });
+  }
+  await svc.from('staff_requests').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', row.id);
+  return { pw, metadata };
+}
+
 exports.decideStaffRequest = async (req, res) => {
   try {
     if (approvalRateLimited(req.ip || 'unknown')) {
@@ -115,60 +171,7 @@ exports.decideStaffRequest = async (req, res) => {
     }
 
     // --- Approve ---
-    const pw = tempPassword();
-    const metadata = {
-      fullName: `${row.first_name} ${row.last_name}`.trim() || row.email,
-      firstName: row.first_name || '',
-      lastName: row.last_name || '',
-      role: row.role_label || '',
-      accountType: row.account_type,
-      roleType: row.role_type || undefined,
-      roleLabel: row.role_label || undefined,
-      allowedPlatform: row.allowed_platform || undefined,
-      salesAgentId: row.sales_agent_id || null,
-      phone: row.phone || ''
-    };
-    const existing = await findAuthUserByEmail(svc, row.email);
-    let user = existing;
-    if (existing) {
-      const { data, error: updErr } = await svc.auth.admin.updateUserById(existing.id, {
-        password: pw,
-        email_confirm: true,
-        user_metadata: { ...(existing.user_metadata || {}), ...metadata }
-      });
-      if (updErr) return res.status(400).json({ success: false, message: updErr.message });
-      user = data.user;
-    } else {
-      const { data, error: createErr } = await svc.auth.admin.createUser({
-        email: row.email,
-        password: pw,
-        email_confirm: true,
-        user_metadata: metadata
-      });
-      if (createErr) return res.status(400).json({ success: false, message: createErr.message });
-      user = data.user;
-    }
-
-    if (user) {
-      await svc.from('profiles').upsert({
-        id: user.id,
-        email: row.email,
-        first_name: row.first_name || '',
-        last_name: row.last_name || '',
-        name: metadata.fullName,
-        phone: row.phone || '',
-        role: row.role_label || '',
-        account_type: row.account_type,
-        sales_agent_id: row.sales_agent_id || null,
-        role_type: row.role_type || undefined,
-        role_label: row.role_label || undefined,
-        allowed_platform: row.allowed_platform || undefined,
-        is_verified: true,
-        is_active: true
-      }, { onConflict: 'id' });
-    }
-
-    await svc.from('staff_requests').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', row.id);
+    const { pw, metadata } = await provisionApprovedRequest(svc, row).catch((e) => { throw e; });
     return res.json({
       success: true,
       decision: 'approve',
@@ -180,6 +183,56 @@ exports.decideStaffRequest = async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message || 'Approval failed.' });
+  }
+};
+
+
+/**
+ * POST /api/auth/staff-approval-by-boss { requestId, decision }
+ * In-app boss decision (Settings pending panel): same provisioning as the
+ * email-link path, guarded by the boss's Supabase/server JWT instead of a link token.
+ */
+exports.decideStaffRequestByBoss = async (req, res) => {
+  try {
+    const boss = await requireBoss(req);
+    if (!boss) {
+      return res.status(401).json({ success: false, message: 'Boss authentication required.' });
+    }
+    const svc = getServiceClient();
+    if (!svc) {
+      return res.status(503).json({ success: false, message: 'Supabase service role is not configured on the server.', unavailable: true });
+    }
+    const { requestId, decision } = req.body || {};
+    if (!requestId || !['approve', 'reject'].includes(decision)) {
+      return res.status(400).json({ success: false, message: 'requestId and decision (approve|reject) are required.' });
+    }
+    const { data: row, error } = await svc.from('staff_requests').select('*').eq('id', requestId).maybeSingle();
+    if (error || !row) {
+      return res.status(404).json({ success: false, message: 'Request not found.' });
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      if (row.status === 'pending') await svc.from('staff_requests').update({ status: 'expired' }).eq('id', row.id);
+      return res.status(410).json({ success: false, message: 'This request has expired.' });
+    }
+    if (row.status !== 'pending') {
+      return res.status(409).json({ success: false, message: `This request was already ${row.status}.`, status: row.status });
+    }
+    if (decision === 'reject') {
+      await svc.from('staff_requests').update({ status: 'rejected', decided_at: new Date().toISOString() }).eq('id', row.id);
+      return res.json({ success: true, decision: 'reject', kind: row.kind, email: row.email });
+    }
+    const { pw, metadata } = await provisionApprovedRequest(svc, row);
+    return res.json({
+      success: true,
+      decision: 'approve',
+      kind: row.kind,
+      email: row.email,
+      name: metadata.fullName,
+      phone: row.phone || '',
+      tempPassword: pw
+    });
+  } catch (err) {
+    return res.status(err.status || 500).json({ success: false, message: err.message || 'Approval failed.' });
   }
 };
 

@@ -36,6 +36,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
     authService.syncUsersFromCloud().then(setStaffUsers);
   }, []);
 
+  // Pending email-approval requests (boss only) — instant in-app approvals,
+  // realtime-refreshed; the email Approve/Reject links remain as backup.
+  const [pendingRequests, setPendingRequests] = useState<any[]>([]);
+  const [decidingId, setDecidingId] = useState<string>('');
+  const [approvedTemp, setApprovedTemp] = useState<{ email: string; password: string; phone: string; name: string } | null>(null);
+  const isBossSession = currentUser?.accountType === 'boss';
+  const loadPendingRequests = React.useCallback(() => {
+    supabaseRestService.fetchPendingStaffRequests().then(rows => setPendingRequests(rows)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!isBossSession) return;
+    loadPendingRequests();
+    const unsub = supabaseRestService.subscribeStaffRequests(() => loadPendingRequests());
+    return unsub;
+  }, [isBossSession, loadPendingRequests]);
+
+  const handleDecideRequest = async (req: any, decision: 'approve' | 'reject') => {
+    setDecidingId(req.id);
+    const res = await supabaseRestService.decideStaffRequestByBoss(req.id, decision).catch(() => ({ ok: false, body: {} }));
+    setDecidingId('');
+    if (!res.ok) {
+      showToast(res.body?.message || 'Could not record the decision. The backend server may be unreachable — try the email link instead.', 'error');
+      return;
+    }
+    loadPendingRequests();
+    if (decision === 'approve' && res.body?.tempPassword) {
+      setApprovedTemp({
+        email: res.body.email || req.email,
+        password: String(res.body.tempPassword),
+        phone: res.body.phone || req.phone || '',
+        name: res.body.name || `${req.first_name} ${req.last_name}`.trim()
+      });
+    }
+    showToast(decision === 'approve' ? 'Request approved' : 'Request rejected', 'success');
+  };
+
   const handleCopyOnboardingLink = async () => {
     const link = authService.buildOnboardingShareLink();
     if (!link) return;
@@ -354,6 +390,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
           })}
         </div>
       </div>
+
+      {/* Pending Staff Approvals (boss only — instant, realtime) */}
+      {isBossSession && (
+        <div className="bg-white p-6 rounded-2xl border border-emerald-200 shadow-xs space-y-3">
+          <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" /> Pending Staff Approvals
+            <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">{pendingRequests.length} waiting</span>
+          </h4>
+          <p className="text-xs text-slate-500">
+            New signup / password-reset requests appear here instantly (also emailed to info@ with Approve/Reject buttons).
+            Approving creates the login instantly and shows a temporary password to share securely.
+          </p>
+          {approvedTemp && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2">
+              <p className="text-xs font-bold text-emerald-800">Account created for {approvedTemp.email}. Temporary password (share securely, only shown now):</p>
+              <div className="flex items-center gap-2 bg-slate-900 text-white rounded-xl px-3.5 py-2.5">
+                <span className="flex-1 font-mono font-bold text-sm break-all">{approvedTemp.password}</span>
+                <button
+                  type="button"
+                  onClick={async () => { try { await navigator.clipboard.writeText(approvedTemp.password); showToast('Temporary password copied.', 'success'); } catch {} }}
+                  className="text-[11px] font-bold bg-white/10 hover:bg-white/20 rounded-lg px-2.5 py-1.5 cursor-pointer shrink-0"
+                >
+                  Copy
+                </button>
+              </div>
+              {approvedTemp.phone && (
+                <a
+                  href={`https://wa.me/91${approvedTemp.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${approvedTemp.name.split(' ')[0] || 'ji'}, Bharatbhai Sir has approved your Maa Ashapura CRM access.\n\nSign in with:\nEmail: ${approvedTemp.email}\nTemporary password: ${approvedTemp.password}\n\nPlease change it right after first sign-in (Settings → Change My Password). — Maa Ashapura Enterprise`)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 underline"
+                >
+                  Send on WhatsApp to {approvedTemp.phone}
+                </a>
+              )}
+              <button type="button" onClick={() => setApprovedTemp(null)} className="block text-[11px] font-bold text-slate-500 underline cursor-pointer">Dismiss</button>
+            </div>
+          )}
+          {pendingRequests.length === 0 ? (
+            <p className="text-xs text-slate-400 italic">No pending requests right now.</p>
+          ) : (
+            <div className="space-y-2">
+              {pendingRequests.map((r: any) => (
+                <div key={r.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50/60">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900">
+                      {`${r.first_name || ''} ${r.last_name || ''}`.trim() || r.email}
+                      <span className={`ml-2 px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${r.kind === 'reset' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                        {r.kind === 'reset' ? 'Password Reset' : 'New Signup'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{r.email} · {r.phone || '—'} · {r.role_label || r.account_type}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={decidingId === r.id}
+                      onClick={() => handleDecideRequest(r, 'approve')}
+                      className="min-h-9 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                    >
+                      ✓ Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={decidingId === r.id}
+                      onClick={() => handleDecideRequest(r, 'reject')}
+                      className="min-h-9 px-3.5 py-2 rounded-xl bg-white text-rose-600 border border-rose-300 hover:bg-rose-50 text-[11px] font-black cursor-pointer disabled:opacity-50"
+                    >
+                      ✗ Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Change My Password (logged-in user, Supabase session) */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
