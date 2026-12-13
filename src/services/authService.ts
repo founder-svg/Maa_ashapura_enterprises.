@@ -11,6 +11,8 @@ import {
 } from '../types/auth';
 import { getSupabaseConfig, supabaseRestService } from './supabaseClient';
 import { emailGatewayService } from './emailGatewayService';
+import { getExpressApiUrl } from './apiClient';
+import { showToast } from '../utils/toast';
 
 const REGISTERED_USERS_KEY = 'mae_registered_users_v1';
 const ACTIVE_SESSION_USER_KEY = 'mae_active_user_v1';
@@ -573,6 +575,37 @@ export const authService = {
     });
   },
 
+  /**
+   * Boss-guarded server upsert of a CONFIRMED Supabase Auth user
+   * (POST /api/auth/staff-upsert). Browser signUp alone leaves users
+   * unconfirmed (project requires email confirmation), which then blocks
+   * RLS-authenticated sync. Best-effort: returns false when the Express
+   * server is unreachable/not configured — callers fall back gracefully.
+   */
+  async upsertStaffAuthUserViaServer(params: {
+    action: 'create' | 'reset' | 'confirm';
+    email: string;
+    password?: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<boolean> {
+    try {
+      const sbClient = supabaseRestService.getRealtimeClient();
+      if (!sbClient) return false;
+      const { data } = await sbClient.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) return false;
+      const res = await fetch(`${getExpressApiUrl()}/api/auth/staff-upsert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(params)
+      });
+      const json = await res.json().catch(() => ({}));
+      return Boolean(res.ok && json?.success);
+    } catch {
+      return false;
+    }
+  },
+
   async authenticate(email: string, password: string, rememberMe = true): Promise<AuthUser> {
     const cleanEmail = email.trim().toLowerCase();
     const cleanPass = password.trim();
@@ -732,9 +765,20 @@ export const authService = {
     // on this device. Fire-and-forget; local session above already works.
     try {
       if (getSupabaseConfig().configured) {
-        const viteEnv = (import.meta as { env?: { VITE_DEMO_SUPABASE_EMAIL?: string; VITE_DEMO_SUPABASE_PASSWORD?: string } }).env;
-        const demoEmail = viteEnv?.VITE_DEMO_SUPABASE_EMAIL;
-        const demoPassword = viteEnv?.VITE_DEMO_SUPABASE_PASSWORD;
+        // Role-split demo identities (Phase 2): the BOSS demo button signs
+        // into a real boss-profile Supabase user and the SALESMAN demo into a
+        // salesman-profile user, so RLS role policies apply correctly per
+        // role (previously every demo login shared one salesman JWT).
+        // Falls back to the legacy shared pair when role vars are absent.
+        const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+        const isBossDemo = found.accountType === 'boss';
+        const isSalesmanDemo = found.accountType === 'salesman';
+        const demoEmail = (isBossDemo ? viteEnv?.VITE_DEMO_BOSS_SUPABASE_EMAIL : undefined)
+          || (isSalesmanDemo ? viteEnv?.VITE_DEMO_SALESMAN_SUPABASE_EMAIL : undefined)
+          || viteEnv?.VITE_DEMO_SUPABASE_EMAIL;
+        const demoPassword = (isBossDemo ? viteEnv?.VITE_DEMO_BOSS_SUPABASE_PASSWORD : undefined)
+          || (isSalesmanDemo ? viteEnv?.VITE_DEMO_SALESMAN_SUPABASE_PASSWORD : undefined)
+          || viteEnv?.VITE_DEMO_SUPABASE_PASSWORD;
         const sbClient = supabaseRestService.getRealtimeClient();
         if (sbClient && demoEmail && demoPassword) {
           void sbClient.auth.signInWithPassword({ email: demoEmail, password: demoPassword }).catch(() => {});
@@ -919,26 +963,39 @@ export const authService = {
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(nextUsers));
     await this.saveUserToCloud(savedUser);
 
-    // Optional native Supabase Auth sign-up sync
-    const sbClient = supabaseRestService.getRealtimeClient();
-    if (sbClient) {
-      await sbClient.auth
-        .signUp({
-          email: cleanEmail,
-          password: params.password.trim(),
-          options: {
-            data: {
-              fullName,
-              firstName: params.firstName.trim(),
-              lastName: params.lastName.trim(),
-              role: roleLabel,
-              accountType,
-              salesAgentId: params.salesAgentId ?? null,
-              phone: params.phone
-            }
-          }
-        })
-        .catch(() => {});
+    // Native Supabase Auth sync: when the Proprietor creates the account,
+    // provision a CONFIRMED auth user via the boss-guarded server endpoint
+    // (browser signUp alone stays unconfirmed and cannot pass RLS).
+    // Self-registrations (OTP path) fall back to signUp best-effort.
+    const staffMetadata = {
+      fullName,
+      firstName: params.firstName.trim(),
+      lastName: params.lastName.trim(),
+      role: roleLabel,
+      accountType,
+      salesAgentId: params.salesAgentId ?? existing?.salesAgentId ?? null,
+      phone: params.phone
+    };
+    let provisionedViaServer = false;
+    if (activeIsBoss) {
+      provisionedViaServer = await this.upsertStaffAuthUserViaServer({
+        action: 'create',
+        email: cleanEmail,
+        password: params.password.trim(),
+        metadata: staffMetadata
+      }).catch(() => false);
+    }
+    if (!provisionedViaServer) {
+      const sbClient = supabaseRestService.getRealtimeClient();
+      if (sbClient) {
+        await sbClient.auth
+          .signUp({
+            email: cleanEmail,
+            password: params.password.trim(),
+            options: { data: staffMetadata }
+          })
+          .catch(() => {});
+      }
     }
 
     if (params.autoLogin !== false) {
@@ -973,6 +1030,33 @@ export const authService = {
     const next = users.map((u) => (u.email.toLowerCase() === cleanEmail ? updated : u));
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(next));
     await this.saveUserToCloud(updated);
+
+    // Keep the Supabase Auth password in step (directory-only resets diverge:
+    // Supabase sign-in keeps rejecting the new password and RLS sync stalls).
+    if (activeIsBossForReset) {
+      await this.upsertStaffAuthUserViaServer({
+        action: 'reset',
+        email: cleanEmail,
+        password: newPassword.trim(),
+        metadata: {
+          fullName: target.name,
+          firstName: target.firstName,
+          lastName: target.lastName,
+          role: target.role,
+          accountType: target.accountType,
+          salesAgentId: target.salesAgentId ?? null,
+          phone: target.phone
+        }
+      }).catch(() => false);
+    } else if (getSupabaseConfig().configured) {
+      const sbClient = supabaseRestService.getRealtimeClient();
+      if (sbClient) {
+        const attempt = await sbClient.auth.signInWithPassword({ email: cleanEmail, password: newPassword.trim() }).catch(() => null);
+        if (!attempt || attempt.error) {
+          showToast('Password updated on this device. If cloud sign-in still rejects it, ask the Proprietor to activate/reset your cloud login from Settings → Staff.', 'info');
+        }
+      }
+    }
     return updated;
   },
 

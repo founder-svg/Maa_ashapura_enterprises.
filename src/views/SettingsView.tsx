@@ -48,6 +48,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
     }
   };
 
+  const handleActivateCloudLogin = async (u: AuthUser) => {
+    const ok = await authService.upsertStaffAuthUserViaServer({
+      action: 'confirm',
+      email: u.email,
+      metadata: {
+        fullName: u.name,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        role: u.role,
+        accountType: u.accountType,
+        salesAgentId: u.salesAgentId ?? null,
+        phone: u.phone
+      }
+    }).catch(() => false);
+    setStaffStatus(ok
+      ? `Cloud login activated for ${u.email} — they can now sign in with their password and sync to Supabase.`
+      : `Could not activate cloud login for ${u.email} automatically (Express server unreachable?). Set the password via Supabase Dashboard → Authentication → Users, or start the backend and retry.`);
+    window.setTimeout(() => setStaffStatus(''), 6000);
+    authService.syncUsersFromCloud().then(setStaffUsers);
+  };
+
   const handleRevokeStaff = async (email: string) => {
     if (!await confirmDialog(`Revoke CRM & APK login access for ${email}? Historical bills & stock entries stay safe.`)) {
       return;
@@ -306,14 +327,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
                     <span>Primary Boss Protected</span>
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleRevokeStaff(u.email)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Revoke Device</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleActivateCloudLogin(u)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px] cursor-pointer"
+                      title="Create/confirm this person's Supabase Auth login (server endpoint, boss-guarded)"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Activate Cloud Login</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeStaff(u.email)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Revoke Device</span>
+                    </button>
+                  </div>
                 )}
               </div>
             );
