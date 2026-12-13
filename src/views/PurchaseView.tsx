@@ -16,6 +16,8 @@ import { calculateLineGST, formatINR, numberToWordsINR } from '../utils/gstCalcu
 import { todayLocalISO } from '../utils/dateUtils';
 import { getNextAvailableInvoiceNumber } from '../utils/numbering';
 import { printElementById } from '../utils/printUtils';
+import { supabaseRestService } from '../services/supabaseClient';
+import { showToast, confirmDialog } from '../utils/toast';
 
 interface PurchaseDraftItem {
   id: string;
@@ -87,16 +89,25 @@ export const PurchaseView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, isInterState]);
 
-  const amountPaidNumber = amountPaidCustom !== ''
-    ? (Number.isFinite(Number(amountPaidCustom)) ? Number(amountPaidCustom) : 0)
+  const rawPaidNumber = amountPaidCustom !== ''
+    ? (Number.isFinite(Number(amountPaidCustom)) ? Number(amountPaidCustom) : NaN)
     : (paymentMode === 'Credit' ? 0 : totals.grandTotal);
-  const amountDue = Math.max(0, totals.grandTotal - amountPaidNumber);
+  const amountPaidNumber = Number.isFinite(rawPaidNumber) ? Number(rawPaidNumber.toFixed(2)) : 0;
+  const amountDue = Math.max(0, Number((totals.grandTotal - amountPaidNumber).toFixed(2)));
   const paymentStatus: PurchaseBill['paymentStatus'] = amountDue <= 0 ? 'PAID' : amountPaidNumber > 0 ? 'PARTIAL' : 'UNPAID';
 
   const updateDraftItem = (index: number, field: keyof PurchaseDraftItem, value: any) => {
     setItems(prev => prev.map((it, i) => {
       if (i !== index) return it;
-      const next = { ...it, [field]: value };
+      let val = value;
+      if (field === 'gstRate') {
+        const n = Number(value);
+        val = Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
+      } else if (field === 'quantityFilled' || field === 'emptyReturnedQty' || field === 'rate') {
+        const n = Number(value);
+        val = Number.isFinite(n) ? Math.max(0, n) : 0;
+      }
+      const next = { ...it, [field]: val };
       if (field === 'productId') {
         const prod = products.find(p => p.id === value);
         if (prod) {
@@ -120,34 +131,69 @@ export const PurchaseView: React.FC = () => {
     setItems([firstProd ? emptyDraftItem(firstProd.id, firstProd.sellingPrice, firstProd.gstRate) : emptyDraftItem('', 0, 18)]);
   };
 
-  const handleSavePurchase = () => {
+  const handleSavePurchase = async () => {
     if (!supplierName.trim()) {
-      alert('Please enter Supplier / Plant Name (default: Go Gas).');
+      showToast('Please enter Supplier / Plant Name (default: Go Gas).');
       return;
     }
     if (items.length === 0) {
-      alert('Please add at least one cylinder line.');
+      showToast('Please add at least one cylinder line.');
       return;
     }
     const invalid = items.find(it => !it.productId || !(Number(it.quantityFilled) >= 0) || !(Number(it.emptyReturnedQty) >= 0) || !(Number(it.rate) >= 0));
     if (invalid) {
-      alert('Each line needs a product, quantities of 0 or more, and a valid rate.');
+      showToast('Each line needs a product, quantities of 0 or more, and a valid rate.');
       return;
     }
     if (!items.some(it => (Number(it.quantityFilled) || 0) > 0)) {
-      alert('Please enter at least one filled cylinder purchased (Filled Qty > 0).');
+      showToast('Please enter at least one filled cylinder purchased (Filled Qty > 0).');
       return;
     }
     if (!(totals.grandTotal > 0)) {
-      alert('Purchase total must be greater than ₹0.');
+      showToast('Purchase total must be greater than ₹0.');
+      return;
+    }
+    if (amountPaidCustom !== '' && !Number.isFinite(rawPaidNumber)) {
+      showToast('Please enter a valid numeric Amount Paid.');
+      return;
+    }
+    if (amountPaidNumber < 0) {
+      showToast('Amount Paid cannot be negative.');
       return;
     }
     if (amountPaidNumber > totals.grandTotal) {
-      alert(`Amount Paid (₹${amountPaidNumber}) cannot exceed the purchase total (₹${totals.grandTotal}).`);
+      showToast(`Amount Paid (₹${amountPaidNumber}) cannot exceed the purchase total (₹${totals.grandTotal}).`);
       return;
     }
 
-    const purchaseNumber = editingPurchase?.purchaseNumber || getNextAvailableInvoiceNumber(activePurchaseNumbers, { prefix: 'PUR/2026-27/' });
+    const latestPurchaseNumbers = (() => {
+      try {
+        const raw = localStorage.getItem('mae_lpg_purchases');
+        const stored = raw ? JSON.parse(raw) : [];
+        const arr = Array.isArray(stored) ? stored : [];
+        const byNum = new Map<string, string>();
+        [...arr, ...purchases].forEach((p: any) => {
+          if (p?.purchaseNumber && p.status !== 'Cancelled') byNum.set(p.purchaseNumber, p.purchaseNumber);
+        });
+        return [...byNum.values()];
+      } catch {
+        return activePurchaseNumbers;
+      }
+    })();
+    let purchaseNumber = editingPurchase?.purchaseNumber || getNextAvailableInvoiceNumber(latestPurchaseNumbers, { prefix: 'PUR/2026-27/' });
+    if (!editingPurchase) {
+      // Atomic DB claim (Phase 2): cross-device races resolve to next gapless number.
+      const claimedFromDb = await supabaseRestService.fetchClaimedInvoiceNumbers('PUR/');
+      const excluded = new Set<string>(claimedFromDb);
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const candidate = getNextAvailableInvoiceNumber([...latestPurchaseNumbers, ...excluded], { prefix: 'PUR/2026-27/' });
+        const claim = await supabaseRestService.claimInvoiceNumber(candidate, 'purchase');
+        if (claim.unavailable) { purchaseNumber = candidate; break; }
+        if (claim.claimed) { purchaseNumber = candidate; break; }
+        excluded.add(candidate);
+        if (attempt === 5) purchaseNumber = candidate;
+      }
+    }
     const purchaseItems: PurchaseItem[] = items.map(it => {
       const prod = products.find(p => p.id === it.productId);
       const c = calcItem(it);
@@ -201,7 +247,7 @@ export const PurchaseView: React.FC = () => {
     if (editingPurchase) {
       updatePurchase(record);
       setSaveToast(`Purchase #${purchaseNumber} saved successfully`);
-      setEditingPurchase(null);
+      resetForm();
     } else {
       addPurchase(record);
       setSaveToast(`Purchase #${purchaseNumber} saved successfully`);
@@ -218,7 +264,7 @@ export const PurchaseView: React.FC = () => {
     setVehicleNo(p.vehicleNo || '');
     setIsInterState(p.isInterState);
     setPaymentMode(p.paymentMode);
-    setAmountPaidCustom(p.amountPaid > 0 ? String(p.amountPaid) : '');
+    setAmountPaidCustom(String(p.amountPaid ?? 0));
     setItems(p.items.map(it => ({
       id: it.id,
       productId: it.productId,
@@ -230,8 +276,8 @@ export const PurchaseView: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDeletePurchase = (p: PurchaseBill) => {
-    if (confirm(`Delete purchase ${p.purchaseNumber} (${p.supplierName})? Godown stock will be reversed.`)) {
+  const handleDeletePurchase = async (p: PurchaseBill) => {
+    if (await confirmDialog(`Delete purchase ${p.purchaseNumber} (${p.supplierName})? Godown stock will be reversed.`)) {
       deletePurchase(p.id);
       if (previewPurchase?.id === p.id) setPreviewPurchase(null);
       if (editingPurchase?.id === p.id) resetForm();

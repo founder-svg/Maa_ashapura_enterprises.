@@ -203,8 +203,12 @@ BEGIN
         COALESCE(NEW.raw_user_meta_data ->> 'fullName', NEW.email),
         COALESCE(NEW.raw_user_meta_data ->> 'phone', ''),
         COALESCE(NEW.raw_user_meta_data ->> 'role', 'Field Salesman (Android APK)'),
-        CASE WHEN NEW.raw_user_meta_data ->> 'accountType' IN ('boss','billing','godown','salesman','accountant')
-             THEN NEW.raw_user_meta_data ->> 'accountType' ELSE 'salesman' END,
+        CASE
+          WHEN lower(NEW.email) = 'maaashapura.gogas@gmail.com' THEN 'boss'
+          WHEN NEW.raw_user_meta_data ->> 'accountType' IN ('billing','godown','salesman','accountant')
+            THEN NEW.raw_user_meta_data ->> 'accountType'
+          ELSE 'salesman'
+        END,
         NEW.raw_user_meta_data ->> 'salesAgentId'
     )
     ON CONFLICT (id) DO NOTHING;
@@ -309,6 +313,16 @@ DROP POLICY IF EXISTS "visits update own or boss" ON sales_visits;
 CREATE POLICY "visits update own or boss" ON sales_visits FOR UPDATE TO authenticated
     USING (public.auth_account_type() = 'boss' OR public.auth_account_type() <> 'salesman' OR salesman_id = public.auth_own_agent_id())
     WITH CHECK (public.auth_account_type() = 'boss' OR public.auth_account_type() <> 'salesman' OR salesman_id = public.auth_own_agent_id());
+
+DROP POLICY IF EXISTS "sales_team select staff" ON sales_team;
+CREATE POLICY "sales_team select staff" ON sales_team FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "sales_team upsert own or boss" ON sales_team;
+CREATE POLICY "sales_team upsert own or boss" ON sales_team FOR INSERT TO authenticated
+    WITH CHECK (public.auth_account_type() = 'boss' OR public.auth_account_type() <> 'salesman' OR id = public.auth_own_agent_id());
+DROP POLICY IF EXISTS "sales_team update own or boss" ON sales_team;
+CREATE POLICY "sales_team update own or boss" ON sales_team FOR UPDATE TO authenticated
+    USING (public.auth_account_type() = 'boss' OR public.auth_account_type() <> 'salesman' OR id = public.auth_own_agent_id())
+    WITH CHECK (public.auth_account_type() = 'boss' OR public.auth_account_type() <> 'salesman' OR id = public.auth_own_agent_id());
 
 -- ------------------------------------------------------------------------------
 -- Storage bucket (private) + authenticated-only object policies

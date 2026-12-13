@@ -500,10 +500,13 @@ export const authService = {
     const res = await supabaseRestService.fetchCrmUsers();
     if (!res.ok || !res.data) return local;
 
+    const cloudEmails = new Set<string>();
     const map = new Map<string, AuthUser>();
     local.forEach((u) => map.set(u.email.toLowerCase(), u));
     res.data.forEach((ru: any) => {
       if (!ru?.email) return;
+      const emailKey = String(ru.email).trim().toLowerCase();
+      cloudEmails.add(emailKey);
       const mapped: AuthUser = {
         id: ru.id,
         email: ru.email,
@@ -526,12 +529,19 @@ export const authService = {
         addRevokedEmail(mapped.email);
       } else {
         removeRevokedEmail(mapped.email);
-        map.set(mapped.email.toLowerCase(), mapped);
+        map.set(emailKey, mapped);
       }
     });
 
+    const defaultEmails = new Set(DEFAULT_AUTHORIZED_USERS.map((d) => d.email.toLowerCase()));
     const revoked = new Set(getRevokedEmails());
-    const merged = Array.from(map.values()).filter((u) => !revoked.has(u.email.toLowerCase()));
+    const merged = Array.from(map.values()).filter((u) => {
+      const k = u.email.toLowerCase();
+      if (revoked.has(k)) return false;
+      // Prune non-default accounts deleted from cloud crm_users so revocations propagate cleanly
+      if (cloudEmails.size > 0 && !cloudEmails.has(k) && !defaultEmails.has(k)) return false;
+      return true;
+    });
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(merged));
 
     // If currently signed in user was revoked on another device, force logout
@@ -853,15 +863,18 @@ export const authService = {
 
     const users = await this.syncUsersFromCloud();
 
-    // Revoked accounts cannot self-register back in. Reinstatement requires
-    // either a Boss-OTP verification in this session (the Proprietor shares
-    // the code knowingly) or an already signed-in Boss performing the action.
+    // Every registration (new or previously revoked) requires either a Boss OTP
+    // verification in this session or an already signed-in Boss performing the action.
     const wasRevoked = getRevokedEmails().includes(cleanEmail);
     const activeUser = this.getActiveUser();
     const activeIsBoss = !!activeUser && this.isBossUser(activeUser);
     const otpVerified = consumeOtpVerified(cleanEmail);
-    if (wasRevoked && !otpVerified && !activeIsBoss) {
-      throw new Error('This account was revoked by the Proprietor. Ask the Proprietor to reinstate it (Supabase: set is_active = true) before registering again.');
+    if (!otpVerified && !activeIsBoss) {
+      throw new Error(
+        wasRevoked
+          ? 'This account was revoked by the Proprietor. Ask the Proprietor to reinstate it before registering again.'
+          : 'Registration requires Boss Approval OTP verification in this session.'
+      );
     }
     if (wasRevoked) removeRevokedEmail(cleanEmail);
 

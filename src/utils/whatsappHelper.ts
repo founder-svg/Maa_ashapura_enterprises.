@@ -13,25 +13,25 @@ export function formatWhatsAppMessage(invoice: Invoice, dealerName: string = 'Ma
     `• ${item.productName || 'LPG Product'} x ${Number(item.quantity) || 0} = ₹${amt(item.lineTotal)}`
   ).join('\n');
 
-  return `*GST TAX INVOICE - ${dealerName.toUpperCase()}*
+  const isNonGst = invoice.type === 'Cash Memo';
+  return `*${isNonGst ? 'CASH MEMO / BILL' : 'GST TAX INVOICE'} - ${dealerName.toUpperCase()}*
 ---------------------------------------
 Dear *${invoice.customerName || 'Customer'}*,
 Thank you for your LPG cylinder refill / order!
 
-📄 *Invoice No:* ${invoice.invoiceNumber || ''}
+📄 *${isNonGst ? 'Bill No' : 'Invoice No'}:* ${invoice.invoiceNumber || ''}
 📅 *Date:* ${invoice.date || ''}
 
 *Order Summary:*
 ${itemLines || '• LPG cylinder refill'}
 
 💰 *Taxable Base:* ₹${amt(invoice.taxableTotal)}
-📊 *Total GST:* ₹${amt(invoice.totalGst)}
-🏷️ *Grand Total:* ₹${amt(invoice.grandTotal)}
+${isNonGst ? '' : `📊 *Total GST:* ₹${amt(invoice.totalGst)}\n`}🏷️ *Grand Total:* ₹${amt(invoice.grandTotal)}
 ✅ *Amount Paid:* ₹${amt(invoice.amountPaid)}
 ⏳ *Balance Due:* ₹${amt(invoice.amountDue)}
 
 ---------------------------------------
-*MAA ASHAPURA ENTERPRISE*
+*${dealerName.toUpperCase()}*
 _Authorized Dealer for Go Gas_
 Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch
 📞 Helpline: ${dealerPhone}

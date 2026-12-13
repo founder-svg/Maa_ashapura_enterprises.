@@ -9,9 +9,10 @@ import {
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { Product, InventoryMovement } from '../types';
+import { showToast, confirmDialog } from '../utils/toast';
 
 export const InventoryView: React.FC = () => {
-  const { products, movements, adjustStock, addProduct, updateProduct, deleteProduct, deleteMovement, addMovement, updateMovement } = useLPGStore();
+  const { products, movements, adjustStock, addProduct, updateProductWithStock, deleteProduct, deleteMovement, addMovement, updateMovement } = useLPGStore();
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [previewProduct, setPreviewProduct] = useState<Product | null>(null);
   const [previewMovement, setPreviewMovement] = useState<InventoryMovement | null>(null);
@@ -96,21 +97,24 @@ export const InventoryView: React.FC = () => {
       const filledDelta = openFilled - (Number(editingProduct.stockFilled) || 0);
       const emptyDelta = openEmpty - (Number(editingProduct.stockEmpty) || 0);
       const nextTrack = prodCategory === 'LPG Cylinder' || prodCategory === 'Accessory';
-      updateProduct({
-        ...editingProduct,
-        name: prodName.trim(),
-        sku: prodSku,
-        category: prodCategory,
-        hsnCode: prodHsn,
-        gstRate: Number(prodGst) || 0,
-        sellingPrice: Number(prodPrice) || 0,
-        trackInventory: nextTrack,
-        unit: prodUnit,
-        minStockAlert: Number(prodMinAlert) || 0
-      });
-      if (filledDelta !== 0 || emptyDelta !== 0) {
-        adjustStock(editingProduct.id, filledDelta, emptyDelta, 0, 'Stock corrected from product edit');
-      }
+      updateProductWithStock(
+        {
+          ...editingProduct,
+          name: prodName.trim(),
+          sku: prodSku,
+          category: prodCategory,
+          hsnCode: prodHsn,
+          gstRate: Number(prodGst) || 0,
+          sellingPrice: Number(prodPrice) || 0,
+          trackInventory: nextTrack,
+          unit: prodUnit,
+          minStockAlert: Number(prodMinAlert) || 0
+        },
+        filledDelta,
+        emptyDelta,
+        0,
+        'Stock corrected from product edit'
+      );
     } else {
       addProduct({
         id: `prod-${Date.now()}`,
@@ -135,8 +139,8 @@ export const InventoryView: React.FC = () => {
     setEditingProduct(null);
   };
 
-  const handleDeleteProduct = (p: Product) => {
-    if (confirm(`Delete product "${p.name}" (${p.sku})?`)) {
+  const handleDeleteProduct = async (p: Product) => {
+    if (await confirmDialog(`Delete product "${p.name}" (${p.sku})?`)) {
       deleteProduct(p.id);
     }
   };
@@ -145,7 +149,7 @@ export const InventoryView: React.FC = () => {
     if (!selectedProduct) return;
     const qty = Math.abs(Number(auditQty) || 0);
     if (!qty) {
-      alert('Please enter a quantity greater than 0.');
+      showToast('Please enter a quantity greater than 0.');
       return;
     }
     const signed = auditOperation === 'add' ? qty : -qty;
@@ -175,7 +179,7 @@ export const InventoryView: React.FC = () => {
     if (!editingMovement) return;
     const qty = Math.abs(Number(mvQty) || 0);
     if (!qty) {
-      alert('Quantity must be greater than 0.');
+      showToast('Quantity must be greater than 0.');
       return;
     }
     updateMovement({
@@ -214,12 +218,12 @@ export const InventoryView: React.FC = () => {
   const handleSaveNewMovement = () => {
     const prod = products.find(p => p.id === neProductId);
     if (!prod) {
-      alert('Please select a product first.');
+      showToast('Please select a product first.');
       return;
     }
     const qty = Math.abs(Number(neQty) || 0);
     if (!qty) {
-      alert('Quantity must be greater than 0.');
+      showToast('Quantity must be greater than 0.');
       return;
     }
     addMovement({
@@ -499,8 +503,8 @@ export const InventoryView: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`Delete stock movement log (${m.productName})? Stock will be reversed accordingly.`)) {
+                        onClick={async () => {
+                          if (await confirmDialog(`Delete stock movement log (${m.productName})? Stock will be reversed accordingly.`)) {
                             deleteMovement(m.id);
                           }
                         }}

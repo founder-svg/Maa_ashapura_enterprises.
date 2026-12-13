@@ -101,7 +101,6 @@ async function unsignedUpload(
     form.append('file', file);
     form.append('upload_preset', cfg.uploadPreset);
     form.append('public_id', publicId);
-    form.append('overwrite', 'true');
     if (extraFields) {
       Object.entries(extraFields).forEach(([k, v]) => form.append(k, v));
     }
@@ -154,7 +153,7 @@ export async function uploadMediaFile(
   const originalName = (file as File).name || 'media';
   const baseName = sanitizeId(originalName.replace(/\.[^.]+$/, ''));
   const publicId = `${CLOUDINARY_FOLDERS.media}/${sanitizeId(recordId)}-${baseName}`;
-  return unsignedUpload('image', file, publicId, { eager: 'q_auto,f_auto' });
+  return unsignedUpload('image', file, publicId);
 }
 
 /** Fetch a micro-JSON record by folder + record id. Returns null when missing/unconfigured. */
@@ -166,7 +165,7 @@ export async function fetchMicroJson<T = unknown>(
   if (!cfg.cloudName) return null;
   const publicId = `${CLOUDINARY_FOLDERS[folderKey]}/${sanitizeId(recordId)}`;
   try {
-    const res = await fetch(`https://res.cloudinary.com/${cfg.cloudName}/raw/upload/${publicId}.json`, {
+    const res = await fetch(`https://res.cloudinary.com/${cfg.cloudName}/raw/upload/${publicId}.json?v=${Date.now()}`, {
       cache: 'no-store'
     });
     if (!res.ok) return null;

@@ -25,14 +25,20 @@ type Preset = 'all' | 'today' | 'yesterday' | 'month' | 'last_month' | 'custom';
 
 const todayStr = () => todayLocalISO();
 const dateKey = (d: string) => (d || '').slice(0, 7);
+const parseMonthParts = (key: string): [number, number] => {
+  const [rawY, rawM] = String(key || '').split('-').map(Number);
+  const y = Number.isFinite(rawY) && rawY > 1900 ? rawY : new Date().getFullYear();
+  const m = Number.isFinite(rawM) && rawM >= 1 && rawM <= 12 ? rawM : new Date().getMonth() + 1;
+  return [y, m];
+};
 const shiftMonthKey = (key: string, delta: number) => {
-  const [y, m] = key.split('-').map(Number);
-  const d = new Date(y || 2026, (m || 1) - 1 + delta, 1);
+  const [y, m] = parseMonthParts(key);
+  const d = new Date(y, m - 1 + delta, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 const monthLabel = (key: string) => {
-  const [y, m] = key.split('-').map(Number);
-  return new Date(y || 2026, (m || 1) - 1, 1).toLocaleString('en-IN', {
+  const [y, m] = parseMonthParts(key);
+  return new Date(y, m - 1, 1).toLocaleString('en-IN', {
     month: 'long',
     year: 'numeric',
   });
@@ -115,9 +121,9 @@ export const TallyCenterView: React.FC = () => {
   }, [filteredInvoices]);
 
   /* ---------- Calendar data ---------- */
-  const [calYear, calMonth] = calendarMonth.split('-').map(Number);
-  const firstWeekday = new Date(calYear || 2026, (calMonth || 1) - 1, 1).getDay();
-  const daysInMonth = new Date(calYear || 2026, calMonth || 1, 0).getDate();
+  const [calYear, calMonth] = parseMonthParts(calendarMonth);
+  const firstWeekday = new Date(calYear, calMonth - 1, 1).getDay();
+  const daysInMonth = new Date(calYear, calMonth, 0).getDate();
   const calendarCells: (number | null)[] = [
     ...Array.from({ length: firstWeekday }, () => null),
     ...Array.from({ length: daysInMonth }, (_, idx) => idx + 1),
@@ -607,6 +613,9 @@ export const TallyCenterView: React.FC = () => {
                               <div className="flex justify-between"><span className="text-slate-600">{tallyMapping.sgstLedger} (Cr)</span><span className="font-bold">{formatINR(inv.sgstTotal || 0)}</span></div>
                               {!!inv.igstTotal && (
                                 <div className="flex justify-between"><span className="text-slate-600">{tallyMapping.igstLedger} (Cr)</span><span className="font-bold">{formatINR(inv.igstTotal)}</span></div>
+                              )}
+                              {!!inv.roundOff && (
+                                <div className="flex justify-between"><span className="text-slate-600">{tallyMapping.roundOffLedger || 'Round Off A/c'}</span><span className="font-bold">{inv.roundOff > 0 ? '+' : ''}{formatINR(inv.roundOff)}</span></div>
                               )}
                               <div className="flex justify-between border-t border-slate-200 pt-1.5"><span className="text-slate-600">Payment mode / status</span><span className="font-bold">{inv.paymentMode} · {inv.status}</span></div>
                               <button

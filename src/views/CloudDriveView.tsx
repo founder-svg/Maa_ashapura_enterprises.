@@ -32,6 +32,7 @@ import { googleDriveService } from '../services/googleDriveService';
 import { disasterRecovery, MasterVaultPayload } from '../utils/disasterRecovery';
 import { DriveFileRecord, DriveId } from '../types';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
+import { confirmDialog } from '../utils/toast';
 
 interface CloudDriveViewProps {
   onOpenBackendModal: () => void;
@@ -376,14 +377,18 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
     setBannerMsg('Google Drive disconnected from this browser session. Your files in Google Drive are untouched.');
   };
 
-  const handleRestoreUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleRestoreUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!window.confirm(`Restore entire CRM database from "${file.name}"? This will replace current invoices, stock, and customer balances on this device.`)) {
+    if (!await confirmDialog(`Restore entire CRM database from "${file.name}"? This will replace current invoices, stock, and customer balances on this device.`)) {
       e.target.value = '';
       return;
     }
     const reader = new FileReader();
+    reader.onerror = () => {
+      setBannerMsg(`Could not read "${file.name}". Please ensure it is a valid JSON backup file.`);
+      e.target.value = '';
+    };
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || '{}')) as MasterVaultPayload;
@@ -793,8 +798,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
 
             {selectedDrive === 'recycle_bin' && recycleFiles.length > 0 && (
               <button
-                onClick={() => {
-                  if (window.confirm(`Permanently purge all ${recycleFiles.length} file(s) from Drive E (Recycle Bin)? This cannot be undone.`)) {
+                onClick={async () => {
+                  if (await confirmDialog(`Permanently purge all ${recycleFiles.length} file(s) from Drive E (Recycle Bin)? This cannot be undone.`)) {
                     emptyRecycleBin();
                   }
                 }}
@@ -932,8 +937,8 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
                               Restore
                             </button>
                             <button
-                              onClick={() => {
-                                if (window.confirm(`Permanently delete "${file.file_name}"? This cannot be undone.`)) {
+                              onClick={async () => {
+                                if (await confirmDialog(`Permanently delete "${file.file_name}"? This cannot be undone.`)) {
                                   deleteDriveFile(file.id, true);
                                 }
                               }}

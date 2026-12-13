@@ -28,6 +28,7 @@ import {
   nativeGpsService,
   loadOfflineGpsQueue,
   enqueueOfflineGpsPing,
+  replaceOfflineGpsQueue,
   clearOfflineGpsQueue,
   GpsPositionUpdate
 } from '../services/nativeGpsService';
@@ -251,6 +252,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   const lastCloudPushRef = useRef<{ at: number; lat: number; lng: number }>({ at: 0, lat: 0, lng: 0 });
   const batteryRef = useRef<number | undefined>(undefined);
   const trackingActiveRef = useRef(false);
+  const gpsSessionIdRef = useRef(0);
+  const salesTeamRef = useRef(salesTeam);
+  salesTeamRef.current = salesTeam;
 
   const refreshBattery = async () => {
     try {
@@ -297,6 +301,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
   const startGpsTracking = async () => {
     if (trackingActiveRef.current) return true;
+    const sessionId = ++gpsSessionIdRef.current;
     try {
       trackingActiveRef.current = true;
       setIsGpsTracking(true);
@@ -312,7 +317,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       supabaseRestService.linkOwnSalesAgentId(matchedAgent.id).catch(() => {});
 
       const handlePos = (pos: GpsPositionUpdate) => {
-          if (!trackingActiveRef.current) return;
+          if (!trackingActiveRef.current || gpsSessionIdRef.current !== sessionId) return;
           lastFixAtRef.current = Date.now();
           setLastFixAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
           setLiveCoords({ lat: pos.latitude, lng: pos.longitude, acc: pos.accuracyMeters });
@@ -327,6 +332,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
             return;
           }
 
+          const agentNow = salesTeamRef.current.find(a => a.id === matchedAgent.id) || matchedAgent;
           // Cloud heartbeat at most every ~25s (or on a >250m move); between
           // heartbeats only local state updates, so pings don't storm the cloud.
           const now = Date.now();
@@ -335,13 +341,13 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
           const due = now - last.at >= 25000 || moved > 250;
           if (due) {
             lastCloudPushRef.current = { at: now, lat: pos.latitude, lng: pos.longitude };
-            updateSalesAgentLocation(matchedAgent.id, {
+            updateSalesAgentLocation(agentNow.id, {
               latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
               areaName: gpsArea, status: 'Live Tracking', batteryPercent: batteryRef.current
             });
-            pushGpsHeartbeat(matchedAgent, pos);
+            pushGpsHeartbeat(agentNow, pos);
           } else {
-            updateSalesAgentLocation(matchedAgent.id, {
+            updateSalesAgentLocation(agentNow.id, {
               latitude: pos.latitude, longitude: pos.longitude, accuracyMeters: pos.accuracyMeters,
               areaName: gpsArea, status: 'Live Tracking', batteryPercent: batteryRef.current
             }, { syncCloud: false });
@@ -352,6 +358,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       const stopFn = await nativeGpsService.startContinuousTracking(
         handlePos,
         (errMsg) => {
+          if (gpsSessionIdRef.current !== sessionId) return;
           void stopGpsTracking(true).finally(() => {
             setStatusBanner({ ok: false, text: errMsg });
           });
@@ -359,7 +366,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       );
 
       // If stopped/unmounted while awaiting startContinuousTracking, tear down immediately
-      if (!trackingActiveRef.current) {
+      if (!trackingActiveRef.current || gpsSessionIdRef.current !== sessionId) {
         await stopFn().catch(() => {});
         return false;
       }
@@ -367,11 +374,11 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
       if (gpsWatchdogRef.current) window.clearInterval(gpsWatchdogRef.current);
       gpsWatchdogRef.current = window.setInterval(() => {
-        if (!trackingActiveRef.current) return;
+        if (!trackingActiveRef.current || gpsSessionIdRef.current !== sessionId) return;
         void refreshBattery();
         if (Date.now() - lastFixAtRef.current < 55000) return;
         nativeGpsService.getCurrentPosition()
-          .then((p) => { if (trackingActiveRef.current) handlePos(p); })
+          .then((p) => { if (trackingActiveRef.current && gpsSessionIdRef.current === sessionId) handlePos(p); })
           .catch(() => { /* transient GPS miss — next tick retries */ });
       }, 60000);
       return true;
@@ -383,6 +390,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   };
 
   const stopGpsTracking = async (silent = false) => {
+    gpsSessionIdRef.current += 1;
     trackingActiveRef.current = false;
     if (gpsWatchdogRef.current) { window.clearInterval(gpsWatchdogRef.current); gpsWatchdogRef.current = null; }
     gpsPosHandlerRef.current = null;
@@ -402,7 +410,7 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       if (queued.length === 0) return;
       const latest = queued[0];
       const area = `Live Highway GPS (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`;
-      const agentNow = salesTeam.find(a => a.id === matchedAgent.id) || matchedAgent;
+      const agentNow = salesTeamRef.current.find(a => a.id === matchedAgent.id) || matchedAgent;
       const res = await supabaseRestService.pushSalesLocationRow({
         ...agentNow,
         latitude: latest.latitude, longitude: latest.longitude, accuracyMeters: latest.accuracyMeters,
@@ -413,30 +421,44 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
         setOfflineCount(loadOfflineGpsQueue().length);
         return; // keep the queue — retry on the next 'online' event
       }
-      updateSalesAgentLocation(matchedAgent.id, {
+      updateSalesAgentLocation(agentNow.id, {
         latitude: latest.latitude, longitude: latest.longitude, accuracyMeters: latest.accuracyMeters,
         areaName: area, status: 'Live Tracking', batteryPercent: batteryRef.current
       });
-      // Push trail oldest -> newest so Boss route history preserves every highway ping
+      // Push trail oldest -> newest; retain only pings whose push fails
+      const failedChronological: typeof queued = [];
+      let syncedPings = 0;
       for (const ping of [...queued].reverse()) {
-        await supabaseRestService.pushSalesPing({
-          salesAgentId: ping.agentId || matchedAgent.id,
+        const pingRes = await supabaseRestService.pushSalesPing({
+          salesAgentId: ping.agentId || agentNow.id,
           salesmanName: agentNow.name,
           latitude: ping.latitude,
           longitude: ping.longitude,
           accuracyMeters: ping.accuracyMeters,
           areaName: `Highway Ping (${ping.latitude.toFixed(4)}, ${ping.longitude.toFixed(4)})`,
           batteryPercent: batteryRef.current
-        }).catch(() => {});
+        }).catch(() => ({ ok: false }));
+        if (pingRes && (pingRes as any).ok === false) {
+          failedChronological.push(ping);
+        } else {
+          syncedPings += 1;
+        }
       }
-      clearOfflineGpsQueue();
-      setOfflineCount(0);
-      setStatusBanner({ ok: true, text: `Back online! Synced ${queued.length} queued highway GPS ping(s) to Boss.` });
+      if (failedChronological.length === 0) {
+        clearOfflineGpsQueue();
+        setOfflineCount(0);
+        setStatusBanner({ ok: true, text: `Back online! Synced ${syncedPings} queued highway GPS ping(s) to Boss.` });
+      } else {
+        replaceOfflineGpsQueue([...failedChronological].reverse());
+        setOfflineCount(failedChronological.length);
+        setStatusBanner({ ok: false, text: `Synced ${syncedPings} ping(s); ${failedChronological.length} still pending retry.` });
+      }
     };
 
     window.addEventListener('online', handleOnlineFlush);
     return () => {
       window.removeEventListener('online', handleOnlineFlush);
+      gpsSessionIdRef.current += 1;
       trackingActiveRef.current = false;
       setIsGpsTracking(false);
       if (gpsWatchdogRef.current) { window.clearInterval(gpsWatchdogRef.current); gpsWatchdogRef.current = null; }
@@ -588,16 +610,20 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
     // Parse quantity + matching product from orderDetails text (e.g. "5 x Go Gas 19kg Commercial")
     const detailsText = orderDetails.trim();
+    const lowerDetails = detailsText.toLowerCase();
     const qtyMatch = detailsText.match(/(\d+)\s*(?:x|nos?|cylinders?|bottles?|units?)?/i);
     const parsedQty = Math.max(1, Number(qtyMatch?.[1]) || 1);
     const matchedProd =
-      products.find(p =>
-        (p.cylinderWeight && detailsText.toLowerCase().includes(p.cylinderWeight.toLowerCase().replace('.0', ''))) ||
-        detailsText.toLowerCase().includes('19kg') && p.name.includes('19kg') ||
-        detailsText.toLowerCase().includes('47.5kg') && p.name.includes('47.5kg') ||
-        detailsText.toLowerCase().includes('14.2kg') && p.name.includes('14.2kg') ||
-        detailsText.toLowerCase().includes('5kg') && p.name.includes('5kg')
-      ) || products[0];
+      products.find(p => {
+        const pName = (p.name || '').toLowerCase();
+        return (
+          (p.cylinderWeight && lowerDetails.includes(p.cylinderWeight.toLowerCase().replace('.0', ''))) ||
+          (lowerDetails.includes('19kg') && pName.includes('19kg')) ||
+          (lowerDetails.includes('47.5kg') && pName.includes('47.5kg')) ||
+          (lowerDetails.includes('14.2kg') && pName.includes('14.2kg')) ||
+          (lowerDetails.includes('5kg') && pName.includes('5kg'))
+        );
+      }) || products[0];
 
     const linkedBookingId = `bk-sales-${Date.now()}`;
 

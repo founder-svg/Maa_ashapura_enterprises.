@@ -11,6 +11,7 @@ import {
 import { useLPGStore } from '../store/useLPGStore';
 import { authService } from '../services/authService';
 import { AuthUser, OFFICIAL_BOSS_EMAIL } from '../types/auth';
+import { showToast, confirmDialog } from '../utils/toast';
 
 interface SettingsViewProps {
   currentUser?: AuthUser | null;
@@ -24,8 +25,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   // Local draft: edits stay on-device until Save. Previously every keystroke
   // called setAgency(), which fires a cloud commit per character.
   const [agencyDraft, setAgencyDraft] = useState(agency);
+  const [isAgencyDirty, setIsAgencyDirty] = useState(false);
   const [agencySavedMsg, setAgencySavedMsg] = useState('');
-  useEffect(() => { setAgencyDraft(agency); }, [agency]);
+  useEffect(() => {
+    if (!isAgencyDirty) setAgencyDraft(agency);
+  }, [agency, isAgencyDirty]);
 
   useEffect(() => {
     authService.syncUsersFromCloud().then(setStaffUsers);
@@ -45,7 +49,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   };
 
   const handleRevokeStaff = async (email: string) => {
-    if (!confirm(`Revoke CRM & APK login access for ${email}? Historical bills & stock entries stay safe.`)) {
+    if (!await confirmDialog(`Revoke CRM & APK login access for ${email}? Historical bills & stock entries stay safe.`)) {
       return;
     }
     try {
@@ -62,12 +66,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   };
 
   const handleUpdate = (field: keyof typeof agency, val: any) => {
+    setIsAgencyDirty(true);
     setAgencyDraft(prev => ({ ...prev, [field]: val }));
     setAgencySavedMsg('');
   };
 
   const handleSaveAgency = () => {
     setAgency(agencyDraft);
+    setIsAgencyDirty(false);
     // Keep the billing saved-bank list in step with the agency bank (additive, deduped).
     if ((agencyDraft.bankAccountNo || '').trim() && (agencyDraft.bankIfsc || '').trim()) {
       addSavedBankAccount({
@@ -324,8 +330,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
           </p>
         </div>
         <button
-          onClick={() => {
-            if (confirm('Reset all demo records to initial state?')) {
+          onClick={async () => {
+            if (await confirmDialog('Reset all demo records to initial state?')) {
               resetDemoData();
             }
           }}
@@ -345,11 +351,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
           </p>
         </div>
         <button
-          onClick={() => {
-            if (confirm('FACTORY RESET: This will clear ALL business data (customers, invoices, bookings, payments, expenses, logs). Continue?')) {
-              if (confirm('Final confirmation: clear all data for go-live now?')) {
+          onClick={async () => {
+            if (await confirmDialog('FACTORY RESET: This will clear ALL business data (customers, invoices, bookings, payments, expenses, logs). Continue?')) {
+              if (await confirmDialog('Final confirmation: clear all data for go-live now?')) {
                 factoryResetAllData();
-                alert('Factory reset complete. The app is ready for fresh live data.');
+                showToast('Factory reset complete. The app is ready for fresh live data.', 'success');
               }
             }
           }}

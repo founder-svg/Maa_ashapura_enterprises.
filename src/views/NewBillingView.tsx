@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { 
+import {
   Plus, 
   Trash2, 
   Flame, 
@@ -21,6 +21,8 @@ import { Booking, Invoice, InvoiceItem } from '../types';
 import { calculateLineGST, formatINR, numberToWordsINR } from '../utils/gstCalculator';
 import { todayLocalISO } from '../utils/dateUtils';
 import { getNextAvailableInvoiceNumber } from '../utils/numbering';
+import { supabaseRestService } from '../services/supabaseClient';
+import { showToast, confirmDialog } from '../utils/toast';
 
 const GST_MEMORY_STORAGE_KEY = 'mae_gst_rate_memory_v1';
 
@@ -200,6 +202,34 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     }
   ]);
 
+  // Keep initial default line item aligned with live agency catalog if prod-01 does not exist
+  useEffect(() => {
+    if (sourceBooking || products.length === 0) return;
+    if (items.length === 1 && items[0].id === 'item-1' && !products.some(p => p.id === items[0].productId)) {
+      const defProd = products.find(p => p.category === 'LPG Cylinder') || products[0];
+      const gstR = isGstBill ? defProd.gstRate : 0;
+      const calc = calculateLineGST(1, defProd.sellingPrice, 0, gstR, isInterState);
+      setItems([{
+        id: 'item-1',
+        productId: defProd.id,
+        productName: defProd.name,
+        hsnCode: defProd.hsnCode,
+        quantity: 1,
+        unit: defProd.unit,
+        rate: defProd.sellingPrice,
+        discount: 0,
+        taxableAmount: calc.taxableAmount,
+        gstRate: gstR,
+        cgstAmount: calc.cgstAmount,
+        sgstAmount: calc.sgstAmount,
+        igstAmount: calc.igstAmount,
+        totalTax: calc.totalTax,
+        lineTotal: calc.totalAmount,
+        emptyCylindersReturned: 0
+      }]);
+    }
+  }, [products]);
+
   // Payment amount
   const [amountPaidCustom, setAmountPaidCustom] = useState<string>('');
 
@@ -287,10 +317,10 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     setBankMsg(`Saved "${saved.label}" — it will appear in the saved list for future bills.`);
   };
 
-  const handleDeleteSavedBank = (id: string) => {
+  const handleDeleteSavedBank = async (id: string) => {
     const target = savedBankAccounts.find(b => b.id === id);
     if (!target) return;
-    if (!confirm(`Remove saved bank "${target.label}"? Past invoices already printed keep their bank details.`)) return;
+    if (!await confirmDialog(`Remove saved bank "${target.label}"? Past invoices already printed keep their bank details.`)) return;
     deleteSavedBankAccount(id);
     if (selectedSavedBankId === id) clearBankFields();
     setBankMsg(`Removed saved bank "${target.label}".`);
@@ -468,7 +498,7 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   const addItemRow = () => {
     const prod = products[0];
     if (!prod) {
-      alert('No products available. Please add a product from Inventory first.');
+      showToast('No products available. Please add a product from Inventory first.');
       return;
     }
     const initialGst = isGstBill ? prod.gstRate : 0;
@@ -512,10 +542,11 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
 
   // Determine paid vs due
   const totalDueCalculated = roundedGrandTotal;
-  const amountPaidNumber = amountPaidCustom !== ''
-    ? (Number.isFinite(Number(amountPaidCustom)) ? Number(amountPaidCustom) : 0)
+  const rawPaidNumber = amountPaidCustom !== ''
+    ? (Number.isFinite(Number(amountPaidCustom)) ? Number(amountPaidCustom) : NaN)
     : (paymentMode === 'Credit' ? 0 : roundedGrandTotal);
-  const amountDue = Math.max(0, roundedGrandTotal - amountPaidNumber);
+  const amountPaidNumber = Number.isFinite(rawPaidNumber) ? Number(rawPaidNumber.toFixed(2)) : 0;
+  const amountDue = Math.max(0, Number((roundedGrandTotal - amountPaidNumber).toFixed(2)));
 
   // Gapless GST numbering: LOWEST missing number among active (non-Cancelled)
   // invoices — deleting 003 makes the next bill 003 again, never a skip.
@@ -529,13 +560,13 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     return () => window.clearTimeout(t);
   }, [saveToast]);
 
-  const handleGenerateInvoice = (openPreview = true) => {
+  const handleGenerateInvoice = async (openPreview = true) => {
     if (!selectedCustomer) {
-      alert('Please add a customer first (left menu: Add New Customer), then create the bill.');
+      showToast('Please add a customer first (left menu: Add New Customer), then create the bill.');
       return;
     }
     if (items.length === 0) {
-      alert('Please add at least one line item.');
+      showToast('Please add at least one line item.');
       return;
     }
 
@@ -544,26 +575,30 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     // GST invoice number.
     const invalidItem = items.find(it => !(Number(it.quantity) > 0) || !(Number(it.rate) >= 0));
     if (invalidItem) {
-      alert('Each line item needs Quantity of at least 1 and a valid Rate (0 or more). Please fix the row and try again.');
+      showToast('Each line item needs Quantity of at least 1 and a valid Rate (0 or more). Please fix the row and try again.');
       return;
     }
     if (!(roundedGrandTotal > 0)) {
-      alert('Invoice total must be greater than ₹0. Please add a valid item/rate.');
+      showToast('Invoice total must be greater than ₹0. Please add a valid item/rate.');
+      return;
+    }
+    if (amountPaidCustom !== '' && !Number.isFinite(rawPaidNumber)) {
+      showToast('Please enter a valid numeric Amount Paid.');
       return;
     }
     if (!Number.isFinite(amountPaidNumber) || amountPaidNumber < 0) {
-      alert('Amount Paid cannot be negative.');
+      showToast('Amount Paid cannot be negative.');
       return;
     }
     if (amountPaidNumber > roundedGrandTotal) {
-      alert(`Amount Paid (₹${amountPaidNumber}) cannot exceed the invoice total (₹${roundedGrandTotal}).`);
+      showToast(`Amount Paid (₹${amountPaidNumber}) cannot exceed the invoice total (₹${roundedGrandTotal}).`);
       return;
     }
     // Bank block: empty is fine (nothing prints). Partially filled is not.
     if (showBankDetailsOnBill) {
-      const anyBankTyped = Boolean(bankName.trim() || bankAccountNo.trim() || bankIfsc.trim() || bankUpiId.trim());
+      const anyBankTyped = Boolean(bankAccountName.trim() || bankName.trim() || bankAccountNo.trim() || bankIfsc.trim() || bankUpiId.trim());
       if (anyBankTyped && !(bankAccountNo.trim() && bankIfsc.trim())) {
-        alert('Bank details are partially filled. Please enter Account Number + IFSC, pick a saved bank, or turn Bank Details to "No".');
+        showToast('Bank details are partially filled. Please enter Account Number + IFSC, pick a saved bank, or turn Bank Details to "No".');
         return;
       }
     }
@@ -585,13 +620,32 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
         return invoices.filter(inv => inv.status !== 'Cancelled').map(inv => inv.invoiceNumber);
       }
     })();
-    const finalInvoiceNumber = getNextAvailableInvoiceNumber(latestNumbers);
+    // Atomic DB claim (Phase 2): if two devices save in the same second, only
+    // one wins each number; the loser recomputes the next gapless number.
+    // When Supabase/the claims table is unreachable we fall back to the local
+    // gapless computation above (previous behaviour).
+    let finalInvoiceNumber = getNextAvailableInvoiceNumber(latestNumbers);
+    {
+      const claimedFromDb = await supabaseRestService.fetchClaimedInvoiceNumbers('MAE/');
+      const excluded = new Set<string>(claimedFromDb);
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const candidate = getNextAvailableInvoiceNumber([...latestNumbers, ...excluded]);
+        const claim = await supabaseRestService.claimInvoiceNumber(candidate, 'invoice');
+        if (claim.unavailable) { finalInvoiceNumber = candidate; break; }
+        if (claim.claimed) { finalInvoiceNumber = candidate; break; }
+        excluded.add(candidate);
+        if (attempt === 5) finalInvoiceNumber = candidate;
+      }
+    }
 
     const emptyBottlesCollected = Math.max(0, Number(emptyReturnedTotal) || 0);
     const cylinderIdx = items.findIndex(it => products.find(p => p.id === it.productId)?.category === 'LPG Cylinder');
-    const targetEmptyIdx = cylinderIdx >= 0 ? cylinderIdx : 0;
+    if (emptyBottlesCollected > 0 && cylinderIdx < 0) {
+      showToast('Empty Cylinders Returned requires at least one LPG Cylinder line item on the invoice (or set Empty Returned to 0).');
+      return;
+    }
     const updatedItems = items.map((it, idx) =>
-      idx === targetEmptyIdx ? { ...it, emptyCylindersReturned: emptyBottlesCollected } : { ...it, emptyCylindersReturned: 0 }
+      idx === cylinderIdx ? { ...it, emptyCylindersReturned: emptyBottlesCollected } : { ...it, emptyCylindersReturned: 0 }
     );
 
     if (isGstBill) {
@@ -693,6 +747,8 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
         }]);
       }
       setEmptyReturnedTotal(0);
+      setGstDrafts({});
+      setTotalDrafts({});
     }
 
     onInvoiceCreated(newInv, openPreview);

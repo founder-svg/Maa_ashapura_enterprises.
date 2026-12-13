@@ -5,7 +5,7 @@
      hashed JS — and therefore old PDF/bill branding — alive on devices).
    - Everything cross-origin (Supabase, GitHub, Google) is NEVER intercepted.
    Bump CACHE_NAME on shell changes to force a clean cache. */
-const CACHE_NAME = 'mae-crm-shell-v3';
+const CACHE_NAME = 'mae-crm-shell-v4';
 const PRECACHE_URLS = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

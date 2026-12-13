@@ -66,13 +66,24 @@ let cachedSupabaseClient: { key: string; client: SupabaseClient } | null = null;
  * session exists (so RLS role policies apply), otherwise the anon key
  * (legacy Phase-1 behaviour for not-yet-migrated projects).
  */
-async function accessTokenFor(cfg: SupabaseConfig): Promise<string> {
+async function accessTokenFor(cfg: SupabaseConfig, forceRefresh = false): Promise<string> {
   try {
     const client = supabaseRestService.getRealtimeClient();
     if (client) {
+      if (forceRefresh) {
+        const { data: refreshed } = await client.auth.refreshSession();
+        if (refreshed?.session?.access_token) return refreshed.session.access_token;
+      }
       const { data } = await client.auth.getSession();
-      const token = data?.session?.access_token;
-      if (token) return token;
+      const session = data?.session;
+      if (session?.access_token) {
+        const expiresAtMs = (session.expires_at ?? 0) * 1000;
+        if (expiresAtMs > 0 && expiresAtMs < Date.now() + 30_000) {
+          const { data: refreshed } = await client.auth.refreshSession();
+          if (refreshed?.session?.access_token) return refreshed.session.access_token;
+        }
+        return session.access_token;
+      }
     }
   } catch {
     // fall back to anon key
@@ -110,13 +121,15 @@ export const supabaseRestService = {
     // push previously meant the change existed only on that one device.
     const MAX_ATTEMPTS = 3;
     let lastError = 'Supabase push failed';
+    let refreshedAuth = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
+        const token = await accessTokenFor(cfg, refreshedAuth);
         const res = await fetch(`${cfg.url}/rest/v1/lpg_crm_sync`, {
           method: 'POST',
           headers: {
             apikey: cfg.anonKey,
-            Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+            Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
             Prefer: 'resolution=merge-duplicates'
           },
@@ -128,6 +141,10 @@ export const supabaseRestService = {
           }])
         });
         if (res.ok) return { ok: true };
+        if (res.status === 401 && !refreshedAuth && attempt < MAX_ATTEMPTS) {
+          refreshedAuth = true;
+          continue;
+        }
         lastError = `HTTP ${res.status}`;
         if (res.status < 500 || attempt === MAX_ATTEMPTS) break;
       } catch (err: any) {
@@ -225,13 +242,24 @@ export const supabaseRestService = {
     if (!cfg.configured) return { ok: false, error: 'Supabase not configured' };
     try {
       const clean = encodeURIComponent(email.trim().toLowerCase());
+      const token = await accessTokenFor(cfg);
       const res = await fetch(`${cfg.url}/rest/v1/crm_users?email=eq.${clean}`, {
         method: 'DELETE',
         headers: {
           apikey: cfg.anonKey,
-          Authorization: `Bearer ${await accessTokenFor(cfg)}`
+          Authorization: `Bearer ${token}`
         }
       });
+      // Also deactivate any Supabase Auth profile so RLS policies block JWT writes immediately
+      await fetch(`${cfg.url}/rest/v1/profiles?email=eq.${clean}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ is_active: false })
+      }).catch(() => {});
       return { ok: res.ok, error: res.ok ? undefined : `HTTP ${res.status}` };
     } catch (err: any) {
       return { ok: false, error: err?.message };
@@ -399,6 +427,100 @@ export const supabaseRestService = {
       return { ok: res.ok };
     } catch {
       return { ok: false };
+    }
+  },
+
+  /** Server-side deletion tombstone (Phase 2): a delete on this device stays
+   *  deleted on every device, even ones offline past the local 120s TTL. */
+  async recordDeletedRecord(collection: string, recordId: string): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !recordId) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/deleted_records`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify([{ collection, record_id: recordId, deleted_by: '' }])
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  /** Deleted record ids for a collection (recent window; merge filter). Empty when table unreachable. */
+  async fetchDeletedRecordIds(collection: string): Promise<string[]> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return [];
+    try {
+      const since = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
+      const res = await fetch(`${cfg.url}/rest/v1/deleted_records?collection=eq.${encodeURIComponent(collection)}&deleted_at=gte.${encodeURIComponent(since)}&select=record_id&limit=2000`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+      if (!res.ok) return [];
+      const rows = await res.json();
+      return Array.isArray(rows) ? rows.map((r: any) => r.record_id).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Atomically claim a gapless invoice/purchase number (Phase 2).
+   * claimed=true: we own it. claimed=false: another device won it — pick next.
+   * unavailable=true: table/config unreachable — fall back to local gapless.
+   */
+  async claimInvoiceNumber(invoiceNumber: string, kind: 'invoice' | 'purchase'): Promise<{ claimed: boolean; unavailable: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !invoiceNumber) return { claimed: false, unavailable: true };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/invoice_numbers`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=ignore,return=representation'
+        },
+        body: JSON.stringify([{ invoice_number: invoiceNumber, kind }])
+      });
+      if (!res.ok) return { claimed: false, unavailable: true };
+      const rows = await res.json().catch(() => []);
+      return { claimed: Array.isArray(rows) && rows.length > 0, unavailable: false };
+    } catch {
+      return { claimed: false, unavailable: true };
+    }
+  },
+
+  /** Releases a claimed number (invoice/purchase deleted -> number reusable, gapless). */
+  async releaseInvoiceNumber(invoiceNumber: string): Promise<void> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !invoiceNumber) return;
+    try {
+      await fetch(`${cfg.url}/rest/v1/invoice_numbers?invoice_number=eq.${encodeURIComponent(invoiceNumber)}`, {
+        method: 'DELETE',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+    } catch { /* local gapless still guards reuse */ }
+  },
+
+  /** All DB-claimed numbers with a prefix (for claim-loop candidate computation). */
+  async fetchClaimedInvoiceNumbers(prefix: string): Promise<string[]> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return [];
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/invoice_numbers?invoice_number=like.${encodeURIComponent(prefix + '*')}&select=invoice_number&limit=5000`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+      if (!res.ok) return [];
+      const rows = await res.json();
+      return Array.isArray(rows) ? rows.map((r: any) => r.invoice_number).filter(Boolean) : [];
+    } catch {
+      return [];
     }
   },
 

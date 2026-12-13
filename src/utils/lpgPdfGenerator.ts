@@ -72,6 +72,8 @@ class LpgPdfGenerator {
         const bin = atob(image.base64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        // Validate JPEG SOI marker (0xFF 0xD8) so corrupt/PNG payloads never emit invalid PDF XObjects
+        if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) continue;
         const dims = this.readJpegDimensions(bytes, image.width, image.height);
         decoded.push({ name: image.name, width: dims.width, height: dims.height, bytes });
       } catch {
@@ -301,7 +303,7 @@ class LpgPdfGenerator {
     }
 
     // Notes & Bank Details Block (Left)
-    const summaryBoxY = Math.min(Math.max(currentY - 15, 290), 355);
+    const summaryBoxY = Math.min(Math.max(currentY - 12, 312), 360);
     
     // Left Box: Bank & Terms Details (never mix custom bank details with agency default UPI)
     const showBank = invoice.showBankDetails !== false;
@@ -315,9 +317,9 @@ class LpgPdfGenerator {
     };
 
     streamCommands.push(`${lightBg} rg`);
-    streamCommands.push(`40 ${summaryBoxY - 155} 270 155 re f`);
+    streamCommands.push(`40 ${summaryBoxY - 168} 270 168 re f`);
     streamCommands.push(`${borderColor} RG 0.8 w`);
-    streamCommands.push(`40 ${summaryBoxY - 155} 270 155 re S`);
+    streamCommands.push(`40 ${summaryBoxY - 168} 270 168 re S`);
 
     streamCommands.push(`0 0 0 rg`);
     if (showBank) {
@@ -342,9 +344,9 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F1 6.5 Tf 48 ${summaryBoxY - termsY - 40} Td (3. Subject to Anjar / Gandhidham jurisdiction only.) Tj ET`);
     // Right Box: Tax Computation & Totals
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`320 ${summaryBoxY - 155} 235 155 re f`);
+    streamCommands.push(`320 ${summaryBoxY - 168} 235 168 re f`);
     streamCommands.push(`${borderColor} RG 0.8 w`);
-    streamCommands.push(`320 ${summaryBoxY - 155} 235 155 re S`);
+    streamCommands.push(`320 ${summaryBoxY - 168} 235 168 re S`);
 
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 16} Td (${isNonGstBill ? 'Bill Subtotal (Non-GST):' : 'Taxable Value:'}) Tj ET`);
@@ -376,42 +378,51 @@ class LpgPdfGenerator {
 
     // Grand Total Bar
     streamCommands.push(`${darkNavy} rg`);
-    streamCommands.push(`320 ${summaryBoxY - 114} 235 24 re f`);
+    streamCommands.push(`320 ${summaryBoxY - 112} 235 22 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F2 10 Tf 328 ${summaryBoxY - 99} Td (GRAND TOTAL:) Tj ET`);
-    streamCommands.push(`BT /F2 11 Tf 460 ${summaryBoxY - 99} Td (Rs. ${this.amt(invoice.grandTotal)}) Tj ET`);
+    streamCommands.push(`BT /F2 10 Tf 328 ${summaryBoxY - 98} Td (GRAND TOTAL:) Tj ET`);
+    streamCommands.push(`BT /F2 11 Tf 460 ${summaryBoxY - 98} Td (Rs. ${this.amt(invoice.grandTotal)}) Tj ET`);
 
     // Amount Paid & Balance Due
     streamCommands.push(`0 0 0 rg`);
-    streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 128} Td (Amount Received / Paid:) Tj ET`);
-    streamCommands.push(`BT /F2 8.5 Tf 485 ${summaryBoxY - 128} Td (Rs. ${this.amt(invoice.amountPaid)}) Tj ET`);
+    streamCommands.push(`BT /F1 8 Tf 328 ${summaryBoxY - 126} Td (Amount Received / Paid:) Tj ET`);
+    streamCommands.push(`BT /F2 8.5 Tf 485 ${summaryBoxY - 126} Td (Rs. ${this.amt(invoice.amountPaid)}) Tj ET`);
 
     streamCommands.push(`${invoice.amountDue > 0 ? orangeAcc : '0.1 0.6 0.2'} rg`);
-    streamCommands.push(`BT /F2 8.5 Tf 328 ${summaryBoxY - 144} Td (Balance Outstanding Due:) Tj ET`);
-    streamCommands.push(`BT /F2 9.5 Tf 485 ${summaryBoxY - 144} Td (Rs. ${this.amt(invoice.amountDue)}) Tj ET`);
+    streamCommands.push(`BT /F2 8.5 Tf 328 ${summaryBoxY - 142} Td (Balance Outstanding Due:) Tj ET`);
+    streamCommands.push(`BT /F2 9.5 Tf 485 ${summaryBoxY - 142} Td (Rs. ${this.amt(invoice.amountDue)}) Tj ET`);
 
-    // Payment Summary line (status / mode / date)
+    // Payment Summary line cleanly inside Right Box
     const payStatus = invoice.paymentStatus || ((Number(invoice.amountDue) || 0) <= 0 ? 'PAID' : (Number(invoice.amountPaid) || 0) > 0 ? 'PARTIAL' : 'UNPAID');
     const payDetail = `${payStatus} via ${invoice.paymentMode === 'Credit' ? 'Credit (Pending)' : (invoice.paymentMode || 'Cash')}${invoice.paymentDate ? ` on ${invoice.paymentDate}` : ''}`;
     streamCommands.push(`0 0 0 rg`);
-    streamCommands.push(`BT /F2 7.5 Tf 328 ${summaryBoxY - 160} Td (${this.escapePdfText(`Payment: ${payDetail}`)}) Tj ET`);
+    streamCommands.push(`BT /F2 7.2 Tf 328 ${summaryBoxY - 158} Td (${this.escapePdfText(`Payment: ${payDetail}`.slice(0, 44))}) Tj ET`);
 
-    // Signatures
-    const bottomY = summaryBoxY - 180;
+    // Amount in Words band
+    const wordsLine = String(invoice.amountInWords || '').slice(0, 95);
+    if (wordsLine) {
+      streamCommands.push(`0.15 0.20 0.30 rg`);
+      streamCommands.push(`BT /F2 7 Tf 45 ${summaryBoxY - 180} Td (In Words: ${this.escapePdfText(wordsLine)}) Tj ET`);
+    }
+
+    // Signatures cleanly separated from both summary box and footer banner
+    const bottomY = summaryBoxY - 196;
     streamCommands.push(`0 0 0 rg`);
     streamCommands.push(`BT /F1 7.5 Tf 45 ${bottomY} Td (Customer Signature / Acknowledgement) Tj ET`);
     streamCommands.push(`BT /F2 8 Tf 380 ${bottomY} Td (For, ${this.escapePdfText(agencyName)}) Tj ET`);
-    streamCommands.push(`BT /F1 7.5 Tf 410 ${bottomY - 25} Td (Authorised Signatory) Tj ET`);
+    streamCommands.push(`BT /F1 7.5 Tf 410 ${bottomY - 14} Td (Authorised Signatory) Tj ET`);
 
-    // WixFox vendor branding + professional conversion pitch strip
-    const stripTop = Math.max(bottomY - 32, 96);
-    const stripHeight = 58;
+    // WixFox vendor branding + professional conversion pitch strip (bounded below signatures and above footer)
+    const stripTop = Math.min(bottomY - 22, 92);
+    const stripHeight = 56;
     const stripY = stripTop - stripHeight;
     streamCommands.push(`0.965 0.975 0.995 rg`);
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re f`);
     streamCommands.push(`0.85 0.55 0.10 RG 0.9 w`);
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re S`);
-    streamCommands.push(`q 34 0 0 34 50 ${stripY + 12} cm /Im1 Do Q`);
+    if (wixfoxLogo) {
+      streamCommands.push(`q 34 0 0 34 50 ${stripY + 11} cm /Im1 Do Q`);
+    }
     streamCommands.push(`0.07 0.13 0.25 rg`);
     streamCommands.push(`BT /F2 9 Tf 94 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_PITCH.en.brand)}) Tj ET`);
     streamCommands.push(`0.85 0.45 0.05 rg`);
@@ -421,13 +432,14 @@ class LpgPdfGenerator {
     streamCommands.push(`0.25 0.28 0.35 rg`);
     streamCommands.push(`BT /F1 6.6 Tf 94 ${stripTop - 38} Td (${this.escapePdfText(WIXFOX_PITCH.en.services.replace(/\s*\|\s*/g, ' | '))}) Tj ET`);
     streamCommands.push(`0.07 0.13 0.25 rg`);
-    streamCommands.push(`BT /F2 6.8 Tf 94 ${stripTop - 50} Td (${this.escapePdfText(WIXFOX_PITCH.en.offer)}) Tj ET`);
+    streamCommands.push(`BT /F2 6.8 Tf 94 ${stripTop - 49} Td (${this.escapePdfText(WIXFOX_PITCH.en.offer)}) Tj ET`);
 
     // Bottom Footer Strip
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`0 0 595.28 22 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F1 7.2 Tf 40 7 Td (Computer Generated GST Tax Invoice - ${this.escapePdfText(agencyName)} | ${this.escapePdfText(agencyTagline || 'Authorized Dealer For Go Gas')} | Helpline: ${this.escapePdfText(agencyPhone)} | Software by ${this.escapePdfText(WIXFOX_BRAND.name)} - ${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
+    const docFooterTitle = isNonGstBill ? 'Computer Generated Bill (Cash Memo)' : 'Computer Generated GST Tax Invoice';
+    streamCommands.push(`BT /F1 7.2 Tf 40 7 Td (${docFooterTitle} - ${this.escapePdfText(agencyName)} | ${this.escapePdfText(agencyTagline || 'Authorized Dealer For Go Gas')} | Helpline: ${this.escapePdfText(agencyPhone)} | Software by ${this.escapePdfText(WIXFOX_BRAND.name)} - ${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
     const contentStream = streamCommands.join('\n');
     const pdfImages: Array<{ name: string; base64: string; width: number; height: number }> = [];
     if (logo) pdfImages.push({ name: 'Im0', ...logo });
@@ -507,7 +519,7 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F2 7.5 Tf 495 ${tableTop + 6} Td (Due Balance) Tj ET`);
 
     let currentY = tableTop - 18;
-    const custInvoices = invoices.filter(i => i.customerId === customer.id);
+    const custInvoices = invoices.filter(i => i.customerId === customer.id && i.status !== 'Cancelled');
     const maxStatementRows = 26;
     const shownInvoices = custInvoices.slice(0, maxStatementRows);
     const stmtRowStep = shownInvoices.length <= 18 ? 20 : Math.max(12, Math.floor(470 / shownInvoices.length));
@@ -540,7 +552,9 @@ class LpgPdfGenerator {
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re f`);
     streamCommands.push(`0.85 0.55 0.10 RG 0.9 w`);
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re S`);
-    streamCommands.push(`q 34 0 0 34 50 ${stripY + 12} cm /Im1 Do Q`);
+    if (wixfoxLogo) {
+      streamCommands.push(`q 34 0 0 34 50 ${stripY + 12} cm /Im1 Do Q`);
+    }
     streamCommands.push(`0.07 0.13 0.25 rg`);
     streamCommands.push(`BT /F2 9 Tf 94 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_PITCH.en.brand)}) Tj ET`);
     streamCommands.push(`0.85 0.45 0.05 rg`);

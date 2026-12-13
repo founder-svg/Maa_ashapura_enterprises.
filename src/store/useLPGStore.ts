@@ -110,11 +110,17 @@ function readSavedBankAccounts(): SavedBankAccount[] {
 }
 
 /** Union two salesman rosters by id; the row with the newest lastUpdatedAt wins per agent. */
-function mergeSalesRoster(local: SalesAgentLocation[], remote: SalesAgentLocation[]): SalesAgentLocation[] {
+function mergeSalesRoster(
+  local: SalesAgentLocation[],
+  remote: SalesAgentLocation[],
+  tombstones?: Set<string>
+): SalesAgentLocation[] {
   const byId = new Map<string, SalesAgentLocation>();
-  (Array.isArray(local) ? local : []).forEach(a => { if (a?.id) byId.set(a.id, a); });
+  (Array.isArray(local) ? local : []).forEach(a => {
+    if (a?.id && !tombstones?.has(a.id)) byId.set(a.id, a);
+  });
   (Array.isArray(remote) ? remote : []).forEach(a => {
-    if (!a?.id) return;
+    if (!a?.id || tombstones?.has(a.id)) return;
     const prev = byId.get(a.id);
     if (!prev || String(a.lastUpdatedAt || '') >= String(prev.lastUpdatedAt || '')) byId.set(a.id, a);
   });
@@ -179,6 +185,28 @@ function recordDeletedTombstone(collection: string, id?: string): void {
     map[collection] = bucket;
     localStorage.setItem(DELETED_TOMBSTONES_KEY, JSON.stringify(map));
   } catch {}
+  // Phase 2: mirror to the server-side deleted_records table so the delete
+  // survives on every device indefinitely (not just the local 120s TTL).
+  // Fire-and-forget: local tombstone + collection push already cover the
+  // immediate window if the server write fails.
+  try { supabaseRestService.recordDeletedRecord(collection, id).catch(() => {}); } catch {}
+}
+
+/** Server tombstones cached 60s per collection (pull runs every 10s). */
+const serverTombstoneCache = new Map<string, { at: number; ids: string[] }>();
+async function fetchMergedTombstones(collection: string): Promise<Set<string>> {
+  const merged = getDeletedTombstones(collection);
+  try {
+    const cached = serverTombstoneCache.get(collection);
+    if (!cached || Date.now() - cached.at > 60000) {
+      const ids = await supabaseRestService.fetchDeletedRecordIds(collection);
+      serverTombstoneCache.set(collection, { at: Date.now(), ids });
+      ids.forEach(id => merged.add(id));
+    } else {
+      cached.ids.forEach(id => merged.add(id));
+    }
+  } catch { /* local tombstones still apply */ }
+  return merged;
 }
 
 function getDeletedTombstones(collection: string): Set<string> {
@@ -232,11 +260,17 @@ function mergeArrayById<T extends { id?: string }>(local: T[], remote: T[], tomb
 const globalSyncCoordinator: {
   hooksCount: number;
   startupPulled: boolean;
+  teardown: (() => void) | null;
+  autoBackupHooksCount: number;
+  autoBackupTimerId: number | null;
   pullFn: (opts?: { silent?: boolean }) => Promise<unknown>;
   pullGpsFn: () => Promise<unknown>;
 } = {
   hooksCount: 0,
   startupPulled: false,
+  teardown: null,
+  autoBackupHooksCount: 0,
+  autoBackupTimerId: null,
   pullFn: async () => undefined,
   pullGpsFn: async () => undefined
 };
@@ -523,71 +557,93 @@ export function useLPGStore() {
 
   // Create new invoice + trigger inventory/ledger updates + auto-archive PDF + sync backend
   const addInvoice = (newInv: Invoice) => {
-    let savedInv = newInv;
+    const nowIso = new Date().toISOString();
+    const currentInvoices = getStored<Invoice[]>(STORAGE_KEYS.INVOICES, invoices);
+    const initialCollision = currentInvoices.some(
+      i => i.status !== 'Cancelled' && i.invoiceNumber === newInv.invoiceNumber
+    );
+    const savedInv: Invoice = {
+      ...newInv,
+      invoiceNumber: initialCollision
+        ? getNextAvailableInvoiceNumber(
+            currentInvoices.filter(i => i.status !== 'Cancelled').map(i => i.invoiceNumber)
+          )
+        : newInv.invoiceNumber,
+      updatedAt: nowIso
+    };
+
     setInvoices(prev => {
-      const collision = prev.some(
-        i => i.status !== 'Cancelled' && i.invoiceNumber === newInv.invoiceNumber
+      if (prev.some(i => i.id === savedInv.id)) return prev;
+      const concurrentCollision = prev.some(
+        i => i.status !== 'Cancelled' && i.invoiceNumber === savedInv.invoiceNumber
       );
-      if (collision) {
-        const uniqueNo = getNextAvailableInvoiceNumber(
-          prev.filter(i => i.status !== 'Cancelled').map(i => i.invoiceNumber)
-        );
-        savedInv = { ...newInv, invoiceNumber: uniqueNo };
-      }
-      const next = [savedInv, ...prev];
+      const finalRec = concurrentCollision
+        ? {
+            ...savedInv,
+            invoiceNumber: getNextAvailableInvoiceNumber(
+              prev.filter(i => i.status !== 'Cancelled').map(i => i.invoiceNumber)
+            )
+          }
+        : savedInv;
+      const next = [finalRec, ...prev];
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
-      apiClient.syncCollection('invoices', next, `Create GST Invoice ${savedInv.invoiceNumber}`).catch(() => {});
+      apiClient.syncCollection('invoices', next, `Create GST Invoice ${finalRec.invoiceNumber}`).catch(() => {});
       return next;
     });
-    newInv = savedInv;
 
-    // 1. Update customer outstanding balance
-    if (newInv.amountDue > 0) {
+    // 1. Update customer outstanding balance (skipped for Draft/Cancelled)
+    const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+    const dueDelta = savedInv.status === 'Cancelled' || savedInv.status === 'Draft' ? 0 : (Number(savedInv.amountDue) || 0);
+    if (dueDelta > 0) {
       setCustomers(prev => {
         const next = prev.map(c =>
-          c.id === newInv.customerId
-            ? { ...c, outstandingBalance: (Number(c.outstandingBalance) || 0) + (Number(newInv.amountDue) || 0) }
+          c.id === savedInv.customerId
+            ? { ...c, outstandingBalance: round2((Number(c.outstandingBalance) || 0) + dueDelta), updatedAt: nowIso }
             : c
         );
         saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
-        apiClient.syncCollection('customers', next, `Update balance for ${newInv.customerName}`).catch(() => {});
+        apiClient.syncCollection('customers', next, `Update balance for ${savedInv.customerName}`).catch(() => {});
         return next;
       });
     }
 
-    // 2. Adjust product inventory & log movements.
-    // Lines are GROUPED by product first: duplicate rows for the same SKU
-    // must deduct their SUM (previously only the first matching line was
-    // deducted). Movements are computed BEFORE the setProducts updater —
-    // React does not guarantee when/if an updater runs before the next
-    // line executes, so building them inside it could lose the ledger.
+    // 2. Adjust product inventory & log movements using fresh stored stock snapshot
     const groupedLines = new Map<string, { quantity: number; empties: number }>();
-    (Array.isArray(newInv.items) ? newInv.items : []).forEach(item => {
-      const g = groupedLines.get(item.productId) || { quantity: 0, empties: 0 };
-      g.quantity += Number(item.quantity) || 0;
-      g.empties += Number(item.emptyCylindersReturned) || 0;
-      groupedLines.set(item.productId, g);
-    });
-    const movementStamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    if (savedInv.status !== 'Cancelled') {
+      (Array.isArray(savedInv.items) ? savedInv.items : []).forEach(item => {
+        const g = groupedLines.get(item.productId) || { quantity: 0, empties: 0 };
+        g.quantity += Number(item.quantity) || 0;
+        g.empties += Number(item.emptyCylindersReturned) || 0;
+        groupedLines.set(item.productId, g);
+      });
+    }
+    const baseProducts = getStored<Product[]>(STORAGE_KEYS.PRODUCTS, products);
+    const movementStamp = nowIso.replace('T', ' ').substring(0, 16);
     const uniqueMovId = () => `mov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const newMovements: InventoryMovement[] = [];
-    products.forEach(prod => {
+    baseProducts.forEach(prod => {
       const g = groupedLines.get(prod.id);
       if (!g || !prod.trackInventory) return;
-      newMovements.push({
-        id: `${uniqueMovId()}-${prod.id}`,
-        date: movementStamp,
-        productId: prod.id,
-        productName: prod.name,
-        type: 'Sales Dispatch',
-        quantity: g.quantity,
-        statusType: 'Filled',
-        fromLocation: 'Karmdhara Main Godown',
-        toLocation: `Customer (${newInv.customerName})`,
-        referenceNo: newInv.invoiceNumber,
-        performedBy: newInv.createdBy,
-        remarks: 'Automated dispatch on invoice generation'
-      });
+      const availFilled = Math.max(0, Number(prod.stockFilled) || 0);
+      const actualDeducted = Math.min(g.quantity, availFilled);
+      if (actualDeducted > 0 || g.quantity > 0) {
+        newMovements.push({
+          id: `${uniqueMovId()}-${prod.id}`,
+          date: movementStamp,
+          productId: prod.id,
+          productName: prod.name,
+          type: 'Sales Dispatch',
+          quantity: actualDeducted,
+          statusType: 'Filled',
+          fromLocation: 'Karmdhara Main Godown',
+          toLocation: `Customer (${savedInv.customerName})`,
+          referenceNo: savedInv.invoiceNumber,
+          performedBy: savedInv.createdBy,
+          remarks: actualDeducted < g.quantity
+            ? `Automated dispatch (ordered ${g.quantity}, stock clamped at ${actualDeducted})`
+            : 'Automated dispatch on invoice generation'
+        });
+      }
       if (g.empties > 0) {
         newMovements.push({
           id: `${uniqueMovId()}-emp-${prod.id}`,
@@ -597,10 +653,10 @@ export function useLPGStore() {
           type: 'Empty Return',
           quantity: g.empties,
           statusType: 'Empty',
-          fromLocation: `Customer (${newInv.customerName})`,
+          fromLocation: `Customer (${savedInv.customerName})`,
           toLocation: 'Karmdhara Main Godown',
-          referenceNo: newInv.invoiceNumber,
-          performedBy: newInv.createdBy,
+          referenceNo: savedInv.invoiceNumber,
+          performedBy: savedInv.createdBy,
           remarks: 'Sound empty cylinders received back'
         });
       }
@@ -613,11 +669,12 @@ export function useLPGStore() {
           return {
             ...prod,
             stockFilled: Math.max(0, (Number(prod.stockFilled) || 0) - g.quantity),
-            stockEmpty: (Number(prod.stockEmpty) || 0) + g.empties
+            stockEmpty: (Number(prod.stockEmpty) || 0) + g.empties,
+            updatedAt: nowIso
           };
         });
         saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
-        apiClient.syncCollection('products', next, `Stock dispatch for ${newInv.invoiceNumber}`).catch(() => {});
+        apiClient.syncCollection('products', next, `Stock dispatch for ${savedInv.invoiceNumber}`).catch(() => {});
         return next;
       });
     }
@@ -626,85 +683,82 @@ export function useLPGStore() {
       setMovements(prev => {
         const next = [...newMovements, ...prev];
         saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
-        apiClient.syncCollection('movements', next, `Cylinder movements for ${newInv.invoiceNumber}`).catch(() => {});
+        apiClient.syncCollection('movements', next, `Cylinder movements for ${savedInv.invoiceNumber}`).catch(() => {});
         return next;
       });
     }
 
     // 3. Record payment receipt if paid
-    if (newInv.amountPaid > 0) {
+    if (savedInv.status !== 'Cancelled' && (Number(savedInv.amountPaid) || 0) > 0) {
       setReceipts(prev => {
         const newRec: PaymentReceipt = {
           id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          // Max-suffix + 1 (floor 82 preserves the legacy REC-0083 start).
-          // Length-based numbering reused numbers after any deletion.
           receiptNumber: nextSequentialCode(prev.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 82),
-          date: newInv.date,
-          customerId: newInv.customerId,
-          customerName: newInv.customerName,
-          amount: newInv.amountPaid,
-          paymentMode: newInv.paymentMode === 'Credit' ? 'Cash' : newInv.paymentMode,
-          referenceNo: newInv.paymentReference || 'Direct Billing',
-          invoiceNumber: newInv.invoiceNumber,
-          receivedBy: newInv.createdBy
+          date: savedInv.date,
+          customerId: savedInv.customerId,
+          customerName: savedInv.customerName,
+          amount: round2(savedInv.amountPaid),
+          paymentMode: savedInv.paymentMode === 'Credit' ? 'Cash' : savedInv.paymentMode,
+          referenceNo: savedInv.paymentReference || 'Direct Billing',
+          invoiceId: savedInv.id,
+          invoiceNumber: savedInv.invoiceNumber,
+          receivedBy: savedInv.createdBy,
+          isAutoBilling: true,
+          updatedAt: nowIso
         };
         const next = [newRec, ...prev];
         saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
-        apiClient.syncCollection('receipts', next, `Receipt for ${newInv.invoiceNumber}`).catch(() => {});
+        apiClient.syncCollection('receipts', next, `Receipt for ${savedInv.invoiceNumber}`).catch(() => {});
         return next;
       });
     }
 
     // 4. Auto-archive <10 KB Invoice Vector PDF into Cloud Drive & GitHub `archive/invoices/`
-    driveService.archiveInvoicePdfRecord(newInv, agency).then(driveRec => {
+    driveService.archiveInvoicePdfRecord(savedInv, agency).then(driveRec => {
       if (driveRec) {
         setDriveFiles(prev => {
           const next = [driveRec, ...prev];
           saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
-          apiClient.syncCollection('drive_files', next, `Drive archive index for ${newInv.invoiceNumber}`).catch(() => {});
+          apiClient.syncCollection('drive_files', next, `Drive archive index for ${savedInv.invoiceNumber}`).catch(() => {});
           return next;
         });
       }
     }).catch(() => {});
 
     // 5. Order confirmation: billing an order CONFIRMS it immediately.
-    // Previously converting a booking to a bill never touched the booking, so
-    // it stayed "New" forever. Link the exact booking when known, otherwise
-    // auto-match the customer's most recent open (New/Assigned) order.
-    markSavedBankUsed(newInv.savedBankAccountId);
+    markSavedBankUsed(savedInv.savedBankAccountId);
     {
+      const baseBookings = getStored<Booking[]>(STORAGE_KEYS.BOOKINGS, bookings);
       const digits = (s?: string) => (s || '').replace(/\D/g, '').slice(-10);
-      const byId = newInv.bookingId ? bookings.find(b => b.id === newInv.bookingId) : undefined;
-      const candidate = byId || bookings.find(b =>
+      const byId = savedInv.bookingId ? baseBookings.find(b => b.id === savedInv.bookingId) : undefined;
+      const candidate = byId || baseBookings.find(b =>
         !b.convertedToInvoiceId &&
         (b.status === 'New' || b.status === 'Assigned') &&
-        (b.customerId === newInv.customerId ||
-          (digits(b.customerPhone) && digits(b.customerPhone) === digits(newInv.customerPhone)))
+        (b.customerId === savedInv.customerId ||
+          (digits(b.customerPhone) && digits(b.customerPhone) === digits(savedInv.customerPhone)))
       );
-      if (candidate && candidate.status !== 'Cancelled' && !candidate.convertedToInvoiceId) {
+      if (candidate && candidate.status !== 'Cancelled' && !candidate.convertedToInvoiceId && savedInv.status !== 'Cancelled') {
         const confirmed: Booking = {
           ...candidate,
           status: candidate.status === 'Delivered' ? 'Delivered' : 'Confirmed',
-          convertedToInvoiceId: newInv.id,
+          convertedToInvoiceId: savedInv.id,
+          updatedAt: nowIso,
           notes: candidate.notes
-            ? `${candidate.notes} | Billed ${newInv.invoiceNumber} — order confirmed`
-            : `Billed ${newInv.invoiceNumber} — order confirmed`
+            ? `${candidate.notes} | Billed ${savedInv.invoiceNumber} — order confirmed`
+            : `Billed ${savedInv.invoiceNumber} — order confirmed`
         };
         setBookings(prev => {
           const next = prev.map(b => (b.id === candidate.id ? confirmed : b));
           saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
-          apiClient.syncCollection('bookings', next, `Order ${candidate.bookingNumber} confirmed by bill ${newInv.invoiceNumber}`).catch(() => {});
+          apiClient.syncCollection('bookings', next, `Order ${candidate.bookingNumber} confirmed by bill ${savedInv.invoiceNumber}`).catch(() => {});
           return next;
         });
         uploadMicroJson('orders', confirmed.id, confirmed).catch(() => {});
       }
     }
 
-    // Phase 1: also persist a minified micro-JSON snapshot to Cloudinary
-    // (maa_ashapura/invoices/<id>) when configured — fail-soft, never blocks billing.
-    uploadMicroJson('invoices', newInv.id, newInv).catch(() => {});
-
-    recordAudit('Billing', 'INVOICE_CREATED', newInv.invoiceNumber, `Billed ₹${(Number(newInv.grandTotal) || 0).toFixed(2)} to ${newInv.customerName}`);
+    uploadMicroJson('invoices', savedInv.id, savedInv).catch(() => {});
+    recordAudit('Billing', 'INVOICE_CREATED', savedInv.invoiceNumber, `Billed ₹${(Number(savedInv.grandTotal) || 0).toFixed(2)} to ${savedInv.customerName}`);
   };
 
   const addPaymentReceipt = (receipt: PaymentReceipt, invoiceId?: string) => {
@@ -833,10 +887,11 @@ export function useLPGStore() {
   };
 
   const updateCustomer = (updated: Customer) => {
+    const stamped = { ...updated, updatedAt: new Date().toISOString() };
     setCustomers(prev => {
-      const next = prev.map(c => c.id === updated.id ? updated : c);
+      const next = prev.map(c => c.id === stamped.id ? stamped : c);
       saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
-      apiClient.syncCollection('customers', next, `Update customer ${updated.name}`).catch(() => {});
+      apiClient.syncCollection('customers', next, `Update customer ${stamped.name}`).catch(() => {});
       return next;
     });
     recordAudit('Customers', 'CUSTOMER_UPDATED', updated.name, `Updated customer profile (${updated.phone})`);
@@ -844,6 +899,7 @@ export function useLPGStore() {
 
   const deleteCustomer = (customerId: string) => {
     const target = customers.find(c => c.id === customerId);
+    recordDeletedTombstone('customers', customerId);
     setCustomers(prev => {
       const next = prev.filter(c => c.id !== customerId);
       saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
@@ -945,16 +1001,18 @@ export function useLPGStore() {
   };
 
   const reconcileInvoiceBalance = (oldInv: Invoice | null, newInv: Invoice | null) => {
-    const oldDue = oldInv ? (Number(oldInv.amountDue) || 0) : 0;
-    const newDue = newInv ? (Number(newInv.amountDue) || 0) : 0;
+    const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+    const oldDue = oldInv && oldInv.status !== 'Draft' ? r2(oldInv.amountDue) : 0;
+    const newDue = newInv && newInv.status !== 'Draft' ? r2(newInv.amountDue) : 0;
     if (!oldDue && !newDue) return;
+    const nowIso = new Date().toISOString();
     setCustomers(prev => {
       const next = prev.map(c => {
         let balance = Number(c.outstandingBalance) || 0;
         let changed = false;
-        if (oldInv && c.id === oldInv.customerId) { balance = Math.max(0, balance - oldDue); changed = true; }
-        if (newInv && c.id === newInv.customerId) { balance = balance + newDue; changed = true; }
-        return changed ? { ...c, outstandingBalance: balance } : c;
+        if (oldInv && oldDue && c.id === oldInv.customerId) { balance = Math.max(0, r2(balance - oldDue)); changed = true; }
+        if (newInv && newDue && c.id === newInv.customerId) { balance = r2(balance + newDue); changed = true; }
+        return changed ? { ...c, outstandingBalance: balance, updatedAt: nowIso } : c;
       });
       saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
       apiClient.syncCollection('customers', next, `Balance reconciliation for ${(oldInv || newInv)?.invoiceNumber}`).catch(() => {});
@@ -963,27 +1021,35 @@ export function useLPGStore() {
   };
 
   // Keep the auto-generated "Direct Billing" receipt in step with edits:
-  // replace it with one for the new paid amount, or remove it when deleted /
-  // fully unpaid. Manual receipts (other reference numbers) are untouched.
+  // replace it with one matching (newInv.amountPaid - manualReceiptsPaid),
+  // leaving manual payment receipts untouched.
   const reconcileInvoiceAutoReceipt = (oldInv: Invoice, newInv: Invoice | null) => {
+    const nowIso = new Date().toISOString();
     setReceipts(prev => {
       const isAutoReceipt = (r: PaymentReceipt) =>
         r.invoiceNumber === oldInv.invoiceNumber &&
-        (r.referenceNo === 'Direct Billing' || (!!oldInv.paymentReference && r.referenceNo === oldInv.paymentReference));
+        (Boolean(r.isAutoBilling) || r.referenceNo === 'Direct Billing' || (!!oldInv.paymentReference && r.referenceNo === oldInv.paymentReference));
+      const manualPaid = prev
+        .filter(r => !isAutoReceipt(r) && (r.invoiceId === oldInv.id || r.invoiceNumber === oldInv.invoiceNumber))
+        .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
       let next = prev.filter(r => !isAutoReceipt(r));
-      const paid = newInv ? (Number(newInv.amountPaid) || 0) : 0;
-      if (newInv && paid > 0) {
+      const totalPaid = newInv ? (Number(newInv.amountPaid) || 0) : 0;
+      const autoTarget = Math.max(0, Math.round((totalPaid - manualPaid) * 100) / 100);
+      if (newInv && autoTarget > 0) {
         const rec: PaymentReceipt = {
           id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           receiptNumber: nextSequentialCode(next.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 82),
           date: newInv.date,
           customerId: newInv.customerId,
           customerName: newInv.customerName,
-          amount: paid,
+          amount: autoTarget,
           paymentMode: newInv.paymentMode === 'Credit' ? 'Cash' : newInv.paymentMode,
           referenceNo: newInv.paymentReference || 'Direct Billing',
+          invoiceId: newInv.id,
           invoiceNumber: newInv.invoiceNumber,
-          receivedBy: newInv.createdBy
+          receivedBy: newInv.createdBy,
+          isAutoBilling: true,
+          updatedAt: nowIso
         };
         next = [rec, ...next];
       }
@@ -994,24 +1060,46 @@ export function useLPGStore() {
   };
 
   const updateInvoice = (updated: Invoice) => {
-    const old = invoices.find(i => i.id === updated.id) || null;
+    const nowIso = new Date().toISOString();
+    const stamped = { ...updated, updatedAt: nowIso };
+    const old = invoices.find(i => i.id === stamped.id) || null;
     setInvoices(prev => {
-      const next = prev.map(i => i.id === updated.id ? updated : i);
+      const next = prev.map(i => i.id === stamped.id ? stamped : i);
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
-      apiClient.syncCollection('invoices', next, `Update invoice ${updated.invoiceNumber}`).catch(() => {});
+      apiClient.syncCollection('invoices', next, `Update invoice ${stamped.invoiceNumber}`).catch(() => {});
       return next;
     });
     if (old) {
-      reconcileInvoiceStockAndMovements(old, updated);
-      reconcileInvoiceBalance(old, updated);
-      reconcileInvoiceAutoReceipt(old, updated);
+      const effectiveOld = old.status === 'Cancelled' ? null : old;
+      const effectiveNew = stamped.status === 'Cancelled' ? null : stamped;
+      if (effectiveOld || effectiveNew) {
+        reconcileInvoiceStockAndMovements(effectiveOld, effectiveNew);
+        reconcileInvoiceBalance(effectiveOld, effectiveNew);
+      }
+      reconcileInvoiceAutoReceipt(old, effectiveNew);
     }
-    recordAudit('Billing', 'INVOICE_UPDATED', updated.invoiceNumber, `Edited invoice total ₹${(Number(updated.grandTotal) || 0).toFixed(2)}`);
+    if (stamped.status === 'Cancelled') {
+      setBookings(prev => {
+        if (!prev.some(b => b.convertedToInvoiceId === stamped.id)) return prev;
+        const next = prev.map(b =>
+          b.convertedToInvoiceId === stamped.id
+            ? { ...b, convertedToInvoiceId: undefined, status: b.status === 'Confirmed' ? 'New' : b.status, updatedAt: nowIso }
+            : b
+        );
+        saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
+        apiClient.syncCollection('bookings', next, `Unlink cancelled invoice ${stamped.invoiceNumber}`).catch(() => {});
+        return next;
+      });
+    }
+    recordAudit('Billing', 'INVOICE_UPDATED', stamped.invoiceNumber, `Edited invoice total ₹${(Number(stamped.grandTotal) || 0).toFixed(2)}`);
   };
 
   const deleteInvoice = (invoiceId: string) => {
+    const nowIso = new Date().toISOString();
     const target = invoices.find(i => i.id === invoiceId) || null;
     recordDeletedTombstone('invoices', invoiceId);
+    // Release the DB number claim so the freed number is reusable everywhere (gapless).
+    if (target?.invoiceNumber) supabaseRestService.releaseInvoiceNumber(target.invoiceNumber).catch(() => {});
     setInvoices(prev => {
       const next = prev.filter(i => i.id !== invoiceId);
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
@@ -1019,10 +1107,23 @@ export function useLPGStore() {
       return next;
     });
     if (target) {
-      reconcileInvoiceStockAndMovements(target, null);
-      reconcileInvoiceBalance(target, null);
+      if (target.status !== 'Cancelled') {
+        reconcileInvoiceStockAndMovements(target, null);
+        reconcileInvoiceBalance(target, null);
+      }
       reconcileInvoiceAutoReceipt(target, null);
     }
+    setBookings(prev => {
+      if (!prev.some(b => b.convertedToInvoiceId === invoiceId)) return prev;
+      const next = prev.map(b =>
+        b.convertedToInvoiceId === invoiceId
+          ? { ...b, convertedToInvoiceId: undefined, status: b.status === 'Confirmed' ? 'New' : b.status, updatedAt: nowIso }
+          : b
+      );
+      saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
+      apiClient.syncCollection('bookings', next, `Unlink deleted invoice ${target?.invoiceNumber || invoiceId}`).catch(() => {});
+      return next;
+    });
     recordAudit('Billing', 'INVOICE_DELETED', target?.invoiceNumber || invoiceId, 'Deleted GST invoice');
   };
 
@@ -1037,10 +1138,11 @@ export function useLPGStore() {
   };
 
   const updateProduct = (updated: Product) => {
+    const stamped = { ...updated, updatedAt: new Date().toISOString() };
     setProducts(prev => {
-      const next = prev.map(p => p.id === updated.id ? updated : p);
+      const next = prev.map(p => p.id === stamped.id ? stamped : p);
       saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
-      apiClient.syncCollection('products', next, `Update product ${updated.name}`).catch(() => {});
+      apiClient.syncCollection('products', next, `Update product ${stamped.name}`).catch(() => {});
       return next;
     });
     recordAudit('Inventory', 'PRODUCT_UPDATED', updated.name, `Updated rate ₹${updated.sellingPrice}`);
@@ -1048,6 +1150,7 @@ export function useLPGStore() {
 
   const deleteProduct = (productId: string) => {
     const target = products.find(p => p.id === productId);
+    recordDeletedTombstone('products', productId);
     setProducts(prev => {
       const next = prev.filter(p => p.id !== productId);
       saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
@@ -1138,6 +1241,7 @@ export function useLPGStore() {
 
   const deleteMovement = (movementId: string) => {
     const target = movements.find(m => m.id === movementId);
+    recordDeletedTombstone('movements', movementId);
     setMovements(prev => {
       const next = prev.filter(m => m.id !== movementId);
       saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
@@ -1191,50 +1295,117 @@ export function useLPGStore() {
     return out;
   };
 
+  const applyPurchaseStockEffects = (
+    oldP: PurchaseBill | null,
+    newP: PurchaseBill | null,
+    actionLabel: string,
+    movOpts?: { reverseSuffix?: string; reverseRemark?: string }
+  ) => {
+    const deltas = new Map<string, { filled: number; empty: number }>();
+    const addSide = (p: PurchaseBill | null, sign: 1 | -1) => {
+      if (!p || p.status === 'Cancelled') return;
+      (Array.isArray(p.items) ? p.items : []).forEach(it => {
+        if (!it.productId) return;
+        const cur = deltas.get(it.productId) || { filled: 0, empty: 0 };
+        cur.filled += sign * Math.abs(Number(it.quantityFilled) || 0);
+        cur.empty += -sign * Math.abs(Number(it.emptyReturnedQty) || 0);
+        deltas.set(it.productId, cur);
+      });
+    };
+    addSide(oldP, -1);
+    addSide(newP, 1);
+
+    if (deltas.size > 0) {
+      const nowIso = new Date().toISOString();
+      setProducts(prev => {
+        const next = prev.map(prod => {
+          const d = deltas.get(prod.id);
+          if (!d) return prod;
+          return {
+            ...prod,
+            stockFilled: Math.max(0, (Number(prod.stockFilled) || 0) + d.filled),
+            stockEmpty: Math.max(0, (Number(prod.stockEmpty) || 0) + d.empty),
+            updatedAt: nowIso
+          };
+        });
+        saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+        apiClient.syncCollection('products', next, `Purchase stock update (${actionLabel})`).catch(() => {});
+        return next;
+      });
+    }
+
+    const revMovs = oldP
+      ? purchaseStockMovements(oldP, -1).map(m => ({
+          ...m,
+          id: `${m.id}${movOpts?.reverseSuffix || '-rev'}`,
+          remarks: `${m.remarks}${movOpts?.reverseRemark || ' (reversal)'}`
+        }))
+      : [];
+    const newMovs = newP ? purchaseStockMovements(newP, 1) : [];
+    const batch = [...newMovs, ...revMovs];
+    if (batch.length > 0) {
+      setMovements(prev => {
+        const next = [...batch, ...prev];
+        saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+        apiClient.syncCollection('movements', next, `Purchase movements (${actionLabel})`).catch(() => {});
+        return next;
+      });
+    }
+  };
+
   const addPurchase = (p: PurchaseBill) => {
+    const nowIso = new Date().toISOString();
+    const currentPurchases = getStored<PurchaseBill[]>(STORAGE_KEYS.PURCHASES, purchases);
+    const activeNums = currentPurchases.filter(x => x.status !== 'Cancelled').map(x => x.purchaseNumber);
+    const savedPurchase: PurchaseBill = {
+      ...p,
+      purchaseNumber: activeNums.includes(p.purchaseNumber)
+        ? getNextAvailableInvoiceNumber(activeNums, { prefix: 'PUR/2026-27/' })
+        : p.purchaseNumber,
+      updatedAt: nowIso
+    };
     setPurchases(prev => {
-      const next = [p, ...prev];
+      if (prev.some(x => x.id === savedPurchase.id)) return prev;
+      const next = [savedPurchase, ...prev];
       saveAndBroadcast(STORAGE_KEYS.PURCHASES, next);
-      apiClient.syncCollection('purchases', next, `Purchase bill ${p.purchaseNumber}`).catch(() => {});
+      apiClient.syncCollection('purchases', next, `Purchase bill ${savedPurchase.purchaseNumber}`).catch(() => {});
       return next;
     });
-    purchaseStockMovements(p, 1).forEach(m => addMovement(m));
-    recordAudit('Purchases', 'PURCHASE_CREATED', p.purchaseNumber, `${p.supplierName} · ₹${(Number(p.grandTotal) || 0).toFixed(2)}`);
+    applyPurchaseStockEffects(null, savedPurchase, savedPurchase.purchaseNumber);
+    recordAudit('Purchases', 'PURCHASE_CREATED', savedPurchase.purchaseNumber, `${savedPurchase.supplierName} · ₹${(Number(savedPurchase.grandTotal) || 0).toFixed(2)}`);
   };
 
   const updatePurchase = (updated: PurchaseBill) => {
     const old = purchases.find(x => x.id === updated.id);
     if (!old) return;
+    const stamped: PurchaseBill = { ...updated, updatedAt: new Date().toISOString() };
     setPurchases(prev => {
-      const next = prev.map(x => (x.id === updated.id ? updated : x));
+      const next = prev.map(x => (x.id === stamped.id ? stamped : x));
       saveAndBroadcast(STORAGE_KEYS.PURCHASES, next);
-      apiClient.syncCollection('purchases', next, `Update purchase ${updated.purchaseNumber}`).catch(() => {});
+      apiClient.syncCollection('purchases', next, `Update purchase ${stamped.purchaseNumber}`).catch(() => {});
       return next;
     });
-    // Reverse old effects, apply new effects (handles qty edits + Cancelled).
-    // Skip the reversal pair entirely when quantities/status are unchanged
-    // (e.g. a notes-only edit) so the ledger doesn't fill with no-op rows.
     const qtySignature = (p: PurchaseBill) => (Array.isArray(p.items) ? p.items : [])
       .map(it => `${it.productId}:${Number(it.quantityFilled) || 0}/${Number(it.emptyReturnedQty) || 0}`)
       .sort().join('|');
-    if (qtySignature(old) !== qtySignature(updated) || old.status !== updated.status) {
-      purchaseStockMovements(old, -1).forEach(m => addMovement({ ...m, id: `${m.id}-rev`, remarks: `${m.remarks} (reversal)` }));
-      purchaseStockMovements(updated, 1).forEach(m => addMovement(m));
+    if (qtySignature(old) !== qtySignature(stamped) || old.status !== stamped.status) {
+      applyPurchaseStockEffects(old, stamped, stamped.purchaseNumber);
     }
-    recordAudit('Purchases', 'PURCHASE_UPDATED', updated.purchaseNumber, `${updated.supplierName} · ₹${(Number(updated.grandTotal) || 0).toFixed(2)}`);
+    recordAudit('Purchases', 'PURCHASE_UPDATED', stamped.purchaseNumber, `${stamped.supplierName} · ₹${(Number(stamped.grandTotal) || 0).toFixed(2)}`);
   };
 
   const deletePurchase = (purchaseId: string) => {
     const target = purchases.find(x => x.id === purchaseId);
     if (!target) return;
     recordDeletedTombstone('purchases', purchaseId);
+    if (target.purchaseNumber) supabaseRestService.releaseInvoiceNumber(target.purchaseNumber).catch(() => {});
     setPurchases(prev => {
       const next = prev.filter(x => x.id !== purchaseId);
       saveAndBroadcast(STORAGE_KEYS.PURCHASES, next);
       apiClient.syncCollection('purchases', next, `Delete purchase ${target.purchaseNumber}`).catch(() => {});
       return next;
     });
-    purchaseStockMovements(target, -1).forEach(m => addMovement({ ...m, id: `${m.id}-del`, remarks: `${m.remarks} (reversal on delete)` }));
+    applyPurchaseStockEffects(target, null, target.purchaseNumber, { reverseSuffix: '-del', reverseRemark: ' (reversal on delete)' });
     recordAudit('Purchases', 'PURCHASE_DELETED', target.purchaseNumber, 'Removed purchase bill (stock reversed)');
   };
 
@@ -1246,27 +1417,22 @@ export function useLPGStore() {
   // Auto-receipts created at billing time ("Direct Billing") never went
   // through addPaymentReceipt(), so their paid amount was never deducted
   // from the customer balance; reversing that would corrupt the balance.
-  const isAutoBillingReceipt = (r: PaymentReceipt) => r.referenceNo === 'Direct Billing';
+  const isAutoBillingReceipt = (r: PaymentReceipt) =>
+    Boolean(r.isAutoBilling) || r.referenceNo === 'Direct Billing';
 
   const reconcileReceiptCustomerBalance = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
-    const wasAuto = Boolean(oldRec && isAutoBillingReceipt(oldRec));
-    const nowAuto = Boolean(newRec && isAutoBillingReceipt(newRec));
-    if (wasAuto && !newRec) return;
+    const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+    const nowIso = new Date().toISOString();
+    const oldAmt = oldRec ? r2(oldRec.amount) : 0;
+    const newAmt = newRec ? r2(newRec.amount) : 0;
+    if (!oldAmt && !newAmt) return;
     setCustomers(prev => {
       const next = prev.map(c => {
         let balance = Number(c.outstandingBalance) || 0;
         let changed = false;
-        if (wasAuto && newRec && !nowAuto) {
-          const delta = (Number(newRec.amount) || 0) - (Number(oldRec?.amount) || 0);
-          if (delta !== 0 && c.id === newRec.customerId) {
-            balance = Math.max(0, balance - delta);
-            changed = true;
-          }
-        } else {
-          if (oldRec && !wasAuto && c.id === oldRec.customerId) { balance = balance + (Number(oldRec.amount) || 0); changed = true; }
-          if (newRec && !nowAuto && c.id === newRec.customerId) { balance = Math.max(0, balance - (Number(newRec.amount) || 0)); changed = true; }
-        }
-        return changed ? { ...c, outstandingBalance: balance } : c;
+        if (oldRec && oldAmt && c.id === oldRec.customerId) { balance = r2(balance + oldAmt); changed = true; }
+        if (newRec && newAmt && c.id === newRec.customerId) { balance = Math.max(0, r2(balance - newAmt)); changed = true; }
+        return changed ? { ...c, outstandingBalance: balance, updatedAt: nowIso } : c;
       });
       saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
       apiClient.syncCollection('customers', next, `Receipt balance reconciliation ${(oldRec || newRec)?.receiptNumber}`).catch(() => {});
@@ -1275,22 +1441,19 @@ export function useLPGStore() {
   };
 
   const reconcileReceiptLinkedInvoice = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
+    const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
     const matchId = newRec?.invoiceId || oldRec?.invoiceId;
     const matchNumber = newRec?.invoiceNumber || oldRec?.invoiceNumber;
     if (!matchId && !matchNumber) return;
-    const wasAuto = Boolean(oldRec && isAutoBillingReceipt(oldRec));
-    const nowAuto = Boolean(newRec && isAutoBillingReceipt(newRec));
-    if (wasAuto && !newRec) return;
-    const delta = (wasAuto && newRec && !nowAuto)
-      ? (Number(newRec.amount) || 0) - (Number(oldRec?.amount) || 0)
-      : ((newRec && !nowAuto ? (Number(newRec.amount) || 0) : 0) - (oldRec && !wasAuto ? (Number(oldRec.amount) || 0) : 0));
+    const delta = r2((newRec ? (Number(newRec.amount) || 0) : 0) - (oldRec ? (Number(oldRec.amount) || 0) : 0));
     if (!delta) return;
+    const nowIso = new Date().toISOString();
     setInvoices(prev => {
       const next = prev.map(inv => {
         const matches = matchId ? inv.id === matchId : inv.invoiceNumber === matchNumber;
         if (!matches) return inv;
-        const newPaid = Math.max(0, (Number(inv.amountPaid) || 0) + delta);
-        const newDue = Math.max(0, (Number(inv.grandTotal) || 0) - newPaid);
+        const newPaid = Math.max(0, r2((Number(inv.amountPaid) || 0) + delta));
+        const newDue = Math.max(0, r2((Number(inv.grandTotal) || 0) - newPaid));
         const newStatus: Invoice['status'] = inv.status === 'Cancelled' || inv.status === 'Draft'
           ? inv.status
           : newPaid <= 0 ? 'Unpaid' : newDue <= 0 ? 'Paid' : 'Partially Paid';
@@ -1301,7 +1464,8 @@ export function useLPGStore() {
           amountDue: newDue,
           status: newStatus,
           paymentStatus,
-          paymentDate: newPaid > 0 ? (newRec?.date || inv.paymentDate || inv.date) : undefined
+          paymentDate: newPaid > 0 ? (newRec?.date || inv.paymentDate || inv.date) : undefined,
+          updatedAt: nowIso
         };
       });
       saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
@@ -1369,18 +1533,20 @@ export function useLPGStore() {
 
   const updatePaymentReceipt = (updated: PaymentReceipt) => {
     const old = receipts.find(r => r.id === updated.id) || null;
+    const stamped = { ...updated, updatedAt: new Date().toISOString() };
     setReceipts(prev => {
-      const next = prev.map(r => r.id === updated.id ? updated : r);
+      const next = prev.map(r => r.id === stamped.id ? stamped : r);
       saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
-      apiClient.syncCollection('receipts', next, `Update receipt ${updated.receiptNumber}`).catch(() => {});
+      apiClient.syncCollection('receipts', next, `Update receipt ${stamped.receiptNumber}`).catch(() => {});
       return next;
     });
-    if (old) reconcileReceipt(old, updated);
-    recordAudit('Payments', 'RECEIPT_UPDATED', updated.receiptNumber, `Updated receipt ₹${updated.amount} (${updated.paymentMode})`);
+    if (old) reconcileReceipt(old, stamped);
+    recordAudit('Payments', 'RECEIPT_UPDATED', stamped.receiptNumber, `Updated receipt ₹${stamped.amount} (${stamped.paymentMode})`);
   };
 
   const deletePaymentReceipt = (receiptId: string) => {
     const target = receipts.find(r => r.id === receiptId) || null;
+    recordDeletedTombstone('receipts', receiptId);
     setReceipts(prev => {
       const next = prev.filter(r => r.id !== receiptId);
       saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
@@ -1449,6 +1615,69 @@ export function useLPGStore() {
     }
   };
 
+  /** Atomically updates product metadata AND applies manual physical stock deltas in one state update. */
+  const updateProductWithStock = (
+    updated: Product,
+    deltaFilled: number,
+    deltaEmpty: number,
+    deltaDamaged: number,
+    remarks: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const baseProducts = getStored<Product[]>(STORAGE_KEYS.PRODUCTS, products);
+    const existing = baseProducts.find(p => p.id === updated.id);
+    const actualFilled = existing ? Math.max(0, existing.stockFilled + deltaFilled) - existing.stockFilled : deltaFilled;
+    const actualEmpty = existing ? Math.max(0, existing.stockEmpty + deltaEmpty) - existing.stockEmpty : deltaEmpty;
+    const actualDamaged = existing ? Math.max(0, existing.stockDamaged + deltaDamaged) - existing.stockDamaged : deltaDamaged;
+
+    setProducts(prev => {
+      const next = prev.map(p => {
+        if (p.id !== updated.id) return p;
+        return {
+          ...updated,
+          stockFilled: Math.max(0, p.stockFilled + deltaFilled),
+          stockEmpty: Math.max(0, p.stockEmpty + deltaEmpty),
+          stockDamaged: Math.max(0, p.stockDamaged + deltaDamaged),
+          updatedAt: nowIso
+        };
+      });
+      saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+      apiClient.syncCollection('products', next, `Update product & stock ${updated.name}`).catch(() => {});
+      return next;
+    });
+
+    const bucketDeltas: Array<{ delta: number; statusType: InventoryMovement['statusType'] }> = [
+      { delta: actualFilled, statusType: 'Filled' as const },
+      { delta: actualEmpty, statusType: 'Empty' as const },
+      { delta: actualDamaged, statusType: 'Damaged' as const }
+    ].filter(b => b.delta !== 0);
+
+    if (bucketDeltas.length > 0) {
+      const stamp = nowIso.replace('T', ' ').substring(0, 16);
+      const newMovements: InventoryMovement[] = bucketDeltas.map((b, idx) => ({
+        id: `mov-${Date.now()}-${idx}-${b.statusType}`,
+        date: stamp,
+        productId: updated.id,
+        productName: updated.name,
+        type: 'Adjustment',
+        quantity: Math.abs(b.delta),
+        stockDelta: b.delta,
+        statusType: b.statusType,
+        fromLocation: 'Godown Stock',
+        toLocation: 'Godown Stock',
+        performedBy: 'Godown Manager',
+        remarks: remarks || 'Stock physical audit & verification'
+      }));
+      setMovements(prev => {
+        const next = [...newMovements, ...prev];
+        saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+        apiClient.syncCollection('movements', next, `Stock audit movement for ${updated.name}`).catch(() => {});
+        return next;
+      });
+    }
+    recordAudit('Inventory', 'PRODUCT_UPDATED', updated.name, `Updated rate ₹${updated.sellingPrice}${bucketDeltas.length ? ` · ${remarks || 'stock adjusted'}` : ''}`);
+  };
+
   const addBooking = (b: Booking) => {
     let bookingToStore = b;
     if (
@@ -1514,22 +1743,35 @@ export function useLPGStore() {
   };
 
   const updateBooking = (updated: Booking) => {
+    const stamped = { ...updated, updatedAt: new Date().toISOString() };
     setBookings(prev => {
-      const next = prev.map(b => b.id === updated.id ? updated : b);
+      const next = prev.map(b => b.id === stamped.id ? stamped : b);
       saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
-      apiClient.syncCollection('bookings', next, `Update booking ${updated.bookingNumber}`).catch(() => {});
+      apiClient.syncCollection('bookings', next, `Update booking ${stamped.bookingNumber}`).catch(() => {});
       return next;
     });
-    recordAudit('Bookings', 'BOOKING_UPDATED', updated.bookingNumber, `Updated booking (${updated.customerName})`);
+    recordAudit('Bookings', 'BOOKING_UPDATED', stamped.bookingNumber, `Updated booking (${stamped.customerName})`);
   };
 
   const deleteBooking = (bookingId: string) => {
+    const nowIso = new Date().toISOString();
     const target = bookings.find(b => b.id === bookingId);
     recordDeletedTombstone('bookings', bookingId);
     setBookings(prev => {
       const next = prev.filter(b => b.id !== bookingId);
       saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
       apiClient.syncCollection('bookings', next, `Delete booking ${target?.bookingNumber || bookingId}`).catch(() => {});
+      return next;
+    });
+    setSalesVisits(prev => {
+      if (!prev.some(v => v.convertedBookingId === bookingId)) return prev;
+      const next = prev.map(v =>
+        v.convertedBookingId === bookingId
+          ? { ...v, convertedBookingId: undefined, updatedAt: nowIso }
+          : v
+      );
+      saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
+      apiClient.syncCollection('sales_visits', next, `Unlink deleted booking ${target?.bookingNumber || bookingId}`).catch(() => {});
       return next;
     });
     recordAudit('Bookings', 'BOOKING_DELETED', target?.bookingNumber || bookingId, 'Deleted booking');
@@ -1557,6 +1799,7 @@ export function useLPGStore() {
 
   const deleteDelivery = (deliveryId: string) => {
     const target = deliveries.find(d => d.id === deliveryId);
+    recordDeletedTombstone('deliveries', deliveryId);
     setDeliveries(prev => {
       const next = prev.filter(d => d.id !== deliveryId);
       saveAndBroadcast(STORAGE_KEYS.DELIVERIES, next);
@@ -1657,17 +1900,19 @@ export function useLPGStore() {
   };
 
   const updateExpense = (updated: Expense) => {
+    const stamped = { ...updated, updatedAt: new Date().toISOString() };
     setExpenses(prev => {
-      const next = prev.map(e => e.id === updated.id ? updated : e);
+      const next = prev.map(e => e.id === stamped.id ? stamped : e);
       saveAndBroadcast(STORAGE_KEYS.EXPENSES, next);
-      apiClient.syncCollection('expenses', next, `Update expense ${updated.voucherNo}`).catch(() => {});
+      apiClient.syncCollection('expenses', next, `Update expense ${stamped.voucherNo}`).catch(() => {});
       return next;
     });
-    recordAudit('Expenses', 'EXPENSE_UPDATED', updated.voucherNo, `Updated expense ₹${updated.amount}`);
+    recordAudit('Expenses', 'EXPENSE_UPDATED', stamped.voucherNo, `Updated expense ₹${stamped.amount}`);
   };
 
   const deleteExpense = (expenseId: string) => {
     const target = expenses.find(e => e.id === expenseId);
+    recordDeletedTombstone('expenses', expenseId);
     setExpenses(prev => {
       const next = prev.filter(e => e.id !== expenseId);
       saveAndBroadcast(STORAGE_KEYS.EXPENSES, next);
@@ -1731,6 +1976,7 @@ export function useLPGStore() {
 
   const deleteSalesAgent = (agentId: string) => {
     const target = salesTeam.find(a => a.id === agentId);
+    recordDeletedTombstone('sales_team', agentId);
     setSalesTeam(prev => {
       const next = prev.filter(a => a.id !== agentId);
       saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
@@ -1774,17 +2020,19 @@ export function useLPGStore() {
   };
 
   const updateSalesVisit = (updated: SalesVisitOrder) => {
+    const stamped = { ...updated, updatedAt: new Date().toISOString() };
     setSalesVisits(prev => {
-      const next = prev.map(v => v.id === updated.id ? updated : v);
+      const next = prev.map(v => v.id === stamped.id ? stamped : v);
       saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
-      apiClient.syncCollection('sales_visits', next, `Update field visit ${updated.visitNumber}`).catch(() => {});
+      apiClient.syncCollection('sales_visits', next, `Update field visit ${stamped.visitNumber}`).catch(() => {});
       return next;
     });
-    recordAudit('Sales Tracking', 'FIELD_VISIT_UPDATED', updated.visitNumber, `Updated order/location for ${updated.hotelName}`);
+    recordAudit('Sales Tracking', 'FIELD_VISIT_UPDATED', stamped.visitNumber, `Updated order/location for ${stamped.hotelName}`);
   };
 
   const deleteSalesVisit = (visitId: string) => {
     const target = salesVisits.find(v => v.id === visitId);
+    recordDeletedTombstone('sales_visits', visitId);
     setSalesVisits(prev => {
       const next = prev.filter(v => v.id !== visitId);
       saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
@@ -1848,6 +2096,7 @@ export function useLPGStore() {
       let next: DriveFileRecord[];
       if (!target) return prev;
       if (permanent || target.is_deleted || target.drive_id === 'recycle_bin') {
+        recordDeletedTombstone('drive_files', fileId);
         next = prev.filter(f => f.id !== fileId);
       } else {
         next = prev.map(f =>
@@ -1895,6 +2144,7 @@ export function useLPGStore() {
 
   const emptyRecycleBin = () => {
     setDriveFiles(prev => {
+      prev.filter(f => f.is_deleted || f.drive_id === 'recycle_bin').forEach(f => recordDeletedTombstone('drive_files', f.id));
       const next = prev.filter(f => !f.is_deleted && f.drive_id !== 'recycle_bin');
       saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, next);
       apiClient.syncCollection('drive_files', next, 'Empty Recycle Bin').catch(() => {});
@@ -1981,7 +2231,7 @@ export function useLPGStore() {
         // stale remote payload can never erase locally-created bills/entries
         // that have not been pushed yet (or were pushed to a lagging replica).
         if (!isObjectCollection && Array.isArray(res.data)) {
-          const merged = mergeArrayById(localNow, res.data, getDeletedTombstones(col));
+          const merged = mergeArrayById(localNow, res.data, await fetchMergedTombstones(col));
           setter(merged);
           saveAndBroadcast(lsKey, merged);
           updatedCount++;
@@ -2024,16 +2274,18 @@ export function useLPGStore() {
       let visitCount = 0;
       const teamRes = await apiClient.pullCollection<SalesAgentLocation[]>('sales_team');
       if (Array.isArray(teamRes.data) && teamRes.data.length > 0) {
-        const merged = mergeSalesRoster(readSalesRoster(), teamRes.data);
+        const merged = mergeSalesRoster(readSalesRoster(), teamRes.data, getDeletedTombstones('sales_team'));
         setSalesTeam(merged);
         saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, merged);
         teamCount = merged.length;
       }
       const visitsRes = await apiClient.pullCollection<SalesVisitOrder[]>('sales_visits');
       if (Array.isArray(visitsRes.data) && visitsRes.data.length > 0) {
-        setSalesVisits(visitsRes.data);
-        saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, visitsRes.data);
-        visitCount = visitsRes.data.length;
+        const localVisits = getStored<SalesVisitOrder[]>(STORAGE_KEYS.SALES_VISITS, []);
+        const mergedVisits = mergeArrayById(localVisits, visitsRes.data, getDeletedTombstones('sales_visits'));
+        setSalesVisits(mergedVisits);
+        saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, mergedVisits);
+        visitCount = mergedVisits.length;
       }
       return { ok: teamCount > 0 || visitCount > 0, team: teamCount, visits: visitCount };
     } catch {
@@ -2048,57 +2300,62 @@ export function useLPGStore() {
   globalSyncCoordinator.pullGpsFn = () => pullGpsRef.current();
 
   // Singleton cross-device Realtime + background sync hub: shared across all
-  // mounted views so switching roles/tabs never destroys the Supabase channel.
+  // mounted views so switching roles/tabs never destroys the Supabase channel
+  // as long as at least one hook subscriber stays mounted.
   useEffect(() => {
     globalSyncCoordinator.hooksCount += 1;
-    if (globalSyncCoordinator.hooksCount > 1) {
-      return () => {
-        globalSyncCoordinator.hooksCount = Math.max(0, globalSyncCoordinator.hooksCount - 1);
+
+    if (!globalSyncCoordinator.teardown) {
+      const hasRemoteBackend = () => getSupabaseConfig().configured || githubDbService.isWriteEnabled();
+      const pollTick = () => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        if (!getSupabaseConfig().configured) return; // 10s cadence only for Supabase
+        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+      };
+      const resumeTick = () => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        if (!hasRemoteBackend()) return;
+        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+      };
+      const onVisibility = () => { if (document.visibilityState === 'visible') resumeTick(); };
+      const onBackendChanged = () => { resumeTick(); };
+      const intervalId = window.setInterval(pollTick, 10000);
+      window.addEventListener('focus', resumeTick);
+      window.addEventListener('online', resumeTick);
+      window.addEventListener('mae-backend-config-updated', onBackendChanged);
+      document.addEventListener('visibilitychange', onVisibility);
+
+      // Immediate startup hydration from cloud (once per browser session launch)
+      if (!globalSyncCoordinator.startupPulled && hasRemoteBackend()) {
+        globalSyncCoordinator.startupPulled = true;
+        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+      }
+
+      const unsubscribeRealtime = supabaseRestService.subscribeToSalesGps((payload: any) => {
+        const table = payload?.table || payload?.new?.collection_name || '';
+        if (table === 'sales_team' || table === 'sales_pings' || table === 'sales_visits') {
+          void globalSyncCoordinator.pullGpsFn().catch(() => {});
+        } else {
+          void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+        }
+      });
+
+      globalSyncCoordinator.teardown = () => {
+        window.clearInterval(intervalId);
+        unsubscribeRealtime();
+        window.removeEventListener('focus', resumeTick);
+        window.removeEventListener('online', resumeTick);
+        window.removeEventListener('mae-backend-config-updated', onBackendChanged);
+        document.removeEventListener('visibilitychange', onVisibility);
       };
     }
 
-    const hasRemoteBackend = () => getSupabaseConfig().configured || githubDbService.isWriteEnabled();
-    const pollTick = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      if (!getSupabaseConfig().configured) return; // 10s cadence only for Supabase
-      void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
-    };
-    const resumeTick = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      if (!hasRemoteBackend()) return;
-      void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
-    };
-    const onVisibility = () => { if (document.visibilityState === 'visible') resumeTick(); };
-    const onBackendChanged = () => { resumeTick(); };
-    const intervalId = window.setInterval(pollTick, 10000);
-    window.addEventListener('focus', resumeTick);
-    window.addEventListener('online', resumeTick);
-    window.addEventListener('mae-backend-config-updated', onBackendChanged);
-    document.addEventListener('visibilitychange', onVisibility);
-
-    // Immediate startup hydration from cloud (once per browser session launch)
-    if (!globalSyncCoordinator.startupPulled && hasRemoteBackend()) {
-      globalSyncCoordinator.startupPulled = true;
-      void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
-    }
-
-    const unsubscribeRealtime = supabaseRestService.subscribeToSalesGps((payload: any) => {
-      const table = payload?.table || payload?.new?.collection_name || '';
-      if (table === 'sales_team' || table === 'sales_pings' || table === 'sales_visits') {
-        void globalSyncCoordinator.pullGpsFn().catch(() => {});
-      } else {
-        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
-      }
-    });
-
     return () => {
       globalSyncCoordinator.hooksCount = Math.max(0, globalSyncCoordinator.hooksCount - 1);
-      window.clearInterval(intervalId);
-      unsubscribeRealtime();
-      window.removeEventListener('focus', resumeTick);
-      window.removeEventListener('online', resumeTick);
-      window.removeEventListener('mae-backend-config-updated', onBackendChanged);
-      document.removeEventListener('visibilitychange', onVisibility);
+      if (globalSyncCoordinator.hooksCount === 0 && globalSyncCoordinator.teardown) {
+        globalSyncCoordinator.teardown();
+        globalSyncCoordinator.teardown = null;
+      }
     };
   }, []);
 
@@ -2184,26 +2441,35 @@ export function useLPGStore() {
   };
   autoBackupRef.current = runAutoBackupNow;
 
-  // Auto-backup scheduler (Data Manager setting `mae_auto_backup_config`):
-  // checked every minute while the app is open; runs when due.
+  // Singleton Auto-backup scheduler (Data Manager setting `mae_auto_backup_config`):
+  // checked every minute while at least one view is mounted; runs when due.
   useEffect(() => {
-    const check = () => {
-      try {
-        const raw = localStorage.getItem('mae_auto_backup_config');
-        if (!raw) return;
-        const cfg = JSON.parse(raw) as { enabled?: boolean; hours?: number };
-        if (!cfg.enabled) return;
-        const hours = Number(cfg.hours) || 24;
-        const lastRaw = localStorage.getItem('mae_auto_backup_last');
-        const last = lastRaw ? Date.parse(lastRaw) : 0;
-        if (Date.now() - last >= hours * 3600 * 1000) {
-          void autoBackupRef.current().catch(() => {});
-        }
-      } catch {}
+    globalSyncCoordinator.autoBackupHooksCount += 1;
+    if (globalSyncCoordinator.autoBackupTimerId === null) {
+      const check = () => {
+        try {
+          const raw = localStorage.getItem('mae_auto_backup_config');
+          if (!raw) return;
+          const cfg = JSON.parse(raw) as { enabled?: boolean; hours?: number };
+          if (!cfg.enabled) return;
+          const hours = Number(cfg.hours) || 24;
+          const lastRaw = localStorage.getItem('mae_auto_backup_last');
+          const last = lastRaw ? Date.parse(lastRaw) : 0;
+          if (Date.now() - last >= hours * 3600 * 1000) {
+            void autoBackupRef.current().catch(() => {});
+          }
+        } catch {}
+      };
+      check();
+      globalSyncCoordinator.autoBackupTimerId = window.setInterval(check, 60000);
+    }
+    return () => {
+      globalSyncCoordinator.autoBackupHooksCount = Math.max(0, globalSyncCoordinator.autoBackupHooksCount - 1);
+      if (globalSyncCoordinator.autoBackupHooksCount === 0 && globalSyncCoordinator.autoBackupTimerId !== null) {
+        window.clearInterval(globalSyncCoordinator.autoBackupTimerId);
+        globalSyncCoordinator.autoBackupTimerId = null;
+      }
     };
-    check();
-    const id = window.setInterval(check, 60000);
-    return () => window.clearInterval(id);
   }, []);
 
   // Restore full system from Disaster Recovery Vault JSON.
@@ -2367,6 +2633,7 @@ export function useLPGStore() {
     products,
     addProduct,
     updateProduct,
+    updateProductWithStock,
     deleteProduct,
     adjustStock,
     invoices,

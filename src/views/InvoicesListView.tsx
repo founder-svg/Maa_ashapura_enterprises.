@@ -1,6 +1,6 @@
 import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
-import { 
+import {
   FileSpreadsheet, 
   Search, 
   Filter, 
@@ -22,6 +22,7 @@ import { Invoice, InvoiceItem, InvoiceStatus } from '../types';
 import { formatINR, calculateLineGST, numberToWordsINR } from '../utils/gstCalculator';
 import { generateTallyCSV, generateTallyXML, downloadTallyExcel, downloadFile } from '../utils/tallyExporter';
 import { lpgPdfGenerator } from '../utils/lpgPdfGenerator';
+import { showToast, confirmDialog } from '../utils/toast';
 
 interface InvoicesListViewProps {
   onSelectInvoice: (inv: Invoice) => void;
@@ -74,7 +75,9 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
 
   const handleEditItemChange = (index: number, field: 'quantity' | 'rate' | 'discount' | 'gstRate', value: number) => {
     if (!editingInvoice) return;
-    const next = editItems.map((it, idx) => (idx === index ? { ...it, [field]: Math.max(0, value) } : it));
+    const safeVal = Number.isFinite(value) ? value : 0;
+    const clamped = field === 'gstRate' ? Math.min(100, Math.max(0, safeVal)) : Math.max(0, safeVal);
+    const next = editItems.map((it, idx) => (idx === index ? { ...it, [field]: clamped } : it));
     setEditItems(recalculateItems(next, editingInvoice.isInterState));
   };
 
@@ -97,15 +100,16 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
     e.preventDefault();
     if (!editingInvoice || editItems.length === 0) return;
     if (editItems.some(it => (Number(it.quantity) || 0) <= 0)) {
-      window.alert('Each invoice line item must have Quantity greater than 0.');
+      showToast('Each invoice line item must have Quantity greater than 0.');
       return;
     }
     if (editTotals.grandTotal <= 0) {
-      window.alert('Invoice Grand Total must be greater than ₹0.');
+      showToast('Invoice Grand Total must be greater than ₹0.');
       return;
     }
     updateInvoice({
       ...editingInvoice,
+      type: editingInvoice.type === 'Cash Memo' && editTotals.totalGst > 0 ? 'GST Tax Invoice' : editingInvoice.type,
       date: editDate,
       dueDate: editDueDate,
       items: editItems,
@@ -132,8 +136,8 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
     window.setTimeout(() => setSaveToast(''), 4000);
   };
 
-  const handleDeleteInvoice = (inv: Invoice) => {
-    if (window.confirm(`Delete GST Invoice ${inv.invoiceNumber} (${inv.customerName} - ${formatINR(inv.grandTotal)})?`)) {
+  const handleDeleteInvoice = async (inv: Invoice) => {
+    if (await confirmDialog(`Delete GST Invoice ${inv.invoiceNumber} (${inv.customerName} - ${formatINR(inv.grandTotal)})?`)) {
       deleteInvoice(inv.id);
     }
   };
@@ -157,7 +161,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   /* ---------- Tally Accounting Module (Dashboard-style strip on this page) ---------- */
   const tallyGuard = () => {
     if (filteredInvoices.length === 0) {
-      window.alert('No invoices match the current search/filter. Clear the filter or choose "All" to export Tally files.');
+      showToast('No invoices match the current search/filter. Clear the filter or choose "All" to export Tally files.');
       return false;
     }
     return true;

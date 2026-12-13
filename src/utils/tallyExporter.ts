@@ -119,10 +119,12 @@ export function generateTallyXML(
       )
       .join('');
 
+    const isCreditNote = inv.type === 'Credit Note';
+    const vchType = isCreditNote ? 'Credit Note' : 'Sales';
     return `
-      <VOUCHER VCHTYPE="Sales" ACTION="Create" OBJVIEW="Invoice Voucher View">
+      <VOUCHER VCHTYPE="${vchType}" ACTION="Create" OBJVIEW="Invoice Voucher View">
         <DATE>${tallyDate}</DATE>
-        <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+        <VOUCHERTYPENAME>${vchType}</VOUCHERTYPENAME>
         <VOUCHERNUMBER>${esc(inv.invoiceNumber, txt(inv.id))}</VOUCHERNUMBER>
         <REFERENCE>${esc(inv.invoiceNumber, txt(inv.id))}</REFERENCE>
         <PARTYLEDGERNAME>${esc(primaryPartyLedger)}</PARTYLEDGERNAME>
@@ -517,7 +519,7 @@ export function generateTallyExcel(
       if (typeof row[c] === 'number') {
         cell.t = 'n';
         cell.v = row[c];
-        if (moneyCols.includes(c) || c === 8 || c === 9) cell.z = EXCEL_NUM_FMT;
+        if (moneyCols.includes(c) || c === 9) cell.z = EXCEL_NUM_FMT;
       } else {
         cell.t = 's';
         cell.v = String(row[c]);

@@ -15,7 +15,10 @@ const amt = (value: unknown): string => {
 export function getBillDownloadUrl(invoice: Invoice): string {
   if (typeof window === 'undefined') return '';
 
-  let baseUrl = window.location.origin + window.location.pathname;
+  const cleanPath = window.location.pathname.endsWith('/index.html')
+    ? window.location.pathname.slice(0, -10)
+    : window.location.pathname;
+  let baseUrl = window.location.origin + (cleanPath || '/');
   if (!baseUrl.endsWith('/')) {
     baseUrl += '/';
   }
@@ -77,7 +80,8 @@ export function formatWhatsAppInvoicePdfMessage(
   fileName: string = 'Invoice.pdf'
 ): string {
   const downloadUrl = getBillDownloadUrl(invoice);
-  return `📄 *GST TAX INVOICE & OFFICIAL BILL: ${invoice.invoiceNumber}*
+  const billHeading = invoice.type === 'Cash Memo' ? 'OFFICIAL BILL (CASH MEMO)' : 'GST TAX INVOICE & OFFICIAL BILL';
+  return `📄 *${billHeading}: ${invoice.invoiceNumber}*
 🏢 *${agencyName.toUpperCase()}*
 _Authorized Dealer For Go Gas_
 ━━━━━━━━━━━━━━━━━━━━

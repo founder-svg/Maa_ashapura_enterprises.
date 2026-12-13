@@ -1,7 +1,7 @@
 import { nextSequentialCode } from '../utils/numbering';
 import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
-import { 
+import {
   CreditCard, 
   Plus, 
   Search, 
@@ -20,6 +20,7 @@ import {
 import { useLPGStore } from '../store/useLPGStore';
 import { PaymentReceipt } from '../types';
 import { formatINR } from '../utils/gstCalculator';
+import { showToast, confirmDialog } from '../utils/toast';
 
 export const PaymentsView: React.FC = () => {
   const { receipts, invoices, customers, products, addPaymentReceipt, updatePaymentReceipt, deletePaymentReceipt } = useLPGStore();
@@ -71,26 +72,34 @@ export const PaymentsView: React.FC = () => {
 
   const handleSaveEditReceipt = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingReceipt || editAmount <= 0) return;
+    if (!editingReceipt) return;
+    const safeAmt = Number(editAmount);
+    if (!Number.isFinite(safeAmt) || safeAmt <= 0) {
+      showToast('Please enter a payment amount greater than ₹0.');
+      return;
+    }
     const cust = customers.find(c => c.id === editCustomerId);
     const cyl = cylinderProducts.find(p => p.id === editCylId);
+    const sameCustomer = !cust || cust.id === editingReceipt.customerId;
     updatePaymentReceipt({
       ...editingReceipt,
       date: editDate,
       customerId: cust ? cust.id : editingReceipt.customerId,
       customerName: cust ? cust.name : editingReceipt.customerName,
-      amount: Number(editAmount) || 0,
+      invoiceId: sameCustomer ? editingReceipt.invoiceId : undefined,
+      invoiceNumber: sameCustomer ? editingReceipt.invoiceNumber : undefined,
+      amount: Number(safeAmt.toFixed(2)),
       paymentMode: editMode,
       referenceNo: editRefNo.trim() || undefined,
-      emptyCylindersReturned: Number(editEmptyCount) || 0,
+      emptyCylindersReturned: Math.max(0, Number(editEmptyCount) || 0),
       cylinderProductId: editEmptyCount > 0 ? cyl?.id : undefined,
       cylinderProductName: editEmptyCount > 0 ? (cyl?.cylinderWeight || cyl?.name) : undefined,
     });
     setEditingReceipt(null);
   };
 
-  const handleDeleteReceipt = (r: PaymentReceipt) => {
-    if (window.confirm(`Delete Payment Receipt ${r.receiptNumber} (${r.customerName} - ${formatINR(r.amount)})?`)) {
+  const handleDeleteReceipt = async (r: PaymentReceipt) => {
+    if (await confirmDialog(`Delete Payment Receipt ${r.receiptNumber} (${r.customerName} - ${formatINR(r.amount)})?`)) {
       deletePaymentReceipt(r.id);
       if (viewingReceipt?.id === r.id) setViewingReceipt(null);
     }
@@ -100,25 +109,26 @@ export const PaymentsView: React.FC = () => {
   const totalOutstanding = customers.reduce((a, c) => a + (c.outstandingBalance || 0), 0);
   const overdueCustomers = customers.filter(c => c.outstandingBalance > 0);
 
-  const handleRecordReceipt = () => {
+  const handleRecordReceipt = async () => {
     const cust = customers.find(c => c.id === customerId) || customers[0];
     if (!cust) {
-      window.alert('Please add a customer first before recording a payment receipt.');
+      showToast('Please add a customer first before recording a payment receipt.');
       return;
     }
     const safeAmt = Number(amount);
     if (!Number.isFinite(safeAmt) || safeAmt <= 0) {
-      window.alert('Please enter a payment amount greater than ₹0.');
+      showToast('Please enter a payment amount greater than ₹0.');
       return;
     }
     if (cust.outstandingBalance > 0 && safeAmt > cust.outstandingBalance) {
-      if (!window.confirm(`Amount ₹${safeAmt} exceeds ${cust.name}'s current due (₹${cust.outstandingBalance}). Record full receipt anyway?`)) {
+      if (!await confirmDialog(`Amount ₹${safeAmt} exceeds ${cust.name}'s current due (₹${cust.outstandingBalance}). Record full receipt anyway?`)) {
         return;
       }
     }
 
     const linkedInv = invoices.find(inv => inv.id === selectedInvoiceId);
     const selectedCyl = cylinderProducts.find(p => p.id === cylinderProductId) || cylinderProducts[0];
+    const safeEmpties = Math.max(0, Number(emptyCylindersReturned) || 0);
     const receipt: PaymentReceipt = {
       id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       receiptNumber: nextSequentialCode(receipts.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 83),
@@ -130,9 +140,9 @@ export const PaymentsView: React.FC = () => {
       referenceNo: referenceNo || 'Counter Payment',
       invoiceId: linkedInv?.id || undefined,
       invoiceNumber: linkedInv?.invoiceNumber || undefined,
-      emptyCylindersReturned: Math.max(0, Number(emptyCylindersReturned) || 0),
-      cylinderProductId: selectedCyl?.id,
-      cylinderProductName: selectedCyl?.name,
+      emptyCylindersReturned: safeEmpties,
+      cylinderProductId: safeEmpties > 0 ? selectedCyl?.id : undefined,
+      cylinderProductName: safeEmpties > 0 ? selectedCyl?.name : undefined,
       receivedBy: 'Billing Cashier'
     };
 
@@ -158,7 +168,14 @@ export const PaymentsView: React.FC = () => {
         </div>
 
         <button
-          onClick={() => setShowModal(true)}
+          onClick={() => {
+            setSelectedInvoiceId('');
+            setReferenceNo('');
+            setEmptyCylindersReturned(0);
+            const firstCust = customers.find(c => c.id === customerId) || customers[0];
+            if (firstCust) setAmount(firstCust.outstandingBalance);
+            setShowModal(true);
+          }}
           className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-sm shadow-emerald-600/30 transition-all"
         >
           <Plus className="w-4 h-4" />
@@ -186,7 +203,7 @@ export const PaymentsView: React.FC = () => {
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
           <p className="text-[11px] font-bold uppercase text-slate-400">Invoices With Dues</p>
           <p className="text-2xl font-black text-blue-950 mt-1">
-            {invoices.filter(i => i.amountDue > 0).length} Invoices
+            {invoices.filter(i => (Number(i.amountDue) || 0) > 0 && i.status !== 'Cancelled').length} Invoices
           </p>
           <p className="text-xs text-blue-600 mt-1">Commercial & credit accounts</p>
         </div>
@@ -315,6 +332,9 @@ export const PaymentsView: React.FC = () => {
                     <td className="py-2.5 text-right">
                       <button
                         onClick={() => {
+                          setSelectedInvoiceId('');
+                          setReferenceNo('');
+                          setEmptyCylindersReturned(0);
                           setCustomerId(c.id);
                           setAmount(c.outstandingBalance);
                           setShowModal(true);

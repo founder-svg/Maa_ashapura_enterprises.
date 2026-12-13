@@ -22,6 +22,7 @@ import {
 import { useLPGStore } from '../store/useLPGStore';
 import { Booking } from '../types';
 import { nativeGpsService } from '../services/nativeGpsService';
+import { showToast, confirmDialog } from '../utils/toast';
 
 interface BookingsViewProps {
   onConvertBookingToBill: (b: Booking) => void;
@@ -111,6 +112,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     setLocationLabel('Anjar - Kutch Highway');
     setLatitude('23.1128');
     setLongitude('70.0264');
+    setGpsAccMeters(undefined);
+    setGpsCapturedAt(undefined);
     const defaultProd = products.find(p => p.category === 'LPG Cylinder') || products[0];
     setProductId(defaultProd?.id || '');
     setQuantity(1);
@@ -133,6 +136,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     setLocationLabel(b.locationLabel || b.customerAddress);
     setLatitude(b.latitude ? String(b.latitude) : '23.1128');
     setLongitude(b.longitude ? String(b.longitude) : '70.0264');
+    setGpsAccMeters(b.accuracy);
+    setGpsCapturedAt(b.capturedAt);
     setProductId(b.productId);
     setQuantity(b.quantity);
     setOrderDetails(b.orderDetails || `${b.quantity} x ${b.productName}`);
@@ -153,15 +158,15 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     const cleanAddr = address.trim() || cust?.address || '';
     const safeQty = Math.max(1, Number(quantity) || 0);
     if (!prod || !cleanHotel) {
-      window.alert('Please enter Hotel / Party Name and select a Cylinder product.');
+      showToast('Please enter Hotel / Party Name and select a Cylinder product.');
       return;
     }
     if (!cleanPhone) {
-      window.alert('Please enter a valid Mobile Number.');
+      showToast('Please enter a valid Mobile Number.');
       return;
     }
     if (!(Number(quantity) > 0)) {
-      window.alert('Quantity must be greater than 0.');
+      showToast('Quantity must be greater than 0.');
       return;
     }
 
@@ -227,8 +232,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onConvertBookingToBi
     window.dispatchEvent(new CustomEvent('mae-toast', { detail: { text: editingBooking ? `Booking ${editingBooking.bookingNumber} updated` : 'Booking saved' } }));
   };
 
-  const handleDelete = (b: Booking) => {
-    if (confirm(`Delete booking ${b.bookingNumber} (${b.customerName})?`)) {
+  const handleDelete = async (b: Booking) => {
+    if (await confirmDialog(`Delete booking ${b.bookingNumber} (${b.customerName})?`)) {
       deleteBooking(b.id);
     }
   };

@@ -1,7 +1,7 @@
 import { nextSequentialCode } from '../utils/numbering';
 import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
-import { 
+import {
   Users, 
   Plus, 
   Search, 
@@ -17,6 +17,7 @@ import { Customer, CustomerCategory } from '../types';
 import { formatINR } from '../utils/gstCalculator';
 
 import { Eye as ViewCustomerIcon, Pencil as EditCustomerIcon, Trash2 as DeleteCustomerIcon, X as CloseCustomerModalIcon, FileText as CustomerBillIcon } from 'lucide-react';
+import { showToast, confirmDialog } from '../utils/toast';
 
 interface CustomersViewProps {
   onShareStatement?: (customer: Customer) => void;
@@ -92,8 +93,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
     setEditingCustomer(null);
   };
 
-  const handleDeleteCustomer = (c: Customer) => {
-    if (window.confirm(`Delete customer "${c.name}" from CRM master?`)) {
+  const handleDeleteCustomer = async (c: Customer) => {
+    if (await confirmDialog(`Delete customer "${c.name}" from CRM master?`)) {
       deleteCustomer(c.id);
       if (viewingCustomer?.id === c.id) setViewingCustomer(null);
     }
@@ -125,12 +126,20 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
     const cleanName = name.trim();
     const cleanPhone = phone.trim();
     if (!cleanName || !cleanPhone) {
-      window.alert('Please enter both Customer Name and Mobile Phone.');
+      showToast('Please enter both Customer Name and Mobile Phone.');
       return;
     }
+    const codePrefixMap: Record<CustomerCategory, string> = {
+      Commercial: 'MAE-C',
+      Domestic: 'MAE-D',
+      Industrial: 'MAE-I',
+      Bulk: 'MAE-B',
+      'Walk-in': 'MAE-W'
+    };
+    const catPrefix = codePrefixMap[category] || 'MAE-C';
     const newCust: Customer = {
       id: `cust-${Date.now()}`,
-      code: nextSequentialCode(customers.map(c => c.code), n => `MAE-${category === 'Commercial' ? 'C' : 'D'}-${n}`, 104),
+      code: nextSequentialCode(customers.map(c => c.code), n => `${catPrefix}-${String(n).padStart(3, '0')}`, 104),
       name: cleanName,
       phone: cleanPhone,
       category,
@@ -146,7 +155,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
         commercial47kg: 0
       },
       securityDeposit: category === 'Commercial' ? 10000 : 2500,
-      creditLimit,
+      creditLimit: Math.max(0, Number(creditLimit) || 30000),
       creditDays: 15,
       outstandingBalance: 0,
       status: 'Active',
@@ -159,6 +168,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
     setPhone('');
     setAddress('');
     setGstin('');
+    setCategory('Commercial');
+    setCreditLimit(30000);
   };
 
   return (
@@ -628,15 +639,28 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
                 />
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">GSTIN (Optional):</label>
-                <input 
-                  type="text"
-                  placeholder="24AABCH..."
-                  value={gstin}
-                  onChange={(e) => setGstin(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-slate-900 outline-none uppercase font-mono"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">GSTIN (Optional):</label>
+                  <input 
+                    type="text"
+                    placeholder="24AABCH..."
+                    value={gstin}
+                    onChange={(e) => setGstin(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-slate-900 outline-none uppercase font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Credit Limit (₹):</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    value={creditLimit}
+                    onChange={(e) => setCreditLimit(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-semibold text-slate-900 outline-none"
+                  />
+                </div>
               </div>
             </div>
 

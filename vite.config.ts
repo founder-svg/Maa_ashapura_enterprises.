@@ -52,7 +52,17 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    emptyOutDir: true
+    emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // Phase-2 bundle split: long-cached vendor chunks + lazy views keep
+        // first load lean (was one ~1.5MB chunk).
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom'],
+          'supabase-vendor': ['@supabase/supabase-js']
+        }
+      }
+    }
   },
   server: {
     port: 5173,

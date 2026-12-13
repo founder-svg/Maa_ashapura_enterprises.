@@ -148,7 +148,6 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
    */
   const handleDownloadAndLaunchWhatsApp = () => {
     downloadFn();
-    window.alert(`PDF bill "${fileName}" has been downloaded to your Downloads folder.\n\nWhatsApp will open next — please attach the downloaded PDF file in the chat (paperclip icon → Document).`);
 
     const targetPhone = getFormattedPhone();
     const encodedText = encodeURIComponent(whatsappMessage);
@@ -160,6 +159,11 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
     const popup = window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
     setShareStatus(popup ? 'opened' : 'error');
+    if (popup) {
+      window.dispatchEvent(new CustomEvent('mae-toast', {
+        detail: { text: `PDF "${fileName}" downloaded — attach it in WhatsApp chat.` }
+      }));
+    }
   };
 
   const handleCopyText = async () => {

@@ -55,7 +55,9 @@ export function getNextAvailableInvoiceNumber(
   let detectedWidth = 0;
   for (const code of existingNumbers || []) {
     if (!code) continue;
-    const m = String(code).match(/(\d+)\s*$/);
+    const normCode = String(code).trim();
+    if (prefix && normCode.includes('/') && !normCode.startsWith(prefix)) continue;
+    const m = normCode.match(/(\d+)\s*$/);
     if (!m) continue;
     const n = Number(m[1]);
     if (Number.isFinite(n) && n > 0) {

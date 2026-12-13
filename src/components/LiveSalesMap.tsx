@@ -12,6 +12,15 @@ interface LiveSalesMapProps {
 
 const GODOWN_COORDS: [number, number] = [23.1182, 70.0391];
 
+function escHtml(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function hasValidCoords(lat: unknown, lng: unknown): boolean {
   const nLat = Number(lat);
   const nLng = Number(lng);
@@ -35,14 +44,15 @@ export function agentStalenessMinutes(lastUpdatedAt?: string): number | null {
 }
 
 function createBadgeIcon(label: string, colorHex: string, subText: string): L.DivIcon {
+  const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(colorHex) ? colorHex : '#059669';
   return L.divIcon({
     className: 'mae-map-pin',
     html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
-      <div style="background:${colorHex};color:#fff;font-family:system-ui,sans-serif;font-size:10px;font-weight:800;padding:3px 7px;border-radius:999px;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.35);white-space:nowrap;">
-        ${label}
+      <div style="background:${safeColor};color:#fff;font-family:system-ui,sans-serif;font-size:10px;font-weight:800;padding:3px 7px;border-radius:999px;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.35);white-space:nowrap;">
+        ${escHtml(label)}
       </div>
       <div style="font-size:9px;font-weight:700;background:rgba(15,23,42,0.85);color:#fef3c7;padding:1px 5px;border-radius:4px;margin-top:2px;white-space:nowrap;">
-        ${subText}
+        ${escHtml(subText)}
       </div>
     </div>`,
     iconSize: [0, 0],
@@ -149,11 +159,11 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
 
       marker.bindPopup(
         `<div style="font-size:12px;line-height:1.4;">
-          <strong>${agent.name}</strong> (${agent.role})<br/>
-          📞 ${agent.phone} • 🚚 ${agent.vehicleNo || 'Field Bike'}<br/>
-          📍 ${agent.areaName}<br/>
-          🕒 Updated: ${agent.lastUpdatedAt}${isStale ? ` <strong>(offline — last seen ${staleMins}m ago)</strong>` : ''}<br/>
-          <a href="https://maps.google.com/?q=${agent.latitude},${agent.longitude}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;font-weight:700;">Open Google Maps Pin ↗</a>
+          <strong>${escHtml(agent.name)}</strong> (${escHtml(agent.role)})<br/>
+          📞 ${escHtml(agent.phone)} • 🚚 ${escHtml(agent.vehicleNo || 'Field Bike')}<br/>
+          📍 ${escHtml(agent.areaName)}<br/>
+          🕒 Updated: ${escHtml(agent.lastUpdatedAt)}${isStale ? ` <strong>(offline — last seen ${staleMins}m ago)</strong>` : ''}<br/>
+          <a href="https://maps.google.com/?q=${Number(agent.latitude)},${Number(agent.longitude)}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;font-weight:700;">Open Google Maps Pin ↗</a>
         </div>`
       );
 
@@ -176,11 +186,11 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
       });
       pin.bindPopup(
         `<div style="font-size:12px;line-height:1.4;">
-          <strong>🏨 ${v.hotelName}</strong><br/>
-          📦 ${v.orderDetails}<br/>
-          📞 ${v.mobileNumber}<br/>
-          🏠 ${v.address}<br/>
-          👤 By: ${v.salesmanName}
+          <strong>🏨 ${escHtml(v.hotelName)}</strong><br/>
+          📦 ${escHtml(v.orderDetails)}<br/>
+          📞 ${escHtml(v.mobileNumber)}<br/>
+          🏠 ${escHtml(v.address)}<br/>
+          👤 By: ${escHtml(v.salesmanName)}
         </div>`
       );
       pin.addTo(group);
@@ -193,7 +203,7 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
     const map = mapRef.current;
     if (!map || !focusPoint || !hasValidCoords(focusPoint.lat, focusPoint.lng)) return;
     const focusName = (focusPoint.label || '').split('—')[0].split('(')[0].trim();
-    const key = `${focusName}`;
+    const key = `${focusName}|${Number(focusPoint.lat).toFixed(4)},${Number(focusPoint.lng).toFixed(4)}`;
     if (lastFocusKeyRef.current === key) return;
     lastFocusKeyRef.current = key;
     map.flyTo([Number(focusPoint.lat), Number(focusPoint.lng)], Math.max(map.getZoom(), 13), { duration: 0.7 });

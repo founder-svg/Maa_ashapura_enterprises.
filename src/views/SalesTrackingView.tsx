@@ -34,6 +34,7 @@ import {
 } from '../services/nativeGpsService';
 import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClient';
 import { AuthUser } from '../types/auth';
+import { confirmDialog } from '../utils/toast';
 
 interface SalesTrackingViewProps {
   onConvertVisitToBill?: (booking: Booking) => void;
@@ -536,14 +537,17 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       setBannerMsg(`Visit ${v.visitNumber} (${v.hotelName}) was already converted — duplicate conversion blocked.`);
       return;
     }
-    const matchedCust = customers.find(
-      c => (c.name || '').toLowerCase().includes((v.hotelName || '').toLowerCase()) || c.phone === v.mobileNumber
+    const hotelKey = (v.hotelName || '').trim().toLowerCase();
+    const phoneDigits = (v.mobileNumber || '').replace(/\D/g, '').slice(-10);
+    const matchedCust = customers.find(c =>
+      (hotelKey && (c.name || '').trim().toLowerCase() === hotelKey) ||
+      (phoneDigits.length >= 10 && (c.phone || '').replace(/\D/g, '').slice(-10) === phoneDigits)
     );
     const matchedProd = products.find(p => p.id === v.productId) || products[0];
     const newBooking: Booking = {
       id: `bk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       bookingNumber: nextSequentialCode(bookings.map(b => b.bookingNumber), n => `BK-2026-${String(n).padStart(3, '0')}`, 91),
-      customerId: matchedCust?.id || customers[0]?.id || 'cust-01',
+      customerId: matchedCust?.id || `walkin-${Date.now()}`,
       customerName: v.hotelName,
       hotelName: v.hotelName,
       customerPhone: v.mobileNumber,
@@ -787,8 +791,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm(`Remove salesman "${agent.name}" from GPS tracking?`)) {
+                          onClick={async () => {
+                            if (await confirmDialog(`Remove salesman "${agent.name}" from GPS tracking?`)) {
                               deleteSalesAgent(agent.id);
                             }
                           }}
@@ -1015,8 +1019,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm(`Delete visit ${v.visitNumber} (${v.hotelName})?`)) {
+                          onClick={async () => {
+                            if (await confirmDialog(`Delete visit ${v.visitNumber} (${v.hotelName})?`)) {
                               deleteSalesVisit(v.id);
                             }
                           }}

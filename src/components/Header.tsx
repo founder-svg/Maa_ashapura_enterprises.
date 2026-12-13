@@ -18,6 +18,7 @@ import { NavTab } from './Sidebar';
 import { useLPGStore } from '../store/useLPGStore';
 import { Invoice } from '../types';
 import { AuthUser, canUserAccessTab } from '../types/auth';
+import { confirmDialog } from '../utils/toast';
 
 interface HeaderProps {
   onOpenMobileSidebar: () => void;
@@ -50,21 +51,31 @@ export const Header: React.FC<HeaderProps> = ({
   const [globalQuery, setGlobalQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
 
+  const canViewInvoices = canUserAccessTab(currentUser, 'invoices') || canUserAccessTab(currentUser, 'billing');
+  const canViewCustomers = canUserAccessTab(currentUser, 'customers');
+  const canViewInventory = canUserAccessTab(currentUser, 'inventory');
+
   const searchResults = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
     if (!q) return { invoices: [], customers: [], products: [] };
     return {
-      invoices: invoices.filter(
-        i => (i.invoiceNumber || '').toLowerCase().includes(q) || (i.customerName || '').toLowerCase().includes(q)
-      ).slice(0, 4),
-      customers: customers.filter(
-        c => (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q)
-      ).slice(0, 3),
-      products: products.filter(
-        p => (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q)
-      ).slice(0, 3)
+      invoices: canViewInvoices
+        ? invoices.filter(
+            i => (i.invoiceNumber || '').toLowerCase().includes(q) || (i.customerName || '').toLowerCase().includes(q)
+          ).slice(0, 4)
+        : [],
+      customers: canViewCustomers
+        ? customers.filter(
+            c => (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q)
+          ).slice(0, 3)
+        : [],
+      products: canViewInventory
+        ? products.filter(
+            p => (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q)
+          ).slice(0, 3)
+        : []
     };
-  }, [globalQuery, invoices, customers, products]);
+  }, [globalQuery, invoices, customers, products, canViewInvoices, canViewCustomers, canViewInventory]);
 
   const hasResults =
     searchResults.invoices.length > 0 ||
@@ -232,8 +243,8 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Reset Demo Data (Boss Only) */}
         {(!currentUser || currentUser.accountType === 'boss') && (
           <button
-            onClick={() => {
-              if (confirm('Reset all demo data to initial state?')) {
+            onClick={async () => {
+              if (await confirmDialog('Reset all demo data to initial state?')) {
                 onResetData();
               }
             }}

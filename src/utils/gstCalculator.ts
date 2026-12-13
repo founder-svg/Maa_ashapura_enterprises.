@@ -59,8 +59,9 @@ export function calculateLineGST(
 
 // Convert amount in Indian Number format (e.g. 1,45,200.50)
 export function formatINR(val: number): string {
-  if (isNaN(val)) return '₹0.00';
-  return '₹' + Number(val).toLocaleString('en-IN', {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '₹0.00';
+  return '₹' + num.toLocaleString('en-IN', {
     maximumFractionDigits: 2,
     minimumFractionDigits: 2
   });

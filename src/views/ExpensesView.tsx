@@ -1,7 +1,7 @@
 import { nextSequentialCode } from '../utils/numbering';
 import { todayLocalISO } from '../utils/dateUtils';
 import React, { useState } from 'react';
-import { 
+import {
   Package, 
   Plus, 
   DollarSign, 
@@ -16,6 +16,7 @@ import {
 import { useLPGStore } from '../store/useLPGStore';
 import { Expense } from '../types';
 import { formatINR } from '../utils/gstCalculator';
+import { showToast, confirmDialog } from '../utils/toast';
 
 export const ExpensesView: React.FC = () => {
   const { expenses, addExpense, updateExpense, deleteExpense } = useLPGStore();
@@ -50,21 +51,27 @@ export const ExpensesView: React.FC = () => {
 
   const handleSaveEditExpense = (ev: React.FormEvent) => {
     ev.preventDefault();
-    if (!editingExpense || editAmount <= 0 || !editDescription.trim()) return;
+    if (!editingExpense) return;
+    const cleanDesc = editDescription.trim();
+    const safeAmt = Number(editAmount);
+    if (!Number.isFinite(safeAmt) || safeAmt <= 0 || !cleanDesc) {
+      showToast('Please enter a valid description and expense amount greater than ₹0.');
+      return;
+    }
     updateExpense({
       ...editingExpense,
       date: editDate,
       category: editCategory,
-      description: editDescription.trim(),
-      amount: Number(editAmount) || 0,
+      description: cleanDesc,
+      amount: Number(safeAmt.toFixed(2)),
       paidTo: editPaidTo.trim() || 'Vendor',
       paymentMode: editPaymentMode,
     });
     setEditingExpense(null);
   };
 
-  const handleDeleteExpense = (exp: Expense) => {
-    if (window.confirm(`Delete Expense Voucher ${exp.voucherNo} (${exp.description} - ${formatINR(exp.amount)})?`)) {
+  const handleDeleteExpense = async (exp: Expense) => {
+    if (await confirmDialog(`Delete Expense Voucher ${exp.voucherNo} (${exp.description} - ${formatINR(exp.amount)})?`)) {
       deleteExpense(exp.id);
       if (viewingExpense?.id === exp.id) setViewingExpense(null);
     }
@@ -76,7 +83,7 @@ export const ExpensesView: React.FC = () => {
     const cleanDesc = description.trim();
     const safeAmt = Number(amount);
     if (!Number.isFinite(safeAmt) || safeAmt <= 0 || !cleanDesc) {
-      window.alert('Please enter a valid description and expense amount greater than ₹0.');
+      showToast('Please enter a valid description and expense amount greater than ₹0.');
       return;
     }
     const newExp: Expense = {

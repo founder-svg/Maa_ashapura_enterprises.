@@ -248,15 +248,19 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   <div className="bg-slate-50 p-2.5 rounded border border-slate-200 text-[11px]">
                     <p className="font-bold text-slate-700 mb-1">GST Tax Analysis:</p>
                     <div className="space-y-0.5 text-slate-600">
-                      <div className="flex justify-between">
-                        <span>Central GST (CGST):</span>
-                        <span className="font-medium">{formatINR(invoice.cgstTotal)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>State GST (SGST):</span>
-                        <span className="font-medium">{formatINR(invoice.sgstTotal)}</span>
-                      </div>
-                      {invoice.igstTotal > 0 && (
+                      {!invoice.isInterState && (
+                        <>
+                          <div className="flex justify-between">
+                            <span>Central GST (CGST):</span>
+                            <span className="font-medium">{formatINR(invoice.cgstTotal)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>State GST (SGST):</span>
+                            <span className="font-medium">{formatINR(invoice.sgstTotal)}</span>
+                          </div>
+                        </>
+                      )}
+                      {(invoice.isInterState || (Number(invoice.igstTotal) || 0) > 0) && (
                         <div className="flex justify-between">
                           <span>Integrated GST (IGST):</span>
                           <span className="font-medium">{formatINR(invoice.igstTotal)}</span>
@@ -288,7 +292,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   <span>Total GST:</span>
                   <span className="font-medium">{formatINR(invoice.totalGst)}</span>
                 </div>
-                {invoice.roundOff !== 0 && (
+                {(Number(invoice.roundOff) || 0) !== 0 && (
                   <div className="flex justify-between text-slate-600">
                     <span>Round Off:</span>
                     <span className="font-medium">{amt(invoice.roundOff)}</span>

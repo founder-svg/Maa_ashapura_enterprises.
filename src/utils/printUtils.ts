@@ -25,14 +25,18 @@ export function printElementById(elementId: string): void {
   portal.appendChild(clone);
 
   document.body.classList.add('printing-invoice');
+  let cleanedUp = false;
+  let fallbackTimer = 0;
   const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    window.clearTimeout(fallbackTimer);
     document.body.classList.remove('printing-invoice');
     portal!.innerHTML = '';
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);
+  // Generous 60s fallback for WebViews/browsers that do not fire afterprint
+  fallbackTimer = window.setTimeout(cleanup, 60000);
   window.print();
-  // Fallback cleanup for browsers without afterprint (print() blocks until the
-  // dialog closes in Chrome/Edge, so this runs after printing finishes).
-  window.setTimeout(cleanup, 1500);
 }

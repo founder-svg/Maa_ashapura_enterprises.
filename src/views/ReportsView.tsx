@@ -16,16 +16,17 @@ export const ReportsView: React.FC = () => {
   const { invoices, products, customers } = useLPGStore();
 
   const activeInvoices = React.useMemo(
-    () => invoices.filter(i => i.status !== 'Cancelled' && i.status !== 'Draft'),
+    () => invoices.filter(i => i.status !== 'Cancelled' && i.status !== 'Draft' && i.type !== 'Delivery Challan'),
     [invoices]
   );
 
   const totalSales = activeInvoices.reduce((a, i) => a + (Number(i.grandTotal) || 0), 0);
-  const totalTaxable = activeInvoices.reduce((a, i) => a + (Number(i.taxableTotal) || 0), 0);
-  const totalCgst = activeInvoices.reduce((a, i) => a + (Number(i.cgstTotal) || 0), 0);
-  const totalSgst = activeInvoices.reduce((a, i) => a + (Number(i.sgstTotal) || 0), 0);
-  const totalIgst = activeInvoices.reduce((a, i) => a + (Number(i.igstTotal) || 0), 0);
   const totalEmptyReceived = activeInvoices.reduce((a, i) => a + (Number(i.emptyReturnedTotal) || 0), 0);
+
+  const lpgCylinderIds = React.useMemo(
+    () => new Set(products.filter(p => p.category === 'LPG Cylinder').map(p => p.id)),
+    [products]
+  );
 
   // Dynamically aggregate GSTR-1 tax slabs across all GST & Non-GST bills
   const slabTotals = React.useMemo(() => {
@@ -45,6 +46,11 @@ export const ReportsView: React.FC = () => {
     });
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
   }, [activeInvoices]);
+
+  const totalTaxable = slabTotals.reduce((a, [, v]) => a + v.taxable, 0);
+  const totalCgst = slabTotals.reduce((a, [, v]) => a + v.cgst, 0);
+  const totalSgst = slabTotals.reduce((a, [, v]) => a + v.sgst, 0);
+  const totalIgst = slabTotals.reduce((a, [, v]) => a + v.igst, 0);
 
   return (
     <div id="report-print-root" className="space-y-6">
@@ -141,7 +147,14 @@ export const ReportsView: React.FC = () => {
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
             <p className="text-[10px] uppercase font-bold text-slate-400">Filled Cylinders Dispatched</p>
             <p className="text-2xl font-black text-slate-900 mt-1">
-              {activeInvoices.reduce((a, i) => a + (Array.isArray(i.items) ? i.items : []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0)} Nos
+              {activeInvoices.reduce(
+                (a, i) =>
+                  a +
+                  (Array.isArray(i.items) ? i.items : [])
+                    .filter(it => lpgCylinderIds.has(it.productId) || /cylinder|lpg/i.test(it.productName || ''))
+                    .reduce((s, it) => s + (Number(it.quantity) || 0), 0),
+                0
+              )} Nos
             </p>
             <p className="text-xs text-slate-500 mt-1">Total cylinders sent to consumers</p>
           </div>

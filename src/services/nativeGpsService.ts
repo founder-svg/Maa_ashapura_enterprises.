@@ -44,6 +44,17 @@ export function enqueueOfflineGpsPing(ping: QueuedGpsPing): QueuedGpsPing[] {
   return next;
 }
 
+export function replaceOfflineGpsQueue(pings: QueuedGpsPing[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (pings.length === 0) {
+      localStorage.removeItem(OFFLINE_GPS_QUEUE_KEY);
+    } else {
+      localStorage.setItem(OFFLINE_GPS_QUEUE_KEY, JSON.stringify(pings.slice(0, 200)));
+    }
+  } catch {}
+}
+
 /** Actionable messages for the standard GeolocationPositionError codes. */
 export function describeGeolocationError(code?: number, fallback?: string): string {
   switch (code) {

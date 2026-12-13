@@ -28,6 +28,7 @@ export interface Customer {
   outstandingBalance: number;
   status: 'Active' | 'Inactive';
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type CylinderWeight = '14.2kg' | '19kg' | '47.5kg' | '5kg' | 'Accessories';
@@ -51,6 +52,7 @@ export interface Product {
   minStockAlert: number;
   unit: string;
   isActive: boolean;
+  updatedAt?: string;
 }
 
 export interface InvoiceItem {
@@ -137,6 +139,7 @@ export interface Invoice {
   bookingId?: string;
   /** Saved bank account used for this bill, if any. */
   savedBankAccountId?: string;
+  updatedAt?: string;
 }
 
 export interface Booking {
@@ -164,6 +167,7 @@ export interface Booking {
   assignedDeliveryStaff?: string;
   convertedToInvoiceId?: string;
   notes?: string;
+  updatedAt?: string;
 }
 
 export interface Delivery {
@@ -223,6 +227,8 @@ export interface PaymentReceipt {
   cylinderProductName?: string;
   notes?: string;
   receivedBy: string;
+  isAutoBilling?: boolean;
+  updatedAt?: string;
 }
 
 export interface Expense {
@@ -234,6 +240,7 @@ export interface Expense {
   paidTo: string;
   paymentMode: 'Cash' | 'UPI' | 'Bank';
   voucherNo: string;
+  updatedAt?: string;
 }
 
 export interface AgencyProfile {
@@ -313,6 +320,7 @@ export interface PurchaseBill {
   notes?: string;
   createdBy: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface TallyMapping {
@@ -413,5 +421,6 @@ export interface SalesVisitOrder {
   visitTime: string;
   notes?: string;
   convertedBookingId?: string;
+  updatedAt?: string;
 }
 

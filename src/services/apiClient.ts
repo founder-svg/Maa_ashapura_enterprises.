@@ -92,48 +92,87 @@ export const apiClient = {
   },
 
   /**
-   * Persist a collection to the currently configured backend (GitHub Repo / Express / Supabase)
+   * Persist a collection to the currently configured backend (GitHub Repo / Express / Supabase).
+   * Serializes writes per collection and coalesces bursts to the latest payload so slow
+   * earlier writes never overwrite newer state.
    */
   async syncCollection(collection: string, payload: unknown, commitMessage?: string): Promise<{ ok: boolean; target: string; error?: string }> {
-    const mode = getBackendMode();
-
-    if (mode === 'express') {
-      try {
-        const res = await fetch(`${getExpressApiUrl()}/api/crm/collections/${collection}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...expressHeaders() },
-          body: JSON.stringify({ data: payload, commitMessage })
-        });
-        if (res.ok) return { ok: true, target: 'express' };
-        return {
-          ok: false,
-          target: 'express',
-          error: `HTTP ${res.status}${res.status === 401 ? ' (Express login token required — paste one in Cloud Backend settings)' : ''}`
-        };
-      } catch (err: any) {
-        return { ok: false, target: 'express', error: err?.message };
-      }
-    }
-
-    if (mode === 'supabase' && getSupabaseConfig().configured) {
-      const sbRes = await supabaseRestService.pushCollection(collection, payload);
-      return { ok: sbRes.ok, target: 'supabase', error: sbRes.error };
-    }
-
-    // Default Phase 1: GitHub Repo DB (when token configured)
-    if (githubDbService.isWriteEnabled()) {
-      const ghRes = await githubDbService.writeCollection(collection, payload, commitMessage);
-      return { ok: ghRes.ok, target: 'github', error: ghRes.error };
-    }
-
-    // Nothing was written anywhere remote. Report failure honestly instead
-    // of a fake success — callers that only check `ok` (e.g. the Cloud
-    // Backend modal) previously told users "synced" for a local-only write.
-    return {
-      ok: false,
-      target: 'local_cache',
-      error: 'No cloud backend configured — saved to this browser only. Add a GitHub token, Supabase keys, or set Express mode.'
+    type SyncRes = { ok: boolean; target: string; error?: string };
+    const globalState = apiClient as unknown as {
+      _inFlight?: Set<string>;
+      _pending?: Map<string, { payload: unknown; commitMessage?: string; resolvers: Array<(r: SyncRes) => void> }>;
     };
+    const inFlight = (globalState._inFlight ||= new Set<string>());
+    const pending = (globalState._pending ||= new Map());
+
+    if (inFlight.has(collection)) {
+      return new Promise<SyncRes>((resolve) => {
+        const queued = pending.get(collection);
+        if (queued) {
+          queued.payload = payload;
+          queued.commitMessage = commitMessage;
+          queued.resolvers.push(resolve);
+        } else {
+          pending.set(collection, { payload, commitMessage, resolvers: [resolve] });
+        }
+      });
+    }
+
+    const executeOnce = async (col: string, data: unknown, msg?: string): Promise<SyncRes> => {
+      const mode = getBackendMode();
+
+      if (mode === 'express') {
+        try {
+          const res = await fetch(`${getExpressApiUrl()}/api/crm/collections/${col}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', ...expressHeaders() },
+            body: JSON.stringify({ data, commitMessage: msg })
+          });
+          if (res.ok) return { ok: true, target: 'express' };
+          return {
+            ok: false,
+            target: 'express',
+            error: `HTTP ${res.status}${res.status === 401 ? ' (Express login token required — paste one in Cloud Backend settings)' : ''}`
+          };
+        } catch (err: any) {
+          return { ok: false, target: 'express', error: err?.message };
+        }
+      }
+
+      if (mode === 'supabase' && getSupabaseConfig().configured) {
+        const sbRes = await supabaseRestService.pushCollection(col, data);
+        return { ok: sbRes.ok, target: 'supabase', error: sbRes.error };
+      }
+
+      // Default Phase 1: GitHub Repo DB (when token configured)
+      if (githubDbService.isWriteEnabled()) {
+        const ghRes = await githubDbService.writeCollection(col, data, msg);
+        return { ok: ghRes.ok, target: 'github', error: ghRes.error };
+      }
+
+      // Nothing was written anywhere remote. Report failure honestly instead
+      // of a fake success — callers that only check `ok` (e.g. the Cloud
+      // Backend modal) previously told users "synced" for a local-only write.
+      return {
+        ok: false,
+        target: 'local_cache',
+        error: 'No cloud backend configured — saved to this browser only. Add a GitHub token, Supabase keys, or set Express mode.'
+      };
+    };
+
+    inFlight.add(collection);
+    try {
+      const firstResult = await executeOnce(collection, payload, commitMessage);
+      while (pending.has(collection)) {
+        const nextJob = pending.get(collection)!;
+        pending.delete(collection);
+        const nextResult = await executeOnce(collection, nextJob.payload, nextJob.commitMessage);
+        nextJob.resolvers.forEach((r: (v: { ok: boolean; target: string; error?: string }) => void) => r(nextResult));
+      }
+      return firstResult;
+    } finally {
+      inFlight.delete(collection);
+    }
   },
 
   /**

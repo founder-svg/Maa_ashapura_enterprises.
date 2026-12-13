@@ -1,0 +1,30 @@
+# Render blueprint for the Maa Ashapura Express API (Phase 2).
+# If the existing Render service is already GitHub-connected, pushing to main
+# redeploys it automatically — this file is for creating/recreating the service
+# from scratch (Render Dashboard -> New -> Blueprint, or New Web Service with
+# root directory "server"). Secrets marked sync:false must be entered in the
+# Render dashboard (never commit real values).
+services:
+  - type: web
+    name: maa-ashapura-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: BOSS_PASSWORD
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

@@ -26,6 +26,7 @@ import { NavTab } from '../components/Sidebar';
 import { AuthUser, canUserAccessTab } from '../types/auth';
 import { createWhatsAppInvoiceLink } from '../utils/whatsappHelper';
 import logoGoddess from '../assets/logo-cylinders.png';
+import { confirmDialog } from '../utils/toast';
 
 interface DashboardViewProps {
   onNavigateTab: (tab: NavTab) => void;
@@ -40,7 +41,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSendWhatsApp,
   currentUser = null
 }) => {
-  const { invoices, products, customers, bookings, purchases, deleteInvoice, tallyMapping } = useLPGStore();
+  const { agency, invoices, products, customers, bookings, purchases, deleteInvoice, tallyMapping } = useLPGStore();
 
   // Cancelled bookings/refills NEVER count toward dashboard metrics (Issue #11).
   const isCancelledBooking = (r: { status?: string }) => {
@@ -53,8 +54,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const pendingBookedCylinders = pendingRefillBookings.reduce((acc, b) => acc + (Number(b.quantity) || 0), 0);
   const canOpen = (tab: NavTab) => canUserAccessTab(currentUser, tab);
 
-  // Financial calculations (cancelled & draft invoices excluded from every metric)
-  const activeInvoices = invoices.filter(i => !isCancelledBooking(i) && i.status !== 'Draft');
+  // Financial calculations (cancelled, draft & non-financial delivery challans excluded from revenue/tax metrics)
+  const activeInvoices = invoices.filter(i => !isCancelledBooking(i) && i.status !== 'Draft' && i.type !== 'Delivery Challan');
   const todayDateStr = todayLocalISO();
   const todayInvoices = activeInvoices.filter(i => i.date === todayDateStr);
   const todaySales = todayInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
@@ -99,7 +100,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const stamp = todayLocalISO();
       if (kind === 'xml') {
         downloadFile(
-          generateTallyXML(activeInvoices, tallyMapping),
+          generateTallyXML(activeInvoices, tallyMapping, agency.name),
           `Maa_Ashapura_Tally_Vouchers_${stamp}.xml`,
           'application/xml;charset=utf-8',
         );
@@ -560,8 +561,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {/* Delete Invoice */}
                           <button
                             type="button"
-                            onClick={() => {
-                              if (window.confirm(`Delete GST Invoice ${inv.invoiceNumber} (${inv.customerName})?`)) {
+                            onClick={async () => {
+                              if (await confirmDialog(`Delete GST Invoice ${inv.invoiceNumber} (${inv.customerName})?`)) {
                                 deleteInvoice(inv.id);
                               }
                             }}

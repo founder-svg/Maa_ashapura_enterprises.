@@ -49,3 +49,20 @@
 - Stock/purchase algebra simulation — **pass** (create/edit/delete/cancelled)
 - GPS audit suite — **31/31 pass**
 - Live production bundle verified after deploy
+
+---
+
+## Phase 2 addendum (2026-12-13, same day)
+
+All five Phase-2 items from the limitations table were implemented:
+
+1. **Server-side tombstones (delete window closed):** new `deleted_records` table (RLS staff-all, Realtime publication). Every client delete now mirrors a tombstone to Supabase; every pull merges with server tombstones (cached 60s/collection, 90-day window). A record deleted on any device can no longer reappear on another, regardless of offline duration. **Applied live** via the Supabase Management API and mechanism-tested (insert → cross-device read → cleanup).
+2. **Numbering race (atomic claims):** new `invoice_numbers` table (PK = formatted number). Saves claim the candidate number atomically (`resolution=ignore`); conflict = another device won → next gapless number is tried (max 6 attempts). Deleting an invoice/purchase releases its claim so gapless reuse works everywhere. Existing numbers were backfilled into the table during migration. Graceful fallback to local gapless computation when Supabase is unreachable. **Applied live** and race-tested (win → conflict → release → re-claim).
+3. **GPS RLS fix applied live:** `pings insert/select staff` policies replaced the own-agent-only rules (the app also self-links `profiles.sales_agent_id` at tracking start). Live probe: salesman-profile ping INSERT now returns 201 (row cleaned up afterwards).
+4. **Bundle splitting:** lazy-loaded views (Invoices, Inventory, Bookings, Purchases, Sales Tracking + Leaflet, Customers, Payments, Expenses, Tally, Cloud Drive, Data, Reports, Settings, Salesman app) + react/supabase vendor chunks. Main entry chunk: **~1.48 MB → ~690 KB**; heavy views load on demand.
+5. **Toasts/dialogs:** all 30 blocking `alert()` calls replaced with stacked toasts (success/error/info); all 24 `window.confirm()` sites converted to an async confirm dialog. Zero native dialogs remain in app code. The pre-existing `mae-toast {text}` events were unified into the same host (legacy App banner removed).
+6. **Android APK:** no JDK/Android SDK exists on the dev machine, so a one-click GitHub Actions workflow (`.github/workflows/build-android.yml`: Java 17 + Android SDK + `build:android` + `assembleDebug` + artifact upload) was added — run it from the Actions tab and install the downloaded APK. Web assets in `android/` are already synced with the latest build. Windows desktop app remains the installable PWA (Edge/Chrome "Install app") — a native Windows package (Electron/Tauri) is a separate packaging decision, not a code blocker.
+7. **Render backend:** `render.yaml` blueprint added (rootDir `server`, documented env vars incl. `JWT_SECRET`/`BOSS_PASSWORD`/`CLOUDINARY_*`). If the existing Render service is GitHub-connected it redeploys on push automatically; secrets themselves must be entered in the Render dashboard (no API key available to this session).
+8. **PAT revocation** remains an account-level owner action (Supabase dashboard → Account → Access Tokens) — it cannot be done from the app/API session used here.
+
+Phase-2 test evidence: live claim/tombstone/ping round-trips against Supabase (all cleaned up, verified 0 leftover test rows), 44/44 task checks, 36/36 stock checks, 31/31 GPS audit checks, `tsc` clean, production build passes with per-view chunks.

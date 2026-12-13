@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { Header } from './components/Header';
 import { InvoicePrintModal } from './components/InvoicePrintModal';
@@ -6,24 +6,27 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { PublicBillView } from './components/PublicBillView';
 import { DashboardView } from './views/DashboardView';
 import { NewBillingView } from './views/NewBillingView';
-import { InvoicesListView } from './views/InvoicesListView';
-import { InventoryView } from './views/InventoryView';
-import { BookingsView } from './views/BookingsView';
-import { PurchaseView } from './views/PurchaseView';
-import { SalesTrackingView } from './views/SalesTrackingView';
-import { CustomersView } from './views/CustomersView';
-import { AddCustomerView } from './views/AddCustomerView';
-import { PaymentsView } from './views/PaymentsView';
-import { ExpensesView } from './views/ExpensesView';
-import { TallyCenterView } from './views/TallyCenterView';
-import { CloudDriveView } from './views/CloudDriveView';
-import { DataView } from './views/DataView';
-import { ReportsView } from './views/ReportsView';
-import { SettingsView } from './views/SettingsView';
+// Code-split views (Phase 2): heavy modules load on demand instead of bloating
+// the first-load bundle (Tally, Leaflet map, Cloud Drive, Reports…).
+const InvoicesListView = lazy(() => import('./views/InvoicesListView').then(m => ({ default: m.InvoicesListView })));
+const InventoryView = lazy(() => import('./views/InventoryView').then(m => ({ default: m.InventoryView })));
+const BookingsView = lazy(() => import('./views/BookingsView').then(m => ({ default: m.BookingsView })));
+const PurchaseView = lazy(() => import('./views/PurchaseView').then(m => ({ default: m.PurchaseView })));
+const SalesTrackingView = lazy(() => import('./views/SalesTrackingView').then(m => ({ default: m.SalesTrackingView })));
+const CustomersView = lazy(() => import('./views/CustomersView').then(m => ({ default: m.CustomersView })));
+const AddCustomerView = lazy(() => import('./views/AddCustomerView').then(m => ({ default: m.AddCustomerView })));
+const PaymentsView = lazy(() => import('./views/PaymentsView').then(m => ({ default: m.PaymentsView })));
+const ExpensesView = lazy(() => import('./views/ExpensesView').then(m => ({ default: m.ExpensesView })));
+const TallyCenterView = lazy(() => import('./views/TallyCenterView').then(m => ({ default: m.TallyCenterView })));
+const CloudDriveView = lazy(() => import('./views/CloudDriveView').then(m => ({ default: m.CloudDriveView })));
+const DataView = lazy(() => import('./views/DataView').then(m => ({ default: m.DataView })));
+const ReportsView = lazy(() => import('./views/ReportsView').then(m => ({ default: m.ReportsView })));
+const SettingsView = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })));
 import { CloudBackendModal } from './components/CloudBackendModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ProtectedRoute } from './components/ProtectedRoute';
-import { SalesmanMobileApp } from './views/SalesmanMobileApp';
+const SalesmanMobileApp = lazy(() => import('./views/SalesmanMobileApp').then(m => ({ default: m.SalesmanMobileApp })));
+import { FeedbackHost } from './components/FeedbackHost';
 import { useLPGStore } from './store/useLPGStore';
 import { apiClient } from './services/apiClient';
 import { authService } from './services/authService';
@@ -56,23 +59,7 @@ export const App: React.FC = () => {
   // Public Online Bill Viewer State (opened from WhatsApp link)
   const [publicBillInvoice, setPublicBillInvoice] = useState<Invoice | null>(null);
   const [bookingDraft, setBookingDraft] = useState<Booking | null>(null);
-  const [globalToast, setGlobalToast] = useState<string>('');
-
-  useEffect(() => {
-    let timer: number | undefined;
-    const onToast = (e: Event) => {
-      const text = (e as CustomEvent<{ text?: string }>).detail?.text || '';
-      if (!text) return;
-      setGlobalToast(text);
-      if (timer) window.clearTimeout(timer);
-      timer = window.setTimeout(() => setGlobalToast(''), 4000);
-    };
-    window.addEventListener('mae-toast', onToast);
-    return () => {
-      window.removeEventListener('mae-toast', onToast);
-      if (timer) window.clearTimeout(timer);
-    };
-  }, []);
+  // Toasts are rendered centrally by <FeedbackHost /> (mae-toast events).
 
   const {
     agency,
@@ -162,7 +149,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentUser]);
+  }, [currentUser, whatsappInvoice, whatsappCustomer, selectedInvoice]);
 
   const navigateTab = (tab: NavTab) => {
     if (!currentUser) return;
@@ -234,6 +221,7 @@ export const App: React.FC = () => {
           onPushToCloud={syncPushAllToCloud}
           lastSyncedAt={lastSyncedAt}
         />
+        <FeedbackHost />
       </>
     );
   }
@@ -242,11 +230,13 @@ export const App: React.FC = () => {
   if (nativeGpsService.isAndroidNativeApk() || currentUser.accountType === 'salesman') {
     return (
       <>
-        <SalesmanMobileApp
-          currentUser={currentUser}
-          onLogout={handleLogout}
-          onOpenCloudModal={() => setShowBackendModal(true)}
-        />
+        <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm font-bold text-slate-600 bg-slate-100">Loading salesman app…</div>}>
+          <SalesmanMobileApp
+            currentUser={currentUser}
+            onLogout={handleLogout}
+            onOpenCloudModal={() => setShowBackendModal(true)}
+          />
+        </Suspense>
         <CloudBackendModal
           isOpen={showBackendModal}
           onClose={() => setShowBackendModal(false)}
@@ -254,6 +244,7 @@ export const App: React.FC = () => {
           onPushToCloud={syncPushAllToCloud}
           lastSyncedAt={lastSyncedAt}
         />
+        <FeedbackHost />
       </>
     );
   }
@@ -408,11 +399,11 @@ export const App: React.FC = () => {
               </div>
               {/* Screen Content */}
               <div className="flex-1 overflow-y-auto p-3 text-xs">
-                {renderContent()}
+                <Suspense fallback={<div className="p-6 text-center text-xs font-bold text-slate-500">Loading module…</div>}>{renderContent()}</Suspense>
               </div>
             </div>
           ) : (
-            renderContent()
+            <Suspense fallback={<div className="p-8 text-center text-sm font-bold text-slate-500">Loading module…</div>}>{renderContent()}</Suspense>
           )}
         </main>
       </div>
@@ -450,13 +441,7 @@ export const App: React.FC = () => {
         lastSyncedAt={lastSyncedAt}
       />
 
-      {/* Global Save Toast Banner (above modals) */}
-      {globalToast && (
-        <div className="no-print fixed bottom-5 right-5 z-[90] bg-emerald-700 text-white px-4 py-2.5 rounded-xl shadow-2xl border border-emerald-400/50 text-xs font-extrabold flex items-center gap-2">
-          <span>✓</span>
-          <span>{globalToast}</span>
-        </div>
-      )}
+      <FeedbackHost />
     </div>
   );
 };
