@@ -307,6 +307,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
           : 'Live GPS Tracking Started — Sharing coordinates with Boss CRM!'
       });
       void refreshBattery();
+      // Retry the profile link here too: at first mount the Supabase session
+      // may not be restored yet, which would leave sales_pings RLS-blocked.
+      supabaseRestService.linkOwnSalesAgentId(matchedAgent.id).catch(() => {});
 
       const handlePos = (pos: GpsPositionUpdate) => {
           if (!trackingActiveRef.current) return;

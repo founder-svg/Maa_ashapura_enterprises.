@@ -622,6 +622,11 @@ export const InventoryView: React.FC = () => {
             <p className="text-[11px] text-slate-500">
               {editingMovement.productName} · {editingMovement.date}. Changing quantity or bottle type automatically corrects godown stock.
             </p>
+            {editingMovement.referenceNo && /^MAE\//i.test(editingMovement.referenceNo) && (
+              <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                Note: this entry came from invoice {editingMovement.referenceNo}. Editing it corrects godown stock &amp; this ledger row — the printed invoice itself is unchanged (edit it from Invoices if needed).
+              </p>
+            )}
             <div className="space-y-3">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Bottle is: *</label>

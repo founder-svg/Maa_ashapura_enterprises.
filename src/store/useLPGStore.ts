@@ -1212,8 +1212,15 @@ export function useLPGStore() {
       return next;
     });
     // Reverse old effects, apply new effects (handles qty edits + Cancelled).
-    purchaseStockMovements(old, -1).forEach(m => addMovement({ ...m, id: `${m.id}-rev`, remarks: `${m.remarks} (reversal)` }));
-    purchaseStockMovements(updated, 1).forEach(m => addMovement(m));
+    // Skip the reversal pair entirely when quantities/status are unchanged
+    // (e.g. a notes-only edit) so the ledger doesn't fill with no-op rows.
+    const qtySignature = (p: PurchaseBill) => (Array.isArray(p.items) ? p.items : [])
+      .map(it => `${it.productId}:${Number(it.quantityFilled) || 0}/${Number(it.emptyReturnedQty) || 0}`)
+      .sort().join('|');
+    if (qtySignature(old) !== qtySignature(updated) || old.status !== updated.status) {
+      purchaseStockMovements(old, -1).forEach(m => addMovement({ ...m, id: `${m.id}-rev`, remarks: `${m.remarks} (reversal)` }));
+      purchaseStockMovements(updated, 1).forEach(m => addMovement(m));
+    }
     recordAudit('Purchases', 'PURCHASE_UPDATED', updated.purchaseNumber, `${updated.supplierName} · ₹${(Number(updated.grandTotal) || 0).toFixed(2)}`);
   };
 

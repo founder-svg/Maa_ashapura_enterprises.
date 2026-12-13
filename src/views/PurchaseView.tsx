@@ -218,7 +218,7 @@ export const PurchaseView: React.FC = () => {
     setVehicleNo(p.vehicleNo || '');
     setIsInterState(p.isInterState);
     setPaymentMode(p.paymentMode);
-    setAmountPaidCustom(p.amountPaid > 0 && p.amountPaid < p.grandTotal ? String(p.amountPaid) : '');
+    setAmountPaidCustom(p.amountPaid > 0 ? String(p.amountPaid) : '');
     setItems(p.items.map(it => ({
       id: it.id,
       productId: it.productId,

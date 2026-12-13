@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useLPGStore } from '../store/useLPGStore';
 import { formatINR } from '../utils/gstCalculator';
+import { printElementById } from '../utils/printUtils';
 
 export const ReportsView: React.FC = () => {
   const { invoices, products, customers } = useLPGStore();
@@ -46,7 +47,7 @@ export const ReportsView: React.FC = () => {
   }, [activeInvoices]);
 
   return (
-    <div className="space-y-6">
+    <div id="report-print-root" className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
         <div>
@@ -59,8 +60,8 @@ export const ReportsView: React.FC = () => {
         </div>
 
         <button
-          onClick={() => window.print()}
-          className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all"
+          onClick={() => printElementById('report-print-root')}
+          className="no-print flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Print / Export Report</span>
