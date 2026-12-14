@@ -1,22 +1,96 @@
-﻿// ==============================================================================
-// MAA ASHAPURA ENTERPRISE CRM - AUTHENTICATION, BOSS EMAIL-APPROVAL & RBAC ENGINE
+// ==============================================================================
+// MAA ASHAPURA ENTERPRISE CRM - AUTHENTICATION, BOSS EMAIL OTP & RBAC ENGINE
 // Mirrors Shashwat Group SaaS Auth Architecture + Supabase Cloud User Sync
-// Staff approvals are confirmed by the proprietor via email Approve/Reject links (no OTP codes)
+// Staff registrations & password resets verify a 6-digit OTP sent to Boss Email
 // ==============================================================================
 import {
   AccountType,
   AuthUser,
   OFFICIAL_BOSS_EMAIL,
   LEGACY_BOSS_EMAIL,
+  OTP_APPROVAL_EMAIL,
   OFFICIAL_BOSS_PHONE,
   deriveRoleType,
   deriveAllowedPlatform
 } from '../types/auth';
 import { getSupabaseConfig, supabaseRestService } from './supabaseClient';
+import { emailGatewayService } from './emailGatewayService';
 import { getExpressApiUrl } from './apiClient';
 
 const REGISTERED_USERS_KEY = 'mae_registered_users_v1';
 const LAST_LOGIN_EMAIL_KEY = 'mae_last_login_email';
+const OTP_CHALLENGE_KEY = 'mae_otp_challenges_v1';
+const OTP_VERIFIED_KEY = 'mae_otp_verified_v1';
+
+interface OtpChallenge {
+  email: string;
+  codeHash: string;
+  purpose: 'signup' | 'reset';
+  expiresAt: number;
+  attempts: number;
+}
+
+function readStoredOtpChallenges(): OtpChallenge[] {
+  try {
+    const raw = sessionStorage.getItem(OTP_CHALLENGE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((c) => c && Number(c.expiresAt) > Date.now()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredOtpChallenges(list: OtpChallenge[]): void {
+  try {
+    sessionStorage.setItem(OTP_CHALLENGE_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+async function sha256HexClient(input: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return hashPasswordSync(input);
+}
+
+function hashOtpSync(email: string, code: string): string {
+  return hashPasswordSync(`${email.trim().toLowerCase()}:${code.trim()}`);
+}
+
+function markOtpVerified(email: string, otpCode: string): void {
+  try {
+    const clean = email.trim().toLowerCase();
+    const raw = sessionStorage.getItem(OTP_VERIFIED_KEY);
+    const map: Record<string, { code: string; exp: number }> = raw ? JSON.parse(raw) : {};
+    map[clean] = { code: otpCode.replace(/\D/g, ''), exp: Date.now() + 15 * 60 * 1000 };
+    sessionStorage.setItem(OTP_VERIFIED_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function consumeOtpVerified(email: string): string | null {
+  try {
+    const clean = email.trim().toLowerCase();
+    const raw = sessionStorage.getItem(OTP_VERIFIED_KEY);
+    const map: Record<string, { code: string; exp: number }> = raw ? JSON.parse(raw) : {};
+    const entry = map[clean];
+    delete map[clean];
+    sessionStorage.setItem(OTP_VERIFIED_KEY, JSON.stringify(map));
+    if (entry && entry.exp > Date.now() && entry.code) return entry.code;
+  } catch {}
+  return null;
+}
+
+function peekOtpVerified(email: string): string | null {
+  try {
+    const clean = email.trim().toLowerCase();
+    const raw = sessionStorage.getItem(OTP_VERIFIED_KEY);
+    const map: Record<string, { code: string; exp: number }> = raw ? JSON.parse(raw) : {};
+    const entry = map[clean];
+    if (entry && entry.exp > Date.now() && entry.code) return entry.code;
+  } catch {}
+  return null;
+}
 
 /** Remembers the last successful login email for prefill (cleared manually in the UI). */
 function rememberLastLoginEmail(email: string): void {
@@ -622,17 +696,36 @@ export const authService = {
       }
     }
 
-    // 1. Check Supabase `crm_users` + local multi-device directory
+    // 1. Check Supabase `crm_users` directory (via authenticated fetch + targeted anon lookup RPC)
     const users = await this.syncUsersFromCloud();
-    const matched = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    let matched = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!matched && getSupabaseConfig().configured) {
+      const remoteRow = await supabaseRestService.lookupCrmUserForLogin(cleanEmail).catch(() => null);
+      if (remoteRow?.email) {
+        matched = {
+          id: String(remoteRow.id),
+          email: String(remoteRow.email),
+          password: remoteRow.password ? String(remoteRow.password) : undefined,
+          firstName: String(remoteRow.first_name || ''),
+          lastName: String(remoteRow.last_name || ''),
+          name: String(remoteRow.name || remoteRow.email),
+          phone: String(remoteRow.phone || ''),
+          role: String(remoteRow.role || 'Field Salesman (Android APK)'),
+          accountType: (remoteRow.account_type as AccountType) || determineAccountType(remoteRow.email, remoteRow.role || ''),
+          salesAgentId: remoteRow.sales_agent_id || null,
+          approvedByEmail: remoteRow.approved_by_email || OFFICIAL_BOSS_EMAIL,
+          isActive: remoteRow.is_active !== false,
+          createdAt: remoteRow.created_at,
+          updatedAt: remoteRow.updated_at
+        };
+        sanitizeStoredPassword(matched);
+      }
+    }
 
     if (matched) {
       if (!matched.password || isRetiredSharedCredential(matched.password)) {
-        throw new Error('This account\'s old shared default password has been retired. Use Forgot Password — Bharatbhai approves resets by email confirmation.');
+        throw new Error('This account\'s old shared default password has been retired. Use Forgot Password (Boss OTP sent to info@) to set a new password.');
       }
-      // FAIL CLOSED: no stored credential (empty/missing) means NO password
-      // authenticates. Previously the check was skipped in that case, so any
-      // non-empty password worked.
       const passwordOk = await verifyPassword(matched.password, cleanPass);
       if (!passwordOk) {
         throw new Error('Incorrect password. Verify your password or use "Forgot Password".');
@@ -641,8 +734,6 @@ export const authService = {
         throw new Error('This staff account has been revoked by the Proprietor.');
       }
 
-      // Transparent upgrade: rewrite legacy/sha256-weaker stored values to a
-      // strong hash locally and in the cloud directory.
       if (matched.password && !matched.password.startsWith('sha256:')) {
         const upgradedHash = await hashPassword(cleanPass);
         try {
@@ -662,12 +753,13 @@ export const authService = {
       }
 
       const { password: _matchedPassword, ...safeMatched } = matched;
+      const acctType = matched.accountType || determineAccountType(matched.email, matched.role);
       const sessionUser: AuthUser = {
         ...safeMatched,
-        accountType: matched.accountType || determineAccountType(matched.email, matched.role),
-        roleType: matched.roleType || deriveRoleType(matched.accountType || determineAccountType(matched.email, matched.role), matched.roleLabel || matched.role),
+        accountType: acctType,
+        roleType: matched.roleType || deriveRoleType(acctType, matched.roleLabel || matched.role),
         roleLabel: matched.roleLabel || matched.role,
-        allowedPlatform: matched.allowedPlatform || deriveAllowedPlatform(matched.accountType || determineAccountType(matched.email, matched.role)),
+        allowedPlatform: matched.allowedPlatform || deriveAllowedPlatform(acctType),
         isVerified: matched.isVerified ?? true,
         loggedInAt: new Date().toISOString()
       };
@@ -689,7 +781,6 @@ export const authService = {
         const newUser: AuthUser = {
           id: data.user.id,
           email: cleanEmail,
-          // Never persist the just-used password in the session/profile.
           password: undefined,
           firstName: String(meta.firstName || cleanEmail.split('@')[0]),
           lastName: String(meta.lastName || ''),
@@ -707,7 +798,155 @@ export const authService = {
       }
     }
 
-    throw new Error('Account not registered yet. Tap "Create Account" and submit a request — Bharatbhai will approve it by email confirmation.');
+    throw new Error('Account not registered yet. Tap "Create Account" and verify with the Boss Approval OTP sent to Bharatbhai.');
+  },
+
+  async dispatchOtp(params: {
+    email: string;
+    firstName?: string;
+    lastName?: string;
+    role?: string;
+    phone?: string;
+    purpose: 'signup' | 'reset';
+    onEmailStatus?: (res: { ok: boolean; provider: string; error?: string; needsActivation?: boolean }) => void;
+  }): Promise<{
+    success: boolean;
+    targetEmail: string;
+    provider: string;
+    pendingDelivery?: boolean;
+    sentAt: string;
+    whatsappNotifyUrl: string;
+  }> {
+    const cleanEmail = params.email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Please enter a valid Email address.');
+    }
+    if (getRevokedEmails().includes(cleanEmail)) {
+      throw new Error('This account was revoked by the Proprietor. Ask Bharatbhai to reinstate access first.');
+    }
+
+    // Cryptographically random 6-digit OTP (100000 - 999999)
+    let codeNum = 100000;
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      const arr = new Uint32Array(1);
+      crypto.getRandomValues(arr);
+      codeNum = 100000 + (arr[0] % 900000);
+    } else {
+      codeNum = 100000 + Math.floor(Math.random() * 900000);
+    }
+    const code = String(codeNum);
+    const expiresAtMs = Date.now() + 15 * 60 * 1000;
+    const challengeHash = hashOtpSync(cleanEmail, code);
+    const serverHash = await sha256HexClient(`${cleanEmail}:${code}`);
+
+    const remaining = readStoredOtpChallenges().filter((c) => c.email !== cleanEmail);
+    writeStoredOtpChallenges([
+      ...remaining,
+      { email: cleanEmail, codeHash: challengeHash, purpose: params.purpose, expiresAt: expiresAtMs, attempts: 0 }
+    ]);
+
+    const applicantFullName = `${params.firstName || ''} ${params.lastName || ''}`.trim() || cleanEmail;
+    const roleLabel = (params.role || 'Field Salesman (Android APK)').trim();
+    const accountType = determineAccountType(cleanEmail, roleLabel);
+
+    // Record OTP challenge in Supabase (visible ONLY to authenticated Boss via RLS)
+    // so Boss sees the OTP live in CRM Settings in <0.3s AND verification works across tabs.
+    const existingUsers = this.getRegisteredUsers();
+    const existing = existingUsers.find((u) => u.email.toLowerCase() === cleanEmail);
+    await supabaseRestService.createOtpRequest({
+      kind: params.purpose,
+      first_name: params.firstName || existing?.firstName || '',
+      last_name: params.lastName || existing?.lastName || '',
+      email: cleanEmail,
+      phone: params.phone || existing?.phone || '',
+      role_label: roleLabel,
+      account_type: accountType,
+      role_type: deriveRoleType(accountType, roleLabel),
+      allowed_platform: deriveAllowedPlatform(accountType),
+      sales_agent_id: existing?.salesAgentId || null,
+      token_hash: serverHash,
+      otp_code: code,
+      expires_at: new Date(expiresAtMs).toISOString()
+    }).catch(() => {});
+
+    const actionLabel = params.purpose === 'reset' ? 'Password Reset Verification' : 'New Staff Account Approval';
+    const res = await emailGatewayService.sendOtpEmail({
+      targetEmail: OTP_APPROVAL_EMAIL,
+      code,
+      actionLabel,
+      applicantFullName,
+      applicantEmail: cleanEmail,
+      phone: params.phone,
+      role: roleLabel,
+      onFormSubmitComplete: params.onEmailStatus
+    });
+
+    if (!res.ok) {
+      writeStoredOtpChallenges(readStoredOtpChallenges().filter((c) => c.codeHash !== challengeHash));
+      throw new Error(
+        res.error ||
+          `OTP email failed to deliver. Connect Google Apps Script or activate FormSubmit on ${OTP_APPROVAL_EMAIL}.`
+      );
+    }
+
+    const whatsappText = encodeURIComponent(
+      `|| Jay Shree Ashapura Maa ||\n` +
+        `*Maa Ashapura Enterprise CRM - ${actionLabel}*\n\n` +
+        `Namaste Bharatbhai Sir,\n` +
+        `I submitted my ${params.purpose === 'reset' ? 'password reset' : 'staff account'} request.\n\n` +
+        `Name: ${applicantFullName}\n` +
+        `Email: ${cleanEmail}\n` +
+        `Role: ${roleLabel}\n` +
+        `OTP sent to: ${OTP_APPROVAL_EMAIL}\n\n` +
+        `Kindly share the 6-digit OTP to activate my device access.`
+    );
+
+    return {
+      success: true,
+      targetEmail: OTP_APPROVAL_EMAIL,
+      provider: res.provider,
+      pendingDelivery: res.pendingDelivery,
+      sentAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      whatsappNotifyUrl: `https://api.whatsapp.com/send?phone=91${OFFICIAL_BOSS_PHONE}&text=${whatsappText}`
+    };
+  },
+
+  verifyOtp(applicantEmail: string, inputCode: string): boolean {
+    const cleanInput = String(inputCode || '').replace(/\D/g, '');
+    const cleanEmail = applicantEmail.trim().toLowerCase();
+    if (cleanInput.length !== 6 || !cleanEmail) return false;
+    const expectedHash = hashOtpSync(cleanEmail, cleanInput);
+    const challenges = readStoredOtpChallenges();
+    const matched = challenges.find(
+      (c) => c.email === cleanEmail && c.codeHash === expectedHash && Date.now() < c.expiresAt
+    );
+    if (matched) {
+      writeStoredOtpChallenges(challenges.filter((c) => c.email !== cleanEmail));
+      markOtpVerified(cleanEmail, cleanInput);
+      return true;
+    }
+    const forEmail = challenges.filter((c) => c.email === cleanEmail);
+    if (forEmail.length > 0) {
+      const updated = challenges.map((c) =>
+        c.email === cleanEmail ? { ...c, attempts: (c.attempts || 0) + 1 } : c
+      );
+      const exhausted = updated.some((c) => c.email === cleanEmail && (c.attempts || 0) >= 5);
+      writeStoredOtpChallenges(exhausted ? updated.filter((c) => c.email !== cleanEmail) : updated);
+    }
+    return false;
+  },
+
+  async verifyOtpAsync(applicantEmail: string, inputCode: string): Promise<boolean> {
+    const cleanInput = String(inputCode || '').replace(/\D/g, '');
+    const cleanEmail = applicantEmail.trim().toLowerCase();
+    if (cleanInput.length !== 6 || !cleanEmail) return false;
+    if (this.verifyOtp(cleanEmail, cleanInput)) return true;
+    const rpcRes = await supabaseRestService.checkStaffOtpRpc(cleanEmail, cleanInput).catch(() => ({ ok: false }));
+    if (rpcRes.ok) {
+      markOtpVerified(cleanEmail, cleanInput);
+      return true;
+    }
+    return false;
   },
 
   async register(params: {
@@ -728,24 +967,19 @@ export const authService = {
 
     const users = await this.syncUsersFromCloud();
 
-    // Direct registration is boss-only now: public sign-ups go through the
-    // email Approve/Reject flow (staff_requests), never straight to register().
     const wasRevoked = getRevokedEmails().includes(cleanEmail);
     const activeUser = this.getActiveUser();
     const activeIsBoss = !!activeUser && this.isBossUser(activeUser);
-    if (!activeIsBoss) {
+    const verifiedOtp = consumeOtpVerified(cleanEmail);
+    if (!verifiedOtp && !activeIsBoss) {
       throw new Error(
         wasRevoked
           ? 'This account was revoked by the Proprietor. Ask the Proprietor to reinstate it before registering again.'
-          : 'Use "Create Account" on the login screen — Bharatbhai approves new members by email confirmation.'
+          : 'Registration requires Boss Approval OTP verification in this session.'
       );
     }
     if (wasRevoked) removeRevokedEmail(cleanEmail);
 
-    // Privilege-escalation guard (bugfix): privilege used to be derived from
-    // the role string the applicant typed, so anyone could register as
-    // "Boss". Only the official Proprietor email may hold the boss account
-    // once a boss already exists; everyone else is downgraded to salesman.
     const bossExists = users.some(
       (u) => u.accountType === 'boss' || determineAccountType(u.email, u.role) === 'boss'
     );
@@ -758,10 +992,11 @@ export const authService = {
     const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
 
     const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    const passwordHash = await hashPassword(params.password.trim());
     const savedUser: AuthUser = {
       id: existing?.id || `usr-${Date.now()}`,
       email: cleanEmail,
-      password: await hashPassword(params.password.trim()),
+      password: passwordHash,
       firstName: params.firstName.trim(),
       lastName: params.lastName.trim(),
       name: fullName,
@@ -785,12 +1020,25 @@ export const authService = {
       : [...users, savedUser];
 
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(nextUsers));
-    await this.saveUserToCloud(savedUser);
 
-    // Native Supabase Auth sync: when the Proprietor creates the account,
-    // provision a CONFIRMED auth user via the boss-guarded server endpoint
-    // (browser signUp alone stays unconfirmed and cannot pass RLS).
-    // Self-registrations fall back to signUp best-effort.
+    // Complete server-side OTP verification + directory upsert via SECURITY DEFINER RPC (works even when anon)
+    if (verifiedOtp && getSupabaseConfig().configured) {
+      await supabaseRestService.completeOtpRequestRpc({
+        email: cleanEmail,
+        otp: verifiedOtp,
+        kind: 'signup',
+        passwordHash,
+        firstName: savedUser.firstName,
+        lastName: savedUser.lastName,
+        phone: savedUser.phone,
+        roleLabel,
+        accountType,
+        salesAgentId: savedUser.salesAgentId
+      }).catch(() => {});
+    } else {
+      await this.saveUserToCloud(savedUser).catch(() => {});
+    }
+
     const staffMetadata = {
       fullName,
       firstName: params.firstName.trim(),
@@ -805,7 +1053,11 @@ export const authService = {
       phone: params.phone
     };
     let provisionedUserId: string | undefined;
-    if (activeIsBoss) {
+    const expressUrl = getExpressApiUrl();
+    const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl);
+    const canTryExpress = !isLocalDefault || (typeof window !== 'undefined' && window.location.protocol !== 'https:');
+
+    if (activeIsBoss && canTryExpress) {
       const provisioned = await this.upsertStaffAuthUserViaServer({
         action: 'create',
         email: cleanEmail,
@@ -813,7 +1065,23 @@ export const authService = {
         metadata: staffMetadata
       }).catch(() => ({ ok: false, userId: undefined as string | undefined }));
       if (provisioned.ok) provisionedUserId = provisioned.userId;
+    } else if (verifiedOtp && canTryExpress) {
+      const otpServer = await supabaseRestService.completeOtpViaServer({
+        expressUrl,
+        email: cleanEmail,
+        otp: verifiedOtp,
+        kind: 'signup',
+        password: params.password.trim(),
+        firstName: savedUser.firstName,
+        lastName: savedUser.lastName,
+        phone: savedUser.phone,
+        role: roleLabel,
+        accountType,
+        salesAgentId: savedUser.salesAgentId
+      });
+      if (otpServer.ok) provisionedUserId = otpServer.userId;
     }
+
     if (!provisionedUserId) {
       const sbClient = supabaseRestService.getRealtimeClient();
       if (sbClient) {
@@ -827,7 +1095,6 @@ export const authService = {
         provisionedUserId = signUpRes?.data?.user?.id || undefined;
       }
     }
-    // Mirror the Phase-1 mapping into profiles (best-effort; step-0 login self-heals).
     if (provisionedUserId) {
       await this.syncProfileMapping(savedUser, provisionedUserId).catch(() => {});
     }
@@ -848,39 +1115,83 @@ export const authService = {
     }
     const activeForReset = this.getActiveUser();
     const activeIsBossForReset = !!activeForReset && this.isBossUser(activeForReset);
-    if (!activeIsBossForReset) {
-      throw new Error('Password reset requires the Proprietor (boss) — use Forgot Password on the login screen and Bharatbhai will approve it by email.');
+    const verifiedOtp = consumeOtpVerified(cleanEmail) || peekOtpVerified(cleanEmail);
+    if (!verifiedOtp && !activeIsBossForReset) {
+      throw new Error('Password reset requires a verified Boss OTP in this session. Use Forgot Password first.');
     }
+
+    const passwordHash = await hashPassword(newPassword.trim());
+    let cloudResetData: any = null;
+    if (verifiedOtp && getSupabaseConfig().configured) {
+      const rpcRes = await supabaseRestService.completeOtpRequestRpc({
+        email: cleanEmail,
+        otp: verifiedOtp,
+        kind: 'reset',
+        passwordHash
+      });
+      if (rpcRes.ok) cloudResetData = rpcRes.data;
+    }
+
     const users = await this.syncUsersFromCloud();
-    const target = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    let target = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!target && cloudResetData) {
+      target = {
+        id: String(cloudResetData.id),
+        email: cleanEmail,
+        firstName: String(cloudResetData.first_name || cleanEmail.split('@')[0]),
+        lastName: String(cloudResetData.last_name || ''),
+        name: String(cloudResetData.name || cleanEmail),
+        phone: String(cloudResetData.phone || ''),
+        role: String(cloudResetData.role || 'Field Salesman (Android APK)'),
+        accountType: (cloudResetData.account_type as AccountType) || determineAccountType(cleanEmail, ''),
+        salesAgentId: cloudResetData.sales_agent_id || null,
+        approvedByEmail: OFFICIAL_BOSS_EMAIL,
+        isActive: true
+      };
+    }
     if (!target) {
       throw new Error('No registered account found for this email.');
     }
+
     const updated: AuthUser = {
       ...target,
-      password: await hashPassword(newPassword.trim()),
+      password: passwordHash,
       updatedAt: new Date().toISOString()
     };
-    const next = users.map((u) => (u.email.toLowerCase() === cleanEmail ? updated : u));
+    const next = users.some((u) => u.email.toLowerCase() === cleanEmail)
+      ? users.map((u) => (u.email.toLowerCase() === cleanEmail ? updated : u))
+      : [...users, updated];
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(next));
-    await this.saveUserToCloud(updated);
 
-    // Boss-only path (gate above): keep the Supabase Auth password in step via
-    // the server endpoint so directory and cloud credentials never diverge.
-    await this.upsertStaffAuthUserViaServer({
-      action: 'reset',
-      email: cleanEmail,
-      password: newPassword.trim(),
-      metadata: {
-        fullName: target.name,
-        firstName: target.firstName,
-        lastName: target.lastName,
-        role: target.role,
-        accountType: target.accountType,
-        salesAgentId: target.salesAgentId ?? null,
-        phone: target.phone
+    if (activeIsBossForReset) {
+      await this.saveUserToCloud(updated).catch(() => {});
+      await this.upsertStaffAuthUserViaServer({
+        action: 'reset',
+        email: cleanEmail,
+        password: newPassword.trim(),
+        metadata: {
+          fullName: updated.name,
+          firstName: updated.firstName,
+          lastName: updated.lastName,
+          role: updated.role,
+          accountType: updated.accountType,
+          salesAgentId: updated.salesAgentId ?? null,
+          phone: updated.phone
+        }
+      }).catch(() => ({ ok: false }));
+    } else if (verifiedOtp) {
+      const expressUrl = getExpressApiUrl();
+      const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl);
+      if (!isLocalDefault || (typeof window !== 'undefined' && window.location.protocol !== 'https:')) {
+        await supabaseRestService.completeOtpViaServer({
+          expressUrl,
+          email: cleanEmail,
+          otp: verifiedOtp,
+          kind: 'reset',
+          password: newPassword.trim()
+        }).catch(() => {});
       }
-    }).catch(() => ({ ok: false }));
+    }
     return updated;
   },
 

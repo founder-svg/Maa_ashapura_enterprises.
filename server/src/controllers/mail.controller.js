@@ -1,20 +1,14 @@
 /**
- * OTP email dispatch via Resend (Phase 2 mail hardening).
- *
- * Why: the browser-side FormSubmit fallback needs a one-time activation per
- * recipient and silently stalls OTPs until activated. This endpoint sends the
- * Boss-OTP email server-side to a FIXED recipient (the proprietor inbox)
- * through Resend — no activation step, no arbitrary-recipient relay.
- *
- * Env: RESEND_API_KEY (required), OTP_FROM_EMAIL (optional, domain must be
- * verified in Resend), OTP_TO_EMAIL (optional override of the fixed inbox).
- * Without RESEND_API_KEY the endpoint returns 503 and clients fall back to
- * the Apps Script / FormSubmit gateways.
+ * OTP & approval email dispatch via Resend API OR Nodemailer SMTP (Gmail / custom SMTP).
+ * Sends Boss-OTP and approval emails server-side to the FIXED proprietor inbox
+ * (`OTP_TO_EMAIL` defaulting to `info@maaashapuraentrprises.online`) in ~0.5–1.5s.
  */
+const nodemailer = require('nodemailer');
 const config = require('../config');
 
 const OTP_TO = process.env.OTP_TO_EMAIL || 'info@maaashapuraentrprises.online';
-const OTP_FROM = process.env.OTP_FROM_EMAIL || 'Maa Ashapura CRM OTP <otp@maaashapuraentrprises.online>';
+const OTP_CC = (process.env.OTP_CC_EMAIL || '').trim();
+const OTP_FROM = process.env.OTP_FROM_EMAIL || process.env.EMAIL_FROM || 'Maa Ashapura CRM OTP <otp@maaashapuraentrprises.online>';
 
 function escapeHtml(v) {
   return String(v ?? '')
@@ -25,7 +19,7 @@ function escapeHtml(v) {
     .replace(/'/g, '&#39;');
 }
 
-// Simple per-IP rate limit: 10 OTP emails / 15 minutes.
+// Simple per-IP rate limit: 15 OTP emails / 15 minutes.
 const hits = new Map();
 function rateLimited(ip) {
   const now = Date.now();
@@ -35,8 +29,113 @@ function rateLimited(ip) {
     return false;
   }
   rec.count += 1;
-  return rec.count > 10;
+  return rec.count > 15;
 }
+
+let smtpTransporter = null;
+function getSmtpTransporter() {
+  const pass = (process.env.SMTP_PASS || '').trim();
+  const user = (process.env.SMTP_USER || '').trim();
+  const host = (process.env.SMTP_HOST || '').trim();
+  if (!pass || !user) return null;
+  if (smtpTransporter) return smtpTransporter;
+  const port = Number(process.env.SMTP_PORT || 465);
+  smtpTransporter = nodemailer.createTransport({
+    host: host || 'smtp.gmail.com',
+    port,
+    secure: port === 465,
+    auth: { user, pass }
+  });
+  return smtpTransporter;
+}
+
+async function dispatchServerEmail({ subject, html, text }) {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const ccList = OTP_CC && OTP_CC.toLowerCase() !== OTP_TO.toLowerCase() ? [OTP_CC] : undefined;
+
+  if (resendKey) {
+    const payload = { from: OTP_FROM, to: [OTP_TO], subject, html, text };
+    if (ccList) payload.cc = ccList;
+    const upstream = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (upstream.ok) return { ok: true, provider: 'server_resend' };
+    const detail = await upstream.text().catch(() => '');
+    throw new Error(`Resend rejected (HTTP ${upstream.status}). ${detail.slice(0, 180)}`);
+  }
+
+  const transporter = getSmtpTransporter();
+  if (transporter) {
+    const fromAddr = (process.env.EMAIL_FROM || process.env.SMTP_USER || OTP_FROM).trim();
+    await transporter.sendMail({
+      from: fromAddr,
+      to: OTP_TO,
+      cc: ccList,
+      subject,
+      text,
+      html
+    });
+    return { ok: true, provider: 'server_smtp' };
+  }
+
+  return null;
+}
+
+function buildOtpHtml({ actionLabel, cleanCode, applicantFullName, applicantEmail, phone, role }) {
+  const label = escapeHtml(actionLabel || 'Boss Approval OTP');
+  const name = escapeHtml(applicantFullName || applicantEmail || 'Staff member');
+  return `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:2px solid #F59E0B;border-radius:14px;overflow:hidden;">
+      <div style="background:#061A48;color:#FFFFFF;padding:18px 22px;">
+        <p style="margin:0;color:#FBBF24;font-size:11px;font-weight:bold;letter-spacing:1px;">|| JAY SHREE ASHAPURA MAA ||</p>
+        <h2 style="margin:4px 0 0;font-size:18px;">Maa Ashapura Enterprise — Go Gas CRM</h2>
+        <p style="margin:4px 0 0;color:#CBD5E1;font-size:12px;">${label}</p>
+      </div>
+      <div style="padding:20px 22px;background:#FFFBEB;">
+        <p style="margin:0 0 12px;font-size:13px;color:#1E293B;">Namaste Bharatbhai Sir, a team member requested access:</p>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;background:#FFFFFF;border-radius:8px;margin-bottom:14px;">
+          <tr><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;">Name</td><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;">${name}</td></tr>
+          <tr><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;">Email</td><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;">${escapeHtml(applicantEmail || '-')}</td></tr>
+          <tr><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;">Phone</td><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;">${escapeHtml(phone || 'N/A')}</td></tr>
+          <tr><td style="padding:8px 12px;font-weight:bold;">Role</td><td style="padding:8px 12px;">${escapeHtml(role || '-')}</td></tr>
+        </table>
+        <div style="margin:16px 0;padding:16px;text-align:center;background:#061A48;color:#FBBF24;border-radius:10px;">
+          <p style="margin:0 0 6px;font-size:11px;color:#E2E8F0;text-transform:uppercase;letter-spacing:1px;">6-Digit Approval OTP (Valid 15 Minutes)</p>
+          <div style="font-size:32px;font-weight:900;letter-spacing:7px;">${cleanCode}</div>
+        </div>
+        <p style="margin:0;font-size:11px;color:#64748B;">Share this 6-digit OTP with ${name} only if you approve their CRM access.</p>
+      </div>
+    </div>`;
+}
+
+/**
+ * POST /api/auth/send-otp { code, actionLabel, applicantFullName, applicantEmail, phone, role }
+ */
+exports.sendOtpEmail = async (req, res) => {
+  try {
+    if (rateLimited(req.ip || 'unknown')) {
+      return res.status(429).json({ success: false, message: 'Too many OTP requests. Please wait a few minutes.' });
+    }
+    const { code, actionLabel, applicantFullName, applicantEmail, phone, role } = req.body || {};
+    const cleanCode = String(code || '').replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      return res.status(400).json({ success: false, message: 'A 6-digit OTP code is required.' });
+    }
+    const subject = `Maa Ashapura Enterprise - ${actionLabel || 'Approval OTP'} OTP: ${cleanCode} (${applicantFullName || applicantEmail || ''})`;
+    const html = buildOtpHtml({ actionLabel, cleanCode, applicantFullName, applicantEmail, phone, role });
+    const text = `Namaste Bharatbhai Sir,\n\n${applicantFullName || ''} (${applicantEmail || ''}, Phone: ${phone || 'N/A'}, Role: ${role || ''}) requested ${actionLabel || 'access'}.\n\n6-Digit Approval OTP: ${cleanCode} (valid 15 minutes)`;
+
+    const result = await dispatchServerEmail({ subject, html, text });
+    if (!result) {
+      return res.status(503).json({ success: false, message: 'Server email (RESEND_API_KEY / SMTP_PASS) is not configured.', unavailable: true });
+    }
+    return res.json({ success: true, provider: result.provider });
+  } catch (err) {
+    return res.status(502).json({ success: false, message: err.message || 'OTP email failed.' });
+  }
+};
 
 function buildApprovalHtml({ kind, applicantName, applicantEmail, phone, roleLabel, approveUrl, rejectUrl }) {
   const isReset = kind === 'reset';
@@ -88,10 +187,6 @@ function buildApprovalHtml({ kind, applicantName, applicantEmail, phone, roleLab
  */
 exports.sendApprovalEmail = async (req, res) => {
   try {
-    const apiKey = process.env.RESEND_API_KEY || '';
-    if (!apiKey) {
-      return res.status(503).json({ success: false, message: 'Server email (Resend) is not configured.', unavailable: true });
-    }
     if (rateLimited(req.ip || 'unknown')) {
       return res.status(429).json({ success: false, message: 'Too many requests. Please wait a few minutes.' });
     }
@@ -103,17 +198,12 @@ exports.sendApprovalEmail = async (req, res) => {
     const subject = `Maa Ashapura CRM — ${isReset ? 'Password Reset' : 'New Team Member'} Approval Needed: ${applicantName || applicantEmail}`;
     const html = buildApprovalHtml({ kind: isReset ? 'reset' : 'signup', applicantName: applicantName || applicantEmail, applicantEmail, phone, roleLabel, approveUrl, rejectUrl });
     const text = `${applicantName || applicantEmail} (${applicantEmail}, ${phone || 'N/A'}, ${roleLabel || ''}) wants to ${isReset ? 'reset their password' : 'join the Maa Ashapura CRM team'}.\nApprove: ${approveUrl}\nReject: ${rejectUrl}`;
-    const upstream = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: OTP_FROM, to: [OTP_TO], subject, html, text })
-    });
-    if (!upstream.ok) {
-      const detail = await upstream.text().catch(() => '');
-      return res.status(502).json({ success: false, message: `Resend rejected (HTTP ${upstream.status}). ${detail.slice(0, 200)}` });
+    const result = await dispatchServerEmail({ subject, html, text });
+    if (!result) {
+      return res.status(503).json({ success: false, message: 'Server email (RESEND_API_KEY / SMTP_PASS) is not configured.', unavailable: true });
     }
-    return res.json({ success: true, provider: 'resend' });
+    return res.json({ success: true, provider: result.provider });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message || 'Approval email failed.' });
+    return res.status(502).json({ success: false, message: err.message || 'Approval email failed.' });
   }
 };

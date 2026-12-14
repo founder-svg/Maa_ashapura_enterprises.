@@ -29,7 +29,9 @@ if (compression) app.use(compression());
 app.use(cors({
   origin(origin, callback) {
     if (!origin) return callback(null, true);
-    const isAllowedHost = /^https:\/\/[^/]+\.(github\.io|netlify\.app)$/.test(origin);
+    const isAllowedHost =
+      /^https:\/\/[^/]+\.(github\.io|netlify\.app)$/.test(origin) ||
+      /^https:\/\/(www\.)?maaashapuraentrprises\.online$/.test(origin);
     const isLocalDev = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
     if (config.corsOrigins.includes(origin) || isAllowedHost || isLocalDev) {
       return callback(null, true);

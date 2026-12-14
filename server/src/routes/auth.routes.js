@@ -13,6 +13,8 @@ router.post('/staff-upsert', staffController.upsertStaffAuthUser);
 // (The old Boss-OTP email endpoint was removed — approvals are email-link based.)
 router.post('/staff-approval', staffController.decideStaffRequest);
 router.post('/staff-approval-by-boss', staffController.decideStaffRequestByBoss);
+router.post('/send-otp', mailController.sendOtpEmail);
+router.post('/otp-complete', staffController.completeOtpAuth);
 router.post('/send-approval-email', mailController.sendApprovalEmail);
 
 module.exports = router;

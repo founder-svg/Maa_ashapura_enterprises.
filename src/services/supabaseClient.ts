@@ -550,6 +550,213 @@ export const supabaseRestService = {
   },
 
   /**
+   * Creates a Boss OTP challenge row in staff_requests (readable only by Boss RLS).
+   * Returns the request id.
+   */
+  async createOtpRequest(row: {
+    kind: 'signup' | 'reset';
+    first_name?: string;
+    last_name?: string;
+    email: string;
+    phone?: string;
+    role_label?: string;
+    account_type?: string;
+    role_type?: string;
+    allowed_platform?: string;
+    sales_agent_id?: string | null;
+    token_hash: string;
+    otp_code: string;
+    expires_at: string;
+  }): Promise<{ ok: boolean; id?: string; error?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false, error: 'Supabase is not configured on this device.' };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/create_otp_request`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          p_kind: row.kind,
+          p_first_name: row.first_name || '',
+          p_last_name: row.last_name || '',
+          p_email: row.email,
+          p_phone: row.phone || '',
+          p_role_label: row.role_label || '',
+          p_account_type: row.account_type || 'salesman',
+          p_role_type: row.role_type || null,
+          p_allowed_platform: row.allowed_platform || null,
+          p_sales_agent_id: row.sales_agent_id || null,
+          p_token_hash: row.token_hash,
+          p_otp_code: row.otp_code,
+          p_expires_at: row.expires_at
+        })
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      const id = typeof body === 'string' ? body : (body?.id || null);
+      return { ok: Boolean(id), id: id || undefined, error: id ? undefined : 'Insert returned no id.' };
+    } catch (err: any) {
+      return { ok: false, error: err?.message };
+    }
+  },
+
+  async checkStaffOtpRpc(email: string, otp: string): Promise<{ ok: boolean; kind?: string; message?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false, message: 'Supabase not configured' };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/check_staff_otp`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_email: email, p_otp: otp })
+      });
+      if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
+      const body = await res.json().catch(() => ({}));
+      return { ok: Boolean(body?.ok), kind: body?.kind, message: body?.message };
+    } catch (err: any) {
+      return { ok: false, message: err?.message };
+    }
+  },
+
+  async completeOtpRequestRpc(params: {
+    email: string;
+    otp: string;
+    kind: 'signup' | 'reset';
+    passwordHash: string;
+    firstName?: string;
+    lastName?: string;
+    phone?: string;
+    roleLabel?: string;
+    accountType?: string;
+    salesAgentId?: string | null;
+  }): Promise<{ ok: boolean; data?: any; message?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false, message: 'Supabase not configured' };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/complete_otp_request`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          p_email: params.email,
+          p_otp: params.otp,
+          p_kind: params.kind,
+          p_password_hash: params.passwordHash,
+          p_first_name: params.firstName || '',
+          p_last_name: params.lastName || '',
+          p_phone: params.phone || '',
+          p_role_label: params.roleLabel || 'Field Salesman (Android APK)',
+          p_account_type: params.accountType || 'salesman',
+          p_sales_agent_id: params.salesAgentId || null
+        })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body?.ok) {
+        return { ok: false, message: body?.message || `HTTP ${res.status}` };
+      }
+      return { ok: true, data: body };
+    } catch (err: any) {
+      return { ok: false, message: err?.message };
+    }
+  },
+
+  async completeOtpViaServer(params: {
+    expressUrl: string;
+    email: string;
+    otp: string;
+    kind: 'signup' | 'reset';
+    password: string;
+    firstName?: string;
+    lastName?: string;
+    phone?: string;
+    role?: string;
+    accountType?: string;
+    salesAgentId?: string | null;
+  }): Promise<{ ok: boolean; userId?: string; message?: string }> {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`${params.expressUrl.replace(/\/$/, '')}/api/auth/otp-complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          email: params.email,
+          otp: params.otp,
+          kind: params.kind,
+          password: params.password,
+          firstName: params.firstName || '',
+          lastName: params.lastName || '',
+          phone: params.phone || '',
+          role: params.role || '',
+          accountType: params.accountType || 'salesman',
+          salesAgentId: params.salesAgentId || null
+        })
+      }).catch(() => null);
+      window.clearTimeout(timer);
+      if (!res) return { ok: false };
+      const json = await res.json().catch(() => ({}));
+      return { ok: Boolean(res.ok && json?.success), userId: json?.userId, message: json?.message };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  async lookupCrmUserForLogin(email: string): Promise<any | null> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !email) return null;
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/lookup_crm_user_for_login`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_email: email })
+      });
+      if (!res.ok) return null;
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async getMailRelayPublic(): Promise<{ gasUrl?: string; relaySecret?: string } | null> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return null;
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/get_mail_relay_public`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}`, 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return data && typeof data === 'object' ? data : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async setMailRelayConfig(gasUrl: string, relaySecret: string): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/set_mail_relay_config`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ p_gas_url: gasUrl, p_relay_secret: relaySecret })
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  /**
    * Creates a pending staff approval request (Phase: email Approve/Reject flow).
    * Only the SHA-256 hash of the decision token is stored; the raw token goes
    * into the boss's email links. Returns the request id.
@@ -647,12 +854,12 @@ export const supabaseRestService = {
     }
   },
 
-  /** Pending staff approval requests (boss RLS SELECT). Newest first. */
+  /** Pending staff approval & OTP requests (boss RLS SELECT). Newest first. */
   async fetchPendingStaffRequests(): Promise<any[]> {
     const cfg = getSupabaseConfig();
     if (!cfg.configured) return [];
     try {
-      const res = await fetch(`${cfg.url}/rest/v1/staff_requests?status=eq.pending&select=id,kind,first_name,last_name,email,phone,role_label,account_type&order=created_at.asc&limit=50`, {
+      const res = await fetch(`${cfg.url}/rest/v1/staff_requests?status=eq.pending&select=id,kind,first_name,last_name,email,phone,role_label,account_type,otp_code,created_at&order=created_at.desc&limit=50`, {
         headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
       });
       if (!res.ok) return [];

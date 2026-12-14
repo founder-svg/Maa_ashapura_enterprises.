@@ -70,6 +70,8 @@ try {
   // Ignore PWA registration errors.
 }
 
+try { sessionStorage.removeItem('mae_boot_auto_recovered'); } catch {}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>

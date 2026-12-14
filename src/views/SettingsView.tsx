@@ -435,15 +435,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
               {pendingRequests.map((r: any) => (
                 <div key={r.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50/60">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900">
-                      {`${r.first_name || ''} ${r.last_name || ''}`.trim() || r.email}
-                      <span className={`ml-2 px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${r.kind === 'reset' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                    <p className="text-xs font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                      <span>{`${r.first_name || ''} ${r.last_name || ''}`.trim() || r.email}</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${r.kind === 'reset' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
                         {r.kind === 'reset' ? 'Password Reset' : 'New Signup'}
                       </span>
+                      {r.otp_code && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(String(r.otp_code));
+                              showToast(`OTP ${r.otp_code} copied`, 'success');
+                            } catch {}
+                          }}
+                          title="Tap to copy 6-digit OTP"
+                          className="px-2 py-0.5 rounded bg-[#061A48] text-amber-300 font-mono text-[10px] font-black tracking-wider cursor-pointer hover:brightness-110"
+                        >
+                          OTP: {r.otp_code}
+                        </button>
+                      )}
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">{r.email} · {r.phone || '—'} · {r.role_label || r.account_type}</p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {r.otp_code && r.phone && (
+                      <a
+                        href={`https://wa.me/91${String(r.phone).replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${r.first_name || 'ji'}, your Maa Ashapura CRM verification OTP is ${r.otp_code}. Enter this 6-digit code in the app to complete your ${r.kind === 'reset' ? 'password reset' : 'signup'}.`)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="min-h-9 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-black inline-flex items-center"
+                      >
+                        Send OTP (WA)
+                      </a>
+                    )}
                     <button
                       type="button"
                       disabled={decidingId === r.id}

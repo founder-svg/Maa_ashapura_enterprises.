@@ -336,3 +336,124 @@ exports.upsertStaffAuthUser = async (req, res) => {
     return res.status(500).json({ success: false, message: err.message || 'Staff upsert failed.' });
   }
 };
+
+/**
+ * POST /api/auth/otp-complete { email, otp, kind, password, firstName?, lastName?, phone?, role?, accountType?, salesAgentId? }
+ * Server-verified Boss OTP completion: validates the 6-digit OTP against
+ * `staff_requests`, provisions/updates a CONFIRMED Supabase Auth user + profile,
+ * and marks the request approved so sign-in + RLS sync work everywhere cleanly.
+ */
+exports.completeOtpAuth = async (req, res) => {
+  try {
+    if (approvalRateLimited(req.ip || 'unknown')) {
+      return res.status(429).json({ success: false, message: 'Too many OTP attempts. Please wait a few minutes.' });
+    }
+    const svc = getServiceClient();
+    if (!svc) {
+      return res.status(503).json({ success: false, message: 'Supabase service role is not configured on the server.', unavailable: true });
+    }
+    const { email, otp, kind = 'signup', password, firstName = '', lastName = '', phone = '', role = 'Field Salesman (Android APK)', accountType = 'salesman', salesAgentId = null } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOtp = String(otp || '').replace(/\D/g, '');
+    if (!cleanEmail || !cleanEmail.includes('@') || cleanOtp.length !== 6 || !password || String(password).length < 6) {
+      return res.status(400).json({ success: false, message: 'Valid email, 6-digit OTP, and password (min 6 chars) are required.' });
+    }
+
+    const { data: row, error } = await svc
+      .from('staff_requests')
+      .select('*')
+      .eq('email', cleanEmail)
+      .eq('status', 'pending')
+      .eq('kind', kind === 'reset' ? 'reset' : 'signup')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error || !row) {
+      return res.status(404).json({ success: false, message: 'No active Boss OTP challenge found for this email.' });
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      await svc.from('staff_requests').update({ status: 'expired' }).eq('id', row.id);
+      return res.status(410).json({ success: false, message: 'Boss OTP has expired. Request a new OTP.' });
+    }
+    if ((row.otp_attempts || 0) >= 5) {
+      await svc.from('staff_requests').update({ status: 'expired' }).eq('id', row.id);
+      return res.status(429).json({ success: false, message: 'Too many wrong OTP attempts. Request a fresh OTP.' });
+    }
+
+    const expectedHash = sha256Hex(`${cleanEmail}:${cleanOtp}`);
+    if (row.token_hash !== expectedHash && String(row.otp_code || '') !== cleanOtp) {
+      const nextAttempts = (row.otp_attempts || 0) + 1;
+      await svc.from('staff_requests').update({
+        otp_attempts: nextAttempts,
+        status: nextAttempts >= 5 ? 'expired' : 'pending'
+      }).eq('id', row.id);
+      return res.status(403).json({ success: false, message: 'Invalid 6-digit Boss Approval OTP.' });
+    }
+
+    const isBossEmail = cleanEmail === 'info@maaashapuraentrprises.online' || cleanEmail === 'maaashapura.gogas@gmail.com';
+    const existing = await findAuthUserByEmail(svc, cleanEmail);
+    const { data: existingProfile } = await svc.from('profiles').select('*').eq('email', cleanEmail).maybeSingle();
+
+    const allowedTypes = ['billing', 'godown', 'salesman', 'accountant'];
+    const safeType = isBossEmail
+      ? 'boss'
+      : (existingProfile?.account_type && ['boss', ...allowedTypes].includes(existingProfile.account_type))
+        ? existingProfile.account_type
+        : (allowedTypes.includes(row.account_type) ? row.account_type : (allowedTypes.includes(accountType) ? accountType : 'salesman'));
+    const safeRole = isBossEmail
+      ? 'Boss / Proprietor (Full Access)'
+      : (existingProfile?.role || row.role_label || role || 'Field Salesman (Android APK)');
+
+    const metadata = {
+      fullName: (`${firstName || row.first_name || ''} ${lastName || row.last_name || ''}`.trim()) || existingProfile?.name || cleanEmail,
+      firstName: firstName || row.first_name || existingProfile?.first_name || '',
+      lastName: lastName || row.last_name || existingProfile?.last_name || '',
+      role: safeRole,
+      accountType: safeType,
+      salesAgentId: salesAgentId ?? row.sales_agent_id ?? existingProfile?.sales_agent_id ?? null,
+      phone: phone || row.phone || existingProfile?.phone || ''
+    };
+
+    let user = existing;
+    if (existing) {
+      const { data, error: updErr } = await svc.auth.admin.updateUserById(existing.id, {
+        password: String(password),
+        email_confirm: true,
+        user_metadata: { ...(existing.user_metadata || {}), ...metadata }
+      });
+      if (updErr) return res.status(400).json({ success: false, message: updErr.message });
+      user = data.user;
+    } else {
+      const { data, error: createErr } = await svc.auth.admin.createUser({
+        email: cleanEmail,
+        password: String(password),
+        email_confirm: true,
+        user_metadata: metadata
+      });
+      if (createErr) return res.status(400).json({ success: false, message: createErr.message });
+      user = data.user;
+    }
+
+    if (user) {
+      await svc.from('profiles').upsert({
+        id: user.id,
+        email: cleanEmail,
+        first_name: metadata.firstName,
+        last_name: metadata.lastName,
+        name: metadata.fullName,
+        phone: metadata.phone,
+        role: safeRole,
+        account_type: safeType,
+        sales_agent_id: metadata.salesAgentId,
+        is_verified: true,
+        is_active: true
+      }, { onConflict: 'id' });
+    }
+
+    await svc.from('staff_requests').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', row.id);
+    return res.json({ success: true, userId: user?.id || null, email: cleanEmail, accountType: safeType });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'OTP verification failed.' });
+  }
+};

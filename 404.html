@@ -15,12 +15,63 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="./assets/index-Cs6Birv7.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/react-vendor-C8w-UNLI.js">
-    <link rel="modulepreload" crossorigin href="./assets/supabase-vendor-DPBS9q_u.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-BKvrUe-F.css">
+    <script type="module" crossorigin src="./assets/index-D7LOOy6q.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/vendor-react-C8w-UNLI.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-supabase-DPBS9q_u.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-XaF6-tSs.css">
   </head>
   <body class="bg-[#FDF9F0] text-slate-900 font-sans antialiased selection:bg-amber-500 selection:text-slate-950">
-    <div id="root"></div>
+    <div id="root">
+      <div id="mae-boot-splash" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;background:#FDF9F0;color:#061A48;">
+        <div style="text-align:center;max-width:380px;">
+          <div style="font-size:12px;font-weight:800;letter-spacing:1.5px;color:#D97706;text-transform:uppercase;">Maa Ashapura Enterprise</div>
+          <div id="mae-boot-status" style="margin-top:8px;font-size:14px;font-weight:700;">Loading Go Gas CRM...</div>
+          <div id="mae-boot-actions" style="display:none;margin-top:16px;">
+            <p style="font-size:12px;color:#475569;margin:0 0 12px;">A cached or incomplete bundle blocked startup. Tap below to clear stale cache and load the latest CRM.</p>
+            <button type="button" onclick="window.__maeHardReset && window.__maeHardReset()" style="padding:10px 18px;border:0;border-radius:10px;background:#061A48;color:#fff;font-weight:800;font-size:12px;cursor:pointer;">Reload Latest CRM</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var recovered = false;
+        window.__maeHardReset = async function () {
+          try {
+            if ('serviceWorker' in navigator) {
+              var regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map(function (r) { return r.unregister(); }));
+            }
+            if ('caches' in window) {
+              var keys = await caches.keys();
+              await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+            }
+          } catch (_) {}
+          var sep = location.search ? '&' : '?';
+          location.replace(location.pathname + location.search + sep + 'crm-reload=' + Date.now());
+        };
+        function showFallback() {
+          if (recovered || !document.getElementById('mae-boot-splash')) return;
+          recovered = true;
+          try {
+            if (!sessionStorage.getItem('mae_boot_auto_recovered')) {
+              sessionStorage.setItem('mae_boot_auto_recovered', '1');
+              window.__maeHardReset();
+              return;
+            }
+          } catch (_) {}
+          var st = document.getElementById('mae-boot-status');
+          var act = document.getElementById('mae-boot-actions');
+          if (st) st.textContent = 'Unable to start cached CRM bundle';
+          if (act) act.style.display = 'block';
+        }
+        window.addEventListener('error', function (ev) {
+          if (document.getElementById('mae-boot-splash') && ev && (ev.filename || '').indexOf('/assets/') !== -1) {
+            setTimeout(showFallback, 150);
+          }
+        }, true);
+        setTimeout(showFallback, 6000);
+      })();
+    </script>
   </body>
 </html>

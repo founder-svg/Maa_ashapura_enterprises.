@@ -52,13 +52,16 @@ export function isValidGasUrl(url: string): boolean {
 
 export function getEmailGatewayConfig(): EmailGatewayConfig {
   const stored = loadStoredConfig();
-  const gasUrl = (stored.gasUrl || '').trim();
+  const envGas = ((import.meta as any).env?.VITE_GAS_EMAIL_URL || '').trim();
+  const envSecret = ((import.meta as any).env?.VITE_GAS_RELAY_SECRET || '').trim();
+  const gasUrl = (stored.gasUrl || envGas || '').trim();
+  const relaySecret = (stored.relaySecret || envSecret || '').trim();
   const useFormSubmitFallback =
     stored.useFormSubmitFallback !== undefined ? Boolean(stored.useFormSubmitFallback) : true;
   const hasGas = isValidGasUrl(gasUrl);
   return {
     gasUrl,
-    relaySecret: (stored.relaySecret || '').trim(),
+    relaySecret,
     useFormSubmitFallback,
     hasGas,
     activeProvider: hasGas ? 'google_apps_script' : 'formsubmit'
@@ -71,19 +74,23 @@ export async function saveEmailGatewayConfig(gasUrl: string, relaySecret?: strin
     throw new Error('Please paste a valid Google Apps Script Web App URL ending with /exec');
   }
   const existing = loadStoredConfig();
+  const nextSecret = relaySecret !== undefined ? relaySecret.trim() : existing.relaySecret || '';
   localStorage.setItem(
     EMAIL_GATEWAY_CONFIG_KEY,
     JSON.stringify({
       ...existing,
       gasUrl: clean,
-      relaySecret: relaySecret !== undefined ? relaySecret.trim() : existing.relaySecret || ''
+      relaySecret: nextSecret
     })
   );
   if (getSupabaseConfig().configured && clean) {
+    // Save via RPC + collection so all devices (even pre-login AuthScreen) receive both gasUrl and relaySecret
+    await supabaseRestService.setMailRelayConfig(clean, nextSecret).catch(() => {});
     await supabaseRestService.pushCollection('email_gateway_config', {
       gasUrl: clean,
+      relaySecret: nextSecret,
       updatedAt: new Date().toISOString()
-    });
+    }).catch(() => {});
   }
   window.dispatchEvent(new CustomEvent('mae-email-gateway-updated'));
   return getEmailGatewayConfig();
@@ -91,12 +98,25 @@ export async function saveEmailGatewayConfig(gasUrl: string, relaySecret?: strin
 
 export async function syncEmailGatewayFromCloud(): Promise<EmailGatewayConfig | null> {
   if (!getSupabaseConfig().configured) return null;
-  const res = await supabaseRestService.pullCollection<{ gasUrl?: string }>('email_gateway_config');
-  if (res.ok && res.data?.gasUrl && isValidGasUrl(res.data.gasUrl)) {
+  const pub = await supabaseRestService.getMailRelayPublic();
+  let gasUrl = pub?.gasUrl || '';
+  let relaySecret = pub?.relaySecret || '';
+  if (!isValidGasUrl(gasUrl)) {
+    const res = await supabaseRestService.pullCollection<{ gasUrl?: string; relaySecret?: string }>('email_gateway_config');
+    if (res.ok && res.data?.gasUrl && isValidGasUrl(res.data.gasUrl)) {
+      gasUrl = res.data.gasUrl;
+      relaySecret = res.data.relaySecret || '';
+    }
+  }
+  if (isValidGasUrl(gasUrl)) {
     const existing = loadStoredConfig();
     localStorage.setItem(
       EMAIL_GATEWAY_CONFIG_KEY,
-      JSON.stringify({ ...existing, gasUrl: res.data.gasUrl.trim() })
+      JSON.stringify({
+        ...existing,
+        gasUrl: gasUrl.trim(),
+        relaySecret: relaySecret ? relaySecret.trim() : (existing.relaySecret || '')
+      })
     );
     window.dispatchEvent(new CustomEvent('mae-email-gateway-updated'));
     return getEmailGatewayConfig();
@@ -160,7 +180,8 @@ export const emailGatewayService = {
     applicantEmail: string;
     phone?: string;
     role: string;
-  }): Promise<{ ok: boolean; provider: string; error?: string; needsActivation?: boolean }> {
+    onFormSubmitComplete?: (res: { ok: boolean; provider: string; error?: string; needsActivation?: boolean }) => void;
+  }): Promise<{ ok: boolean; provider: string; pendingDelivery?: boolean; error?: string; needsActivation?: boolean }> {
     const targetEmail = params.targetEmail || OFFICIAL_BOSS_EMAIL;
     const cfg = getEmailGatewayConfig();
     const subject = `Maa Ashapura Enterprise - ${params.actionLabel} OTP: ${params.code} (${params.applicantFullName})`;
@@ -172,38 +193,54 @@ export const emailGatewayService = {
       `Share this code only if you approve device login.`;
     const htmlBody = buildOtpHtmlBody(params);
 
-    // 0) Server-side Resend relay (preferred when the Express backend is
-    //    reachable + RESEND_API_KEY configured): no per-recipient activation.
-    try {
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 4000);
-      const serverRes = await fetch(`${getExpressApiUrl()}/api/auth/send-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          code: params.code,
-          actionLabel: params.actionLabel,
-          applicantFullName: params.applicantFullName,
-          applicantEmail: params.applicantEmail,
-          phone: params.phone || '',
-          role: params.role
-        })
-      }).catch(() => null);
-      window.clearTimeout(timer);
-      if (serverRes && serverRes.ok) {
-        return { ok: true, provider: 'server_resend' };
-      }
-      // 503 (no Resend key) / unreachable: fall through to GAS/FormSubmit.
-    } catch {
-      // Fall through to browser gateways below.
-    }
+    type MailResult = { ok: boolean; provider: string; pendingDelivery?: boolean; error?: string; needsActivation?: boolean };
+    const expressUrl = getExpressApiUrl();
+    const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl);
+    const skipServer = isLocalDefault && typeof window !== 'undefined' && window.location.protocol === 'https:';
 
-    if (cfg.hasGas) {
+    const serverController = new AbortController();
+    const gasController = new AbortController();
+
+    const tryServer = async (): Promise<MailResult> => {
+      if (skipServer) {
+        return { ok: false, provider: 'server_resend', error: 'Server relay skipped on HTTPS static host.' };
+      }
       try {
+        const timer = window.setTimeout(() => serverController.abort(), 3500);
+        const serverRes = await fetch(`${expressUrl}/api/auth/send-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: serverController.signal,
+          body: JSON.stringify({
+            code: params.code,
+            actionLabel: params.actionLabel,
+            applicantFullName: params.applicantFullName,
+            applicantEmail: params.applicantEmail,
+            phone: params.phone || '',
+            role: params.role
+          })
+        }).catch(() => null);
+        window.clearTimeout(timer);
+        if (serverRes && serverRes.ok) {
+          const json = await serverRes.json().catch(() => ({}));
+          return { ok: true, provider: json?.provider || 'server_resend' };
+        }
+        return { ok: false, provider: 'server_resend', error: 'Server relay unavailable.' };
+      } catch {
+        return { ok: false, provider: 'server_resend', error: 'Server relay unreachable.' };
+      }
+    };
+
+    const tryGas = async (): Promise<MailResult> => {
+      if (!cfg.hasGas) {
+        return { ok: false, provider: 'google_apps_script', error: 'Apps Script relay not configured.' };
+      }
+      try {
+        const timer = window.setTimeout(() => gasController.abort(), 10000);
         const res = await fetch(cfg.gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          signal: gasController.signal,
           body: JSON.stringify({
             action: 'otp',
             secret: cfg.relaySecret || undefined,
@@ -213,6 +250,7 @@ export const emailGatewayService = {
             htmlBody
           })
         });
+        window.clearTimeout(timer);
         const data = await res.json().catch(() => ({ ok: res.ok }));
         if (data?.ok) {
           return { ok: true, provider: 'google_apps_script' };
@@ -229,50 +267,79 @@ export const emailGatewayService = {
           error: err?.message || 'Network error calling Apps Script relay.'
         };
       }
+    };
+
+    // Race fast relays (Express Server vs Apps Script) in parallel — zero serial 4s dead stall
+    if (!skipServer || cfg.hasGas) {
+      const serverPromise = tryServer();
+      const gasPromise = tryGas();
+      const first = await Promise.race([
+        serverPromise.then(r => ({ src: 'server' as const, r })),
+        gasPromise.then(r => ({ src: 'gas' as const, r }))
+      ]);
+      if (first.r.ok) {
+        if (first.src === 'server') gasController.abort();
+        else serverController.abort();
+        return first.r;
+      }
+      const second = await (first.src === 'server' ? gasPromise : serverPromise);
+      if (second.ok) {
+        if (first.src === 'server') gasController.abort();
+        return second;
+      }
     }
 
-    // Zero-config FormSubmit AJAX fallback to Proprietor Inbox
-    try {
-      const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify({
-          _subject: subject,
-          _template: 'box',
-          _captcha: 'false',
-          Applicant_Name: params.applicantFullName,
-          Applicant_Email: params.applicantEmail,
-          Applicant_Phone: params.phone || 'N/A',
-          Requested_Role: params.role,
-          Action: params.actionLabel,
-          APPROVAL_OTP_CODE: params.code,
-          Note: 'Valid for 15 minutes. Share with staff only if approved.'
-        })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json?.success !== 'false') {
-        return { ok: true, provider: 'formsubmit' };
+    // FormSubmit fallback: launch immediately without freezing the UI for 60+ seconds.
+    const formSubmitPromise = (async (): Promise<MailResult> => {
+      try {
+        const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
+          body: JSON.stringify({
+            _subject: subject,
+            _template: 'box',
+            _captcha: 'false',
+            _replyto: params.applicantEmail,
+            Applicant_Name: params.applicantFullName,
+            Applicant_Email: params.applicantEmail,
+            Applicant_Phone: params.phone || 'N/A',
+            Requested_Role: params.role,
+            Action: params.actionLabel,
+            APPROVAL_OTP_CODE: params.code,
+            Note: 'Valid for 15 minutes. Share with staff only if approved.'
+          })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json?.success !== 'false') {
+          return { ok: true, provider: 'formsubmit' };
+        }
+        const msg = String(json?.message || '');
+        const needsActivation = /activate|confirm/i.test(msg);
+        return {
+          ok: false,
+          provider: 'formsubmit',
+          needsActivation,
+          error: needsActivation
+            ? `FormSubmit needs one-time activation on ${targetEmail}: open that mailbox and click "Activate Form", or connect Mail Relay for 1-second delivery.`
+            : (msg || `FormSubmit returned HTTP ${res.status}`)
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          provider: 'formsubmit',
+          error: err?.message || 'Fallback mail server unreachable. Ask Bharatbhai for the live OTP in CRM Settings or via WhatsApp.'
+        };
       }
-      const msg = String(json?.message || '');
-      const needsActivation = /activate|confirm/i.test(msg);
-      return {
-        ok: false,
-        provider: 'formsubmit',
-        needsActivation,
-        error: needsActivation
-          ? `FormSubmit needs one-time activation for ${targetEmail}: open that mailbox, click "Activate Form" in the FormSubmit email (check Spam/Promotions too), then tap Resend OTP. Until activated, OTP emails cannot be delivered.`
-          : (msg || `FormSubmit returned HTTP ${res.status}`)
-      };
-    } catch (err: any) {
-      return {
-        ok: false,
-        provider: 'formsubmit',
-        error: err?.message || 'Unable to send OTP email. Check internet or connect Google Apps Script.'
-      };
+    })();
+
+    if (params.onFormSubmitComplete) {
+      void formSubmitPromise.then((res) => params.onFormSubmitComplete?.(res));
+      return { ok: true, provider: 'formsubmit_dispatching', pendingDelivery: true };
     }
+    return await formSubmitPromise;
   },
 
   /**

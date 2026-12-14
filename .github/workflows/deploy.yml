@@ -37,7 +37,12 @@ jobs:
         run: npm run build
 
       - name: Duplicate index.html to 404.html for SPA routing
-        run: cp dist/index.html dist/404.html
+        run: |
+          cp dist/index.html dist/404.html
+          if [ -f CNAME ]; then cp CNAME dist/CNAME; fi
+          test -s dist/index.html
+          test -s dist/manifest.webmanifest
+          for f in dist/assets/*.js; do test -s "$f" || { echo "Empty bundle asset: $f"; exit 1; }; done
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
