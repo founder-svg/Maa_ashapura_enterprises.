@@ -176,9 +176,9 @@ export const DEFAULT_AUTHORIZED_USERS: AuthUser[] = [
   {
     id: 'usr-boss-001',
     email: OFFICIAL_BOSS_EMAIL,
-    firstName: 'Bharatbhai',
-    lastName: 'Patel',
-    name: 'Bharatbhai K. Patel (Proprietor)',
+    firstName: 'Love',
+    lastName: 'Thacker',
+    name: 'Love Thacker (Proprietor)',
     phone: OFFICIAL_BOSS_PHONE,
     role: 'Boss / Proprietor (Full Access)',
     accountType: 'boss',
@@ -798,7 +798,7 @@ export const authService = {
       }
     }
 
-    throw new Error('Account not registered yet. Tap "Create Account" and verify with the Boss Approval OTP sent to Bharatbhai.');
+    throw new Error('Account not registered yet. Tap "Create Account" and verify with the Boss Approval OTP sent to Love Thacker.');
   },
 
   async dispatchOtp(params: {
@@ -822,7 +822,7 @@ export const authService = {
       throw new Error('Please enter a valid Email address.');
     }
     if (getRevokedEmails().includes(cleanEmail)) {
-      throw new Error('This account was revoked by the Proprietor. Ask Bharatbhai to reinstate access first.');
+      throw new Error('This account was revoked by the Proprietor. Ask Love Thacker to reinstate access first.');
     }
 
     // Cryptographically random 6-digit OTP (100000 - 999999)
@@ -892,7 +892,7 @@ export const authService = {
     const whatsappText = encodeURIComponent(
       `|| Jay Shree Ashapura Maa ||\n` +
         `*Maa Ashapura Enterprise CRM - ${actionLabel}*\n\n` +
-        `Namaste Bharatbhai Sir,\n` +
+        `Namaste Love Thacker Sir,\n` +
         `I submitted my ${params.purpose === 'reset' ? 'password reset' : 'staff account'} request.\n\n` +
         `Name: ${applicantFullName}\n` +
         `Email: ${cleanEmail}\n` +

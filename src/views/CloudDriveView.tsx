@@ -239,7 +239,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
       drive_id: hierarchy.primaryDriveId,
       drive_provider: 'github_drive',
       file_size_kb: 7.2,
-      uploaded_by: agency.proprietor || 'Bharatbhai Patel',
+      uploaded_by: agency.proprietor || 'Love Thacker',
       uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
       is_deleted: false,
       web_view_link: 'https://github.com/founder-svg/Maa_ashapura_enterprises./tree/main/archive'
@@ -351,7 +351,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
             drive_id: hierarchy.primaryDriveId,
             drive_provider: 'google_drive',
             file_size_kb: Math.max(1, Math.round(JSON.stringify(payload).length / 102.4) / 10),
-            uploaded_by: agency.proprietor || 'Bharatbhai Patel',
+            uploaded_by: agency.proprietor || 'Love Thacker',
             uploaded_at: new Date().toISOString().replace('T', ' ').slice(0, 16),
             is_deleted: false,
             entity_type: 'backup',

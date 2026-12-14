@@ -216,7 +216,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       const res = await dispatchBossOtp('signup');
       setInfoMsg(
         res.pendingDelivery
-          ? `6-digit OTP registered for Bharatbhai & email queued to ${res.targetEmail}. Ask Bharatbhai for the OTP.`
+          ? `6-digit OTP registered for Love Thacker & email queued to ${res.targetEmail}. Ask Love Thacker for the OTP.`
           : `6-digit OTP sent to ${res.targetEmail}. Enter it below to activate your account.`
       );
       setMode('otp_signup');
@@ -232,7 +232,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setErrorMsg('');
     setInfoMsg('');
     if (otpCode.replace(/\D/g, '').length !== 6) {
-      setErrorMsg('Please enter the 6-digit OTP received by Bharatbhai.');
+      setErrorMsg('Please enter the 6-digit OTP received by Love Thacker.');
       return;
     }
     setLoading(true);
@@ -269,7 +269,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setConfirmPassword('');
       setInfoMsg(
         res.pendingDelivery
-          ? `6-digit Reset OTP registered for Bharatbhai & email queued to ${res.targetEmail}.`
+          ? `6-digit Reset OTP registered for Love Thacker & email queued to ${res.targetEmail}.`
           : `6-digit Reset OTP sent to ${res.targetEmail}. Enter it below with your new password.`
       );
       setMode('otp_reset');
@@ -285,7 +285,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setErrorMsg('');
     setInfoMsg('');
     if (otpCode.replace(/\D/g, '').length !== 6) {
-      setErrorMsg('Please enter the 6-digit OTP received by Bharatbhai.');
+      setErrorMsg('Please enter the 6-digit OTP received by Love Thacker.');
       return;
     }
     if (password.length < 6) {
@@ -649,8 +649,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
                     Boss OTP Security: a 6-digit verification OTP is emailed to{' '}
-                    <strong>{OFFICIAL_BOSS_EMAIL}</strong> and shown live in Bharatbhai&apos;s CRM Settings.
-                    Ask Bharatbhai for the OTP to activate your login immediately.
+                    <strong>{OFFICIAL_BOSS_EMAIL}</strong> and shown live in Love Thacker&apos;s CRM Settings.
+                    Ask Love Thacker for the OTP to activate your login immediately.
                   </span>
                 </div>
 
@@ -659,7 +659,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   disabled={loading}
                   className="w-full py-2.5 rounded-xl bg-[#061A48] hover:bg-[#092159] text-white font-black text-xs uppercase tracking-wider shadow-md transition cursor-pointer disabled:opacity-60"
                 >
-                  {loading ? 'Sending Verification OTP...' : 'Send 6-Digit OTP to Bharatbhai \u2192'}
+                  {loading ? 'Sending Verification OTP...' : 'Send 6-Digit OTP to Love Thacker \u2192'}
                 </button>
               </form>
             )}
@@ -691,10 +691,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <MailCheck className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       {emailStatus.pendingDelivery
-                        ? 'Email relay dispatching via FormSubmit fallback (may take 30-60s). Bharatbhai already has this OTP live in CRM Settings \u2192 Pending Approvals.'
+                        ? 'Email relay dispatching via FormSubmit fallback (may take 30-60s). Love Thacker already has this OTP live in CRM Settings \u2192 Pending Approvals.'
                         : emailStatus.ok
                           ? `OTP email accepted via ${emailStatus.provider}.`
-                          : emailStatus.error || 'Email delivery failed — ask Bharatbhai to check CRM Settings \u2192 Pending Approvals or WhatsApp him below.'}
+                          : emailStatus.error || 'Email delivery failed — ask Love Thacker to check CRM Settings \u2192 Pending Approvals or WhatsApp him below.'}
                     </span>
                   </div>
                 )}
@@ -750,7 +750,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs hover:bg-emerald-100"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Ping Bharatbhai on WhatsApp for OTP</span>
+                    <span>Ping Love Thacker on WhatsApp for OTP</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
@@ -778,7 +778,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   disabled={loading}
                   className="w-full py-2.5 rounded-xl bg-[#061A48] text-white font-black text-xs uppercase tracking-wider cursor-pointer disabled:opacity-60"
                 >
-                  {loading ? 'Sending Reset OTP...' : 'Send Password Reset OTP to Bharatbhai \u2192'}
+                  {loading ? 'Sending Reset OTP...' : 'Send Password Reset OTP to Love Thacker \u2192'}
                 </button>
                 <div className="text-center">
                   <button
@@ -816,7 +816,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <MailCheck className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       {emailStatus.pendingDelivery
-                        ? 'Email relay dispatching via FormSubmit fallback. Bharatbhai already sees this OTP live in CRM Settings \u2192 Pending Approvals.'
+                        ? 'Email relay dispatching via FormSubmit fallback. Love Thacker already sees this OTP live in CRM Settings \u2192 Pending Approvals.'
                         : emailStatus.ok
                           ? `Reset OTP email accepted via ${emailStatus.provider}.`
                           : emailStatus.error || 'Email delivery failed — check CRM Settings \u2192 Pending Approvals or WhatsApp below.'}
@@ -902,7 +902,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs hover:bg-emerald-100"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Ping Bharatbhai on WhatsApp for OTP</span>
+                    <span>Ping Love Thacker on WhatsApp for OTP</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}

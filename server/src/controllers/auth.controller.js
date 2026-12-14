@@ -9,7 +9,7 @@ const config = require('../config');
 // Accounts without a configured hash cannot log in (fail closed).
 const STAFF_USERS = [
   {
-    id: 'usr-owner', name: 'Bharatbhai Patel', email: 'info@maaashapuraentrprises.online', role: 'Owner',
+    id: 'usr-owner', name: 'Love Thacker', email: 'info@maaashapuraentrprises.online', role: 'Owner',
     pinHash: process.env.AUTH_OWNER_PIN_HASH || ''
   },
   {

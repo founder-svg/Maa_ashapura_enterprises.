@@ -26,7 +26,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           <h3 className="text-base font-black text-slate-900">Protected Workspace Route</h3>
           <p className="text-xs text-slate-600 mt-1">
             Your role (<strong>{user?.role || 'Staff'}</strong>) does not have permission to open this module.
-            Contact Proprietor <strong>Bharatbhai K. Patel</strong> if you require access.
+            Contact Proprietor <strong>Love Thacker</strong> if you require access.
           </p>
         </div>
         <button

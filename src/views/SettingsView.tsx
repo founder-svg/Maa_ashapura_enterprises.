@@ -417,7 +417,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
               </div>
               {approvedTemp.phone && (
                 <a
-                  href={`https://wa.me/91${approvedTemp.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${approvedTemp.name.split(' ')[0] || 'ji'}, Bharatbhai Sir has approved your Maa Ashapura CRM access.\n\nSign in with:\nEmail: ${approvedTemp.email}\nTemporary password: ${approvedTemp.password}\n\nPlease change it right after first sign-in (Settings → Change My Password). — Maa Ashapura Enterprise`)}`}
+                  href={`https://wa.me/91${approvedTemp.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${approvedTemp.name.split(' ')[0] || 'ji'}, Love Thacker Sir has approved your Maa Ashapura CRM access.\n\nSign in with:\nEmail: ${approvedTemp.email}\nTemporary password: ${approvedTemp.password}\n\nPlease change it right after first sign-in (Settings → Change My Password). — Maa Ashapura Enterprise`)}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 underline"
@@ -500,7 +500,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
         </h4>
         <p className="text-xs text-slate-500">
           Signed in as <strong>{currentUser?.email || '—'}</strong>. Use this after first login with a temporary password.
-          For a forgotten password, use Forgot Password on the login screen (Bharatbhai approves by email).
+          For a forgotten password, use Forgot Password on the login screen (Love Thacker approves by email).
         </p>
         <form
           className="flex flex-col sm:flex-row gap-2"

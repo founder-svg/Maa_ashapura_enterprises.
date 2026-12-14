@@ -94,7 +94,7 @@ function buildOtpHtml({ actionLabel, cleanCode, applicantFullName, applicantEmai
         <p style="margin:4px 0 0;color:#CBD5E1;font-size:12px;">${label}</p>
       </div>
       <div style="padding:20px 22px;background:#FFFBEB;">
-        <p style="margin:0 0 12px;font-size:13px;color:#1E293B;">Namaste Bharatbhai Sir, a team member requested access:</p>
+        <p style="margin:0 0 12px;font-size:13px;color:#1E293B;">Namaste Love Thacker Sir, a team member requested access:</p>
         <table style="width:100%;border-collapse:collapse;font-size:13px;background:#FFFFFF;border-radius:8px;margin-bottom:14px;">
           <tr><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;">Name</td><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;">${name}</td></tr>
           <tr><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;font-weight:bold;">Email</td><td style="padding:8px 12px;border-bottom:1px solid #E2E8F0;">${escapeHtml(applicantEmail || '-')}</td></tr>
@@ -125,7 +125,7 @@ exports.sendOtpEmail = async (req, res) => {
     }
     const subject = `Maa Ashapura Enterprise - ${actionLabel || 'Approval OTP'} OTP: ${cleanCode} (${applicantFullName || applicantEmail || ''})`;
     const html = buildOtpHtml({ actionLabel, cleanCode, applicantFullName, applicantEmail, phone, role });
-    const text = `Namaste Bharatbhai Sir,\n\n${applicantFullName || ''} (${applicantEmail || ''}, Phone: ${phone || 'N/A'}, Role: ${role || ''}) requested ${actionLabel || 'access'}.\n\n6-Digit Approval OTP: ${cleanCode} (valid 15 minutes)`;
+    const text = `Namaste Love Thacker Sir,\n\n${applicantFullName || ''} (${applicantEmail || ''}, Phone: ${phone || 'N/A'}, Role: ${role || ''}) requested ${actionLabel || 'access'}.\n\n6-Digit Approval OTP: ${cleanCode} (valid 15 minutes)`;
 
     const result = await dispatchServerEmail({ subject, html, text });
     if (!result) {
@@ -153,7 +153,7 @@ function buildApprovalHtml({ kind, applicantName, applicantEmail, phone, roleLab
         <p style="margin:4px 0 0;color:#CBD5E1;font-size:12px;">${title} · Boss Approval Needed</p>
       </div>
       <div style="padding:24px 26px;background:#FFFBEB;">
-        <p style="margin:0 0 14px;font-size:14px;color:#1E293B;">Namaste Bharatbhai Sir,</p>
+        <p style="margin:0 0 14px;font-size:14px;color:#1E293B;">Namaste Love Thacker Sir,</p>
         <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#1E293B;">
           <strong>${escapeHtml(applicantName)}</strong> ${actionText}<br>
           Are you sure you want to ${isReset ? 'reset their password' : 'add them to the team'}?

@@ -24,7 +24,7 @@ export const initialAgencyProfile: AgencyProfile = {
   name: 'Maa Ashapura Enterprise',
   tagline: 'Authorized Dealer For Go Gas LPG Cylinders',
   dealerFor: 'Go Gas (Confidence Petroleum India Ltd.)',
-  proprietor: 'Mr. Bharatbhai K. Patel',
+  proprietor: 'Mr. Love Thacker',
   phone: '7801921514',
   email: 'info@maaashapuraentrprises.online',
   address: 'Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Near Bharat Petroleum Pump, Anjar - Kutch',

@@ -441,7 +441,7 @@ export function useLPGStore() {
   const recordAudit = useCallback((module: string, action: string, itemTitle: string, details: string) => {
     const entry: AuditLogEntry = {
       id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      actor_name: agency.proprietor || 'Bharatbhai Patel',
+      actor_name: agency.proprietor || 'Love Thacker',
       actor_role: 'Owner / Operator',
       module,
       action,

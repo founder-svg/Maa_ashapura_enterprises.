@@ -91,7 +91,7 @@ export const StaffApprovalView: React.FC = () => {
 
   const applicantName = summary ? `${summary.first_name} ${summary.last_name}`.trim() || summary.email : '';
   const whatsappText = tempPassword
-    ? encodeURIComponent(`Namaste ${applicantName.split(' ')[0] || 'ji'}, Bharatbhai Sir has approved your Maa Ashapura CRM access.\n\nSign in with:\nEmail: ${summary?.email}\nTemporary password: ${tempPassword}\n\nPlease change it right after first sign-in (Forgot Password). — Maa Ashapura Enterprise`)
+    ? encodeURIComponent(`Namaste ${applicantName.split(' ')[0] || 'ji'}, Love Thacker Sir has approved your Maa Ashapura CRM access.\n\nSign in with:\nEmail: ${summary?.email}\nTemporary password: ${tempPassword}\n\nPlease change it right after first sign-in (Forgot Password). — Maa Ashapura Enterprise`)
     : '';
   const whatsappUrl = summary?.phone
     ? `https://wa.me/91${summary.phone.replace(/\D/g, '').slice(-10)}?text=${whatsappText}`

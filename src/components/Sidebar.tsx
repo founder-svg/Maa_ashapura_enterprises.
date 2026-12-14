@@ -186,7 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-semibold text-white truncate">
-                {currentUser?.name || 'Bharatbhai Patel'}
+                {currentUser?.name || 'Love Thacker'}
               </p>
               <p className="text-[10px] text-amber-300/90 truncate">
                 {currentUser?.role || 'Agency Proprietor'}
