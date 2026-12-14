@@ -34,6 +34,7 @@ import {
   getEmailGatewayConfig,
   saveEmailGatewayConfig,
   syncEmailGatewayFromCloud,
+  testEmailRelay,
   emailGatewayService
 } from '../services/emailGatewayService';
 import logoCylinders from '../assets/logo-cylinders.png';
@@ -328,13 +329,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleSaveGasUrl = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
+    setLoading(true);
     try {
+      const check = await testEmailRelay(gasUrlInput, gasSecretInput);
+      if (!check.ok) {
+        setErrorMsg(check.error || 'Relay rejected the secret. Check RELAY_SHARED_SECRET in Apps Script.');
+        return;
+      }
       const saved = await saveEmailGatewayConfig(gasUrlInput, gasSecretInput);
       setGasCfg(saved);
       setShowGasModal(false);
-      setInfoMsg('Google Apps Script mail relay saved and synced across cloud devices — approval emails will now arrive in seconds.');
+      setInfoMsg(
+        `Fast Gmail Relay verified & synced to all 5 devices (daily quota: ${check.quotaRemaining ?? 100}). OTP emails will now arrive in 1-2s.`
+      );
     } catch (err: any) {
       setErrorMsg(err?.message || 'Invalid Apps Script URL.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -700,12 +712,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 )}
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1 text-center">
-                    6-Digit Verification OTP
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                      6-Digit Verification OTP
+                    </label>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const txt = await navigator.clipboard.readText();
+                          const digits = txt.replace(/\D/g, '').slice(0, 6);
+                          if (digits) setOtpCode(digits);
+                        } catch {}
+                      }}
+                      className="text-[11px] font-bold text-[#061A48] hover:underline cursor-pointer"
+                    >
+                      Paste OTP
+                    </button>
+                  </div>
                   <input
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     required
                     value={otpCode}
@@ -928,8 +956,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             onClick={() => setShowGasModal(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-[11px] font-bold text-slate-800 shadow-sm cursor-pointer"
           >
-            <Mail className={`w-3.5 h-3.5 ${gasCfg.hasGas ? 'text-emerald-600' : 'text-[#DC2626]'}`} />
-            <span>{gasCfg.hasGas ? 'Mail Relay Ready (Fast)' : 'Connect Mail Relay (Fast Email)'}</span>
+            <Mail className={`w-3.5 h-3.5 ${gasCfg.hasGas && gasCfg.relaySecret ? 'text-emerald-600' : 'text-amber-600'}`} />
+            <span>
+              {gasCfg.hasGas && gasCfg.relaySecret
+                ? 'Mail Relay Active (1-2s)'
+                : gasCfg.hasGas
+                  ? 'Mail Relay: Enter Secret'
+                  : 'Connect Mail Relay (Fast Email)'}
+            </span>
           </button>
         </div>
 

@@ -3,6 +3,8 @@ import { OFFICIAL_BOSS_EMAIL, BOSS_BACKUP_GMAIL } from '../types/auth';
 import { getExpressApiUrl } from './apiClient';
 
 const EMAIL_GATEWAY_CONFIG_KEY = 'mae_email_gateway_config_v1';
+export const DEFAULT_GAS_EMAIL_URL =
+  'https://script.google.com/macros/s/AKfycbz7t1Sm9sHswSlne6Q3Ei3gIwH84T6bpBkzaXttdhjlPqahqnOY7bEvYQmo66utkrnmjg/exec';
 
 export interface EmailGatewayConfig {
   gasUrl: string;
@@ -54,7 +56,7 @@ export function getEmailGatewayConfig(): EmailGatewayConfig {
   const stored = loadStoredConfig();
   const envGas = ((import.meta as any).env?.VITE_GAS_EMAIL_URL || '').trim();
   const envSecret = ((import.meta as any).env?.VITE_GAS_RELAY_SECRET || '').trim();
-  const gasUrl = (stored.gasUrl || envGas || '').trim();
+  const gasUrl = (stored.gasUrl || envGas || DEFAULT_GAS_EMAIL_URL).trim();
   const relaySecret = (stored.relaySecret || envSecret || '').trim();
   const useFormSubmitFallback =
     stored.useFormSubmitFallback !== undefined ? Boolean(stored.useFormSubmitFallback) : true;
@@ -94,6 +96,30 @@ export async function saveEmailGatewayConfig(gasUrl: string, relaySecret?: strin
   }
   window.dispatchEvent(new CustomEvent('mae-email-gateway-updated'));
   return getEmailGatewayConfig();
+}
+
+export async function testEmailRelay(
+  gasUrl: string,
+  relaySecret: string
+): Promise<{ ok: boolean; quotaRemaining?: number; error?: string }> {
+  const clean = (gasUrl || '').trim();
+  if (!isValidGasUrl(clean)) {
+    return { ok: false, error: 'Invalid Apps Script /exec URL.' };
+  }
+  try {
+    const res = await fetch(clean, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'ping', secret: (relaySecret || '').trim() })
+    });
+    const data = await res.json().catch(() => ({ ok: false }));
+    if (data?.ok) {
+      return { ok: true, quotaRemaining: Number(data.quotaRemaining ?? 0) };
+    }
+    return { ok: false, error: data?.error || 'Relay rejected the secret.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Could not reach Apps Script relay.' };
+  }
 }
 
 export async function syncEmailGatewayFromCloud(): Promise<EmailGatewayConfig | null> {
