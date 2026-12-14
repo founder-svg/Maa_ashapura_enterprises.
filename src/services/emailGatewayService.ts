@@ -1,5 +1,5 @@
 import { supabaseRestService, getSupabaseConfig } from './supabaseClient';
-import { OFFICIAL_BOSS_EMAIL } from '../types/auth';
+import { OFFICIAL_BOSS_EMAIL, BOSS_BACKUP_GMAIL } from '../types/auth';
 import { getExpressApiUrl } from './apiClient';
 
 const EMAIL_GATEWAY_CONFIG_KEY = 'mae_email_gateway_config_v1';
@@ -245,6 +245,7 @@ export const emailGatewayService = {
             action: 'otp',
             secret: cfg.relaySecret || undefined,
             to: targetEmail,
+            cc: BOSS_BACKUP_GMAIL,
             subject,
             textBody,
             htmlBody
@@ -302,6 +303,7 @@ export const emailGatewayService = {
             _subject: subject,
             _template: 'box',
             _captcha: 'false',
+            _cc: BOSS_BACKUP_GMAIL,
             _replyto: params.applicantEmail,
             Applicant_Name: params.applicantFullName,
             Applicant_Email: params.applicantEmail,

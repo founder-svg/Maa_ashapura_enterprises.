@@ -76,6 +76,8 @@ export interface AuthUser {
 
 /** Primary proprietor + OTP-approval inbox (switched from the legacy Gmail 2026-12-14). */
 export const OFFICIAL_BOSS_EMAIL = 'info@maaashapuraentrprises.online';
+/** Direct Boss Gmail inbox — also CC'd on OTPs so Namecheap forwarding never delays delivery. */
+export const BOSS_BACKUP_GMAIL = 'maaashapura670@gmail.com';
 /** Legacy proprietor Gmail — still recognized as boss for existing accounts/sessions. */
 export const LEGACY_BOSS_EMAIL = 'maaashapura.gogas@gmail.com';
 /** All staff approval emails (Approve/Reject) dispatch ONLY to this inbox. */

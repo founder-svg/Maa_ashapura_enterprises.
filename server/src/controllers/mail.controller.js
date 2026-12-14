@@ -7,7 +7,7 @@ const nodemailer = require('nodemailer');
 const config = require('../config');
 
 const OTP_TO = process.env.OTP_TO_EMAIL || 'info@maaashapuraentrprises.online';
-const OTP_CC = (process.env.OTP_CC_EMAIL || '').trim();
+const OTP_CC = (process.env.OTP_CC_EMAIL || 'maaashapura670@gmail.com').trim();
 const OTP_FROM = process.env.OTP_FROM_EMAIL || process.env.EMAIL_FROM || 'Maa Ashapura CRM OTP <otp@maaashapuraentrprises.online>';
 
 function escapeHtml(v) {

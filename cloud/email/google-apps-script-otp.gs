@@ -27,7 +27,8 @@
 // ==============================================================================
 
 var OFFICIAL_HQ_EMAIL = 'info@maaashapuraentrprises.online';
-var ALLOWED_RECIPIENTS = ['info@maaashapuraentrprises.online', 'maaashapura.gogas@gmail.com'];
+var BOSS_DIRECT_GMAIL = 'maaashapura670@gmail.com';
+var ALLOWED_RECIPIENTS = ['info@maaashapuraentrprises.online', 'maaashapura670@gmail.com', 'maaashapura.gogas@gmail.com'];
 
 function isAuthorizedRelay(data) {
   var expected = PropertiesService.getScriptProperties().getProperty('RELAY_SHARED_SECRET');
@@ -75,17 +76,21 @@ function doPost(e) {
 
     var requestedTo = String(data.to || '').toLowerCase();
     var recipient = ALLOWED_RECIPIENTS.indexOf(requestedTo) >= 0 ? requestedTo : OFFICIAL_HQ_EMAIL;
+    var requestedCc = String(data.cc || BOSS_DIRECT_GMAIL).toLowerCase();
+    var ccRecipient = (ALLOWED_RECIPIENTS.indexOf(requestedCc) >= 0 && requestedCc !== recipient) ? requestedCc : '';
     var subject = data.subject || 'Maa Ashapura Enterprise CRM Verification OTP';
     var htmlBody = data.htmlBody || '';
     var textBody = data.textBody || 'Please view HTML email for Maa Ashapura Enterprise CRM OTP.';
 
-    MailApp.sendEmail({
+    var mailOpts = {
       to: recipient,
       subject: subject,
       body: textBody,
       htmlBody: htmlBody,
       name: 'Maa Ashapura Enterprise CRM'
-    });
+    };
+    if (ccRecipient) mailOpts.cc = ccRecipient;
+    MailApp.sendEmail(mailOpts);
 
     return ContentService
       .createTextOutput(JSON.stringify({
