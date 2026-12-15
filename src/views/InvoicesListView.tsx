@@ -136,6 +136,23 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
     window.setTimeout(() => setSaveToast(''), 4000);
   };
 
+  const handleQuickPaymentStatusChange = (inv: Invoice, nextStatus: 'Paid' | 'Unpaid') => {
+    if (inv.status === 'Cancelled' || inv.status === 'Draft') return;
+    const isPaid = nextStatus === 'Paid';
+    const nextPaid = isPaid ? Math.max(0, Number(inv.grandTotal) || 0) : 0;
+    const nextDue = isPaid ? 0 : Math.max(0, Number(inv.grandTotal) || 0);
+    updateInvoice({
+      ...inv,
+      amountPaid: nextPaid,
+      amountDue: nextDue,
+      status: nextStatus,
+      paymentStatus: isPaid ? 'PAID' : 'UNPAID',
+      paymentDate: isPaid ? (inv.paymentDate || todayLocalISO()) : undefined,
+      paymentMode: isPaid && inv.paymentMode === 'Credit' ? 'Cash' : inv.paymentMode
+    });
+    showToast(`Bill #${inv.invoiceNumber} marked ${nextStatus}`, 'success');
+  };
+
   const handleDeleteInvoice = async (inv: Invoice) => {
     if (await confirmDialog(`Delete GST Invoice ${inv.invoiceNumber} (${inv.customerName} - ${formatINR(inv.grandTotal)})?`)) {
       deleteInvoice(inv.id);
@@ -371,15 +388,35 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                       {formatINR(inv.grandTotal)}
                     </td>
                     <td className="py-3 px-4 text-center">
-                      <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                        inv.status === 'Paid' 
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                          : inv.status === 'Partially Paid'
-                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
-                      }`}>
-                        {inv.status}
-                      </span>
+                      {inv.status === 'Cancelled' || inv.status === 'Draft' ? (
+                        <span className="inline-block px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                          {inv.status}
+                        </span>
+                      ) : (
+                        <select
+                          aria-label={`Payment status for ${inv.invoiceNumber}`}
+                          value={inv.status}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'Paid' || val === 'Unpaid') {
+                              handleQuickPaymentStatusChange(inv, val);
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer outline-none border ${
+                            inv.status === 'Paid'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : inv.status === 'Partially Paid'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          <option value="Paid">Paid</option>
+                          {inv.status === 'Partially Paid' && (
+                            <option value="Partially Paid" disabled>Partially Paid</option>
+                          )}
+                          <option value="Unpaid">Unpaid</option>
+                        </select>
+                      )}
                       <span className="block text-[10px] font-semibold text-slate-500 mt-0.5">
                         via {inv.paymentMode}
                       </span>
@@ -505,7 +542,36 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Amount Paid (₹ CRM)</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-bold text-slate-700">Amount Paid (₹ CRM)</label>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditAmountPaid(editTotals.grandTotal);
+                          if (editPaymentMode === 'Credit') setEditPaymentMode('Cash');
+                        }}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer ${
+                          editTotals.status === 'Paid'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        Paid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditAmountPaid(0)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer ${
+                          editTotals.status === 'Unpaid'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                      >
+                        Unpaid
+                      </button>
+                    </div>
+                  </div>
                   <input
                     type="number"
                     min="0"

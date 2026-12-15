@@ -1159,6 +1159,37 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
 
           <div className="space-y-3 text-xs">
             <div>
+              <label className="block font-bold text-slate-700 mb-1">Bill Payment Status:</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (paymentMode === 'Credit') setPaymentMode('Cash');
+                    setAmountPaidCustom(String(roundedGrandTotal));
+                  }}
+                  className={`py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                    roundedGrandTotal > 0 && amountDue <= 0
+                      ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-emerald-50'
+                  }`}
+                >
+                  Paid (Full Amount)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAmountPaidCustom('0')}
+                  className={`py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                    amountPaidNumber <= 0
+                      ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-rose-50'
+                  }`}
+                >
+                  Unpaid (Due)
+                </button>
+              </div>
+            </div>
+
+            <div>
               <label className="block font-bold text-slate-700 mb-1">Payment Mode:</label>
               <div className="grid grid-cols-4 gap-2">
                 {(['Credit', 'UPI', 'Cash', 'Bank Transfer'] as const).map(mode => (
