@@ -620,6 +620,13 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
         return invoices.filter(inv => inv.status !== 'Cancelled').map(inv => inv.invoiceNumber);
       }
     })();
+    const emptyBottlesCollected = Math.max(0, Number(emptyReturnedTotal) || 0);
+    const cylinderIdx = items.findIndex(it => products.find(p => p.id === it.productId)?.category === 'LPG Cylinder');
+    if (emptyBottlesCollected > 0 && cylinderIdx < 0) {
+      showToast('Empty Cylinders Returned requires at least one LPG Cylinder line item on the invoice (or set Empty Returned to 0).');
+      return;
+    }
+
     // Atomic DB claim (Phase 2): if two devices save in the same second, only
     // one wins each number; the loser recomputes the next gapless number.
     // When Supabase/the claims table is unreachable we fall back to the local
@@ -638,12 +645,6 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
       }
     }
 
-    const emptyBottlesCollected = Math.max(0, Number(emptyReturnedTotal) || 0);
-    const cylinderIdx = items.findIndex(it => products.find(p => p.id === it.productId)?.category === 'LPG Cylinder');
-    if (emptyBottlesCollected > 0 && cylinderIdx < 0) {
-      showToast('Empty Cylinders Returned requires at least one LPG Cylinder line item on the invoice (or set Empty Returned to 0).');
-      return;
-    }
     const updatedItems = items.map((it, idx) =>
       idx === cylinderIdx ? { ...it, emptyCylindersReturned: emptyBottlesCollected } : { ...it, emptyCylindersReturned: 0 }
     );

@@ -9,6 +9,7 @@ const ALLOWED_COLLECTIONS = [
   'customers',
   'products',
   'invoices',
+  'purchases',
   'bookings',
   'deliveries',
   'movements',
@@ -16,6 +17,7 @@ const ALLOWED_COLLECTIONS = [
   'expenses',
   'drive_files',
   'tally_mapping',
+  'saved_bank_accounts',
   'audit_logs',
   'meta',
   'sales_team',
@@ -152,7 +154,9 @@ exports.getAnalyticsSummary = async (req, res, next) => {
       githubDb.readCollection('products'),
       githubDb.readCollection('expenses')
     ]);
-    const invoices = asArray(rawInvoices);
+    const invoices = asArray(rawInvoices).filter(
+      i => i && i.status !== 'Cancelled' && i.status !== 'Draft' && i.billType !== 'Delivery Challan'
+    );
     const customers = asArray(rawCustomers);
     const products = asArray(rawProducts);
     const expenses = asArray(rawExpenses);

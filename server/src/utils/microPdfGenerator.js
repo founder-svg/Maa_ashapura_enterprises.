@@ -61,36 +61,45 @@ class ServerMicroPdfGenerator {
       ? ` /XObject << ${decoded.map((img, i) => `/${img.name} ${firstImageObjId + i} 0 R`).join(' ')} >>`
       : '';
 
-    const objects = [
-      `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
-      `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
-      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents ${contentObjId} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >>${xObjectDict} >> >>\nendobj\n`,
-      `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
-      `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`
+    const objectBuffers = [
+      Buffer.from(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`, 'utf8'),
+      Buffer.from(`2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`, 'utf8'),
+      Buffer.from(`3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents ${contentObjId} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >>${xObjectDict} >> >>\nendobj\n`, 'utf8'),
+      Buffer.from(`4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`, 'utf8'),
+      Buffer.from(`5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`, 'utf8')
     ];
 
     decoded.forEach((img, index) => {
-      objects.push(
-        `${firstImageObjId + index} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${Math.max(1, Math.round(img.width))} /Height ${Math.max(1, Math.round(img.height))} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.bytes.length} >>\nstream\n${img.base64}\nendstream\nendobj\n`
+      const header = Buffer.from(
+        `${firstImageObjId + index} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${Math.max(1, Math.round(img.width))} /Height ${Math.max(1, Math.round(img.height))} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.bytes.length} >>\nstream\n`,
+        'utf8'
       );
+      const footer = Buffer.from(`\nendstream\nendobj\n`, 'utf8');
+      objectBuffers.push(Buffer.concat([header, img.bytes, footer]));
     });
 
-    objects.push(`\n${contentObjId} 0 obj\n<< /Length ${streamBytes.length} >>\nstream\n${contentStream}\nendstream\nendobj\n`);
+    objectBuffers.push(
+      Buffer.from(`\n${contentObjId} 0 obj\n<< /Length ${streamBytes.length} >>\nstream\n${contentStream}\nendstream\nendobj\n`, 'utf8')
+    );
 
-    let body = `%PDF-1.4\n%\xE2\xE3\xCF\xD3\n`;
+    const headerBuf = Buffer.from(`%PDF-1.4\n%\xE2\xE3\xCF\xD3\n`, 'binary');
+    const parts = [headerBuf];
+    let currentOffset = headerBuf.length;
     const offsets = [0];
-    for (const obj of objects) {
-      offsets.push(Buffer.byteLength(body, 'utf8'));
-      body += obj;
+    for (const objBuf of objectBuffers) {
+      offsets.push(currentOffset);
+      parts.push(objBuf);
+      currentOffset += objBuf.length;
     }
 
-    const xrefOffset = Buffer.byteLength(body, 'utf8');
-    let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-    for (let i = 1; i <= objects.length; i++) {
+    const xrefOffset = currentOffset;
+    let xref = `xref\n0 ${objectBuffers.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objectBuffers.length; i++) {
       xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
     }
-    const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-    const buffer = Buffer.from(body + xref + trailer, 'utf8');
+    const trailer = `trailer\n<< /Size ${objectBuffers.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+    parts.push(Buffer.from(xref + trailer, 'utf8'));
+    const buffer = Buffer.concat(parts);
     return {
       buffer,
       sizeKB: Number((buffer.length / 1024).toFixed(2))

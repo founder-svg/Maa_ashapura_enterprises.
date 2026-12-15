@@ -436,6 +436,8 @@ exports.completeOtpAuth = async (req, res) => {
     }
 
     if (user) {
+      const roleType = safeType === 'boss' || safeType === 'billing' || safeType === 'accountant' ? 'admin' : safeType;
+      const allowedPlatform = safeType === 'salesman' ? 'android' : 'web';
       await svc.from('profiles').upsert({
         id: user.id,
         email: cleanEmail,
@@ -444,7 +446,10 @@ exports.completeOtpAuth = async (req, res) => {
         name: metadata.fullName,
         phone: metadata.phone,
         role: safeRole,
+        role_label: safeRole,
         account_type: safeType,
+        role_type: roleType,
+        allowed_platform: allowedPlatform,
         sales_agent_id: metadata.salesAgentId,
         is_verified: true,
         is_active: true

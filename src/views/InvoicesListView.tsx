@@ -159,9 +159,10 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   };
 
   /* ---------- Tally Accounting Module (Dashboard-style strip on this page) ---------- */
+  const tallyInvoices = filteredInvoices.filter(inv => inv.status !== 'Cancelled' && inv.status !== 'Draft');
   const tallyGuard = () => {
-    if (filteredInvoices.length === 0) {
-      showToast('No invoices match the current search/filter. Clear the filter or choose "All" to export Tally files.');
+    if (tallyInvoices.length === 0) {
+      showToast('No active (non-cancelled/non-draft) invoices match the current filter to export to Tally.');
       return false;
     }
     return true;
@@ -170,7 +171,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
   const handleExportTallyCSV = () => {
     if (!tallyGuard()) return;
     downloadFile(
-      '\uFEFF' + generateTallyCSV(filteredInvoices),
+      '\uFEFF' + generateTallyCSV(tallyInvoices),
       `Maa_Ashapura_Tally_CSV_${todayLocalISO()}.csv`,
       'text/csv;charset=utf-8',
     );
@@ -178,13 +179,13 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({
 
   const handleExportTallyExcel = () => {
     if (!tallyGuard()) return;
-    downloadTallyExcel(filteredInvoices, tallyMapping, 'Filtered Invoices');
+    downloadTallyExcel(tallyInvoices, tallyMapping, 'Filtered Invoices');
   };
 
   const handleExportTallyXML = () => {
     if (!tallyGuard()) return;
     downloadFile(
-      generateTallyXML(filteredInvoices, tallyMapping),
+      generateTallyXML(tallyInvoices, tallyMapping),
       `Maa_Ashapura_Tally_Vouchers_${todayLocalISO()}.xml`,
       'application/xml;charset=utf-8',
     );

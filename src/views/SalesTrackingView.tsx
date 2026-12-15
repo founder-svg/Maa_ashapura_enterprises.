@@ -160,6 +160,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
   // Realtime events trigger a LIGHTWEIGHT GPS pull (sales_team + sales_visits only);
   // a 10s interval repeats it as a fallback if the realtime channel/publication is down.
   const lastBeaconCloudPushRef = useRef<number>(0);
+  const salesTeamRef = useRef(salesTeam);
+  salesTeamRef.current = salesTeam;
   useEffect(() => {
     const unsubRealtime = supabaseRestService.subscribeToSalesGps(() => {
       void pullGpsRef.current().catch(() => {});
@@ -174,7 +176,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       const queued = loadOfflineGpsQueue();
       if (queued.length === 0) return;
       const latest = queued[0];
-      const target = salesTeam.find(a => a.id === latest.agentId) || salesTeam[0];
+      const roster = salesTeamRef.current;
+      const target = roster.find(a => a.id === latest.agentId) || roster[0];
       const area = `Synced Offline Ping (${latest.latitude.toFixed(4)}, ${latest.longitude.toFixed(4)})`;
       if (target) {
         const res = await supabaseRestService.pushSalesLocationRow({
@@ -368,7 +371,7 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
 
   const openNewVisitModal = () => {
     setEditingVisit(null);
-    const defaultAgent = salesTeam[0];
+    const defaultAgent = (isSalesmanLocked && matchedSalesman) ? matchedSalesman : salesTeam[0];
     const defaultProd = products.find(p => p.category === 'LPG Cylinder') || products[0];
     setVSalesmanId(defaultAgent?.id || '');
     setVHotelName('');
@@ -1289,7 +1292,8 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                   <select
                     value={vSalesmanId}
                     onChange={e => setVSalesmanId(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold outline-none"
+                    disabled={isSalesmanLocked}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold outline-none disabled:opacity-70"
                   >
                     {salesTeam.map(a => (
                       <option key={a.id} value={a.id}>{a.name}</option>

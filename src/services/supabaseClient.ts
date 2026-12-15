@@ -484,7 +484,7 @@ export const supabaseRestService = {
           apikey: cfg.anonKey,
           Authorization: `Bearer ${await accessTokenFor(cfg)}`,
           'Content-Type': 'application/json',
-          Prefer: 'resolution=ignore,return=representation'
+          Prefer: 'resolution=ignore-duplicates,return=representation'
         },
         body: JSON.stringify([{ invoice_number: invoiceNumber, kind }])
       });
@@ -836,9 +836,14 @@ export const supabaseRestService = {
   /** Server-side staff approval decision (provisions account on approve). */
   async decideStaffRequestViaServer(requestId: string, token: string, decision: 'approve' | 'reject'): Promise<{ ok: boolean; status?: number; body?: any }> {
     try {
+      const envUrl = ((import.meta as any).env?.VITE_API_URL || '').trim();
+      const storedUrl = (typeof localStorage !== 'undefined' ? localStorage.getItem('mae_express_api_url') : '') || '';
+      const base = (storedUrl || envUrl || (typeof window !== 'undefined' && window.location.protocol === 'https:' ? '' : 'http://localhost:5000')).trim();
+      if (!base || (typeof window !== 'undefined' && window.location.protocol === 'https:' && /^http:\/\//i.test(base))) {
+        return { ok: false };
+      }
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 6000);
-      const base = (typeof localStorage !== 'undefined' ? localStorage.getItem('mae_express_api_url') : '') || 'http://localhost:5000';
       const res = await fetch(`${base.replace(/\/$/, '')}/api/auth/staff-approval`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -870,23 +875,50 @@ export const supabaseRestService = {
     }
   },
 
-  /** Boss in-app decision (Settings pending panel) via the Express endpoint. */
+  /** Boss in-app decision (Settings pending panel): tries Express endpoint, falls back to Supabase Boss RLS update. */
   async decideStaffRequestByBoss(requestId: string, decision: 'approve' | 'reject'): Promise<{ ok: boolean; body?: any }> {
     try {
+      const cfg = getSupabaseConfig();
       const client = this.getRealtimeClient();
-      if (!client) return { ok: false, body: {} };
-      const { data } = await client.auth.getSession();
-      const token = data?.session?.access_token;
-      if (!token) return { ok: false, body: {} };
-      const base = (typeof localStorage !== 'undefined' ? localStorage.getItem('mae_express_api_url') : '') || 'http://localhost:5000';
-      const res = await fetch(`${base.replace(/\/$/, '')}/api/auth/staff-approval-by-boss`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ requestId, decision })
-      }).catch(() => null);
-      if (!res) return { ok: false, body: {} };
-      const body = await res.json().catch(() => ({}));
-      return { ok: Boolean(res.ok && body?.success), body };
+      const token = client ? (await client.auth.getSession())?.data?.session?.access_token : undefined;
+      const envUrl = ((import.meta as any).env?.VITE_API_URL || '').trim();
+      const storedUrl = (typeof localStorage !== 'undefined' ? localStorage.getItem('mae_express_api_url') : '') || '';
+      const base = (storedUrl || envUrl || (typeof window !== 'undefined' && window.location.protocol === 'https:' ? '' : 'http://localhost:5000')).trim();
+      const canTryExpress = Boolean(token && base && !(typeof window !== 'undefined' && window.location.protocol === 'https:' && /^http:\/\//i.test(base)));
+
+      if (canTryExpress) {
+        const res = await fetch(`${base.replace(/\/$/, '')}/api/auth/staff-approval-by-boss`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ requestId, decision })
+        }).catch(() => null);
+        if (res) {
+          const body = await res.json().catch(() => ({}));
+          if (res.ok && body?.success) return { ok: true, body };
+        }
+      }
+
+      // Serverless fallback: update staff_requests directly via Supabase Boss RLS policy
+      if (cfg.configured) {
+        const nextStatus = decision === 'approve' ? 'approved' : 'rejected';
+        const rlsRes = await fetch(`${cfg.url}/rest/v1/staff_requests?id=eq.${encodeURIComponent(requestId)}`, {
+          method: 'PATCH',
+          headers: {
+            apikey: cfg.anonKey,
+            Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=representation'
+          },
+          body: JSON.stringify({ status: nextStatus, decided_at: new Date().toISOString() })
+        }).catch(() => null);
+        if (rlsRes && rlsRes.ok) {
+          const rows = await rlsRes.json().catch(() => []);
+          if (Array.isArray(rows) && rows.length > 0) {
+            return { ok: true, body: { success: true, directSupabase: true, row: rows[0] } };
+          }
+        }
+      }
+      return { ok: false, body: { message: 'Could not update request. Sign in with your Boss cloud account or configure Express API.' } };
     } catch {
       return { ok: false, body: {} };
     }
@@ -896,8 +928,9 @@ export const supabaseRestService = {
   subscribeStaffRequests(onInsert: (row: any) => void): () => void {
     const client = this.getRealtimeClient();
     if (!client) return () => {};
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const channel = client
-      .channel('mae-staff-requests-live')
+      .channel(`mae-staff-requests-${suffix}`)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'staff_requests' },
@@ -933,8 +966,9 @@ export const supabaseRestService = {
   subscribeToSalesPings(onPing: (row: any) => void): () => void {
     const client = this.getRealtimeClient();
     if (!client) return () => {};
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const channel = client
-      .channel('mae-sales-pings-live')
+      .channel(`mae-sales-pings-${suffix}`)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'sales_pings' },

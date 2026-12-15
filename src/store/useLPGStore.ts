@@ -558,7 +558,7 @@ export function useLPGStore() {
   // Create new invoice + trigger inventory/ledger updates + auto-archive PDF + sync backend
   const addInvoice = (newInv: Invoice) => {
     const nowIso = new Date().toISOString();
-    const currentInvoices = getStored<Invoice[]>(STORAGE_KEYS.INVOICES, invoices);
+    const currentInvoices = mergeArrayById(getStored<Invoice[]>(STORAGE_KEYS.INVOICES, invoices), invoices);
     const initialCollision = currentInvoices.some(
       i => i.status !== 'Cancelled' && i.invoiceNumber === newInv.invoiceNumber
     );
@@ -762,6 +762,7 @@ export function useLPGStore() {
   };
 
   const addPaymentReceipt = (receipt: PaymentReceipt, invoiceId?: string) => {
+    const nowIso = new Date().toISOString();
     setReceipts(prev => {
       const next = [receipt, ...prev];
       saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
@@ -772,7 +773,7 @@ export function useLPGStore() {
     setCustomers(prev => {
       const next = prev.map(c =>
         c.id === receipt.customerId
-          ? { ...c, outstandingBalance: Math.max(0, c.outstandingBalance - receipt.amount) }
+          ? { ...c, outstandingBalance: Math.max(0, c.outstandingBalance - receipt.amount), updatedAt: nowIso }
           : c
       );
       saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
@@ -796,7 +797,8 @@ export function useLPGStore() {
               status: newStatus,
               paymentStatus,
               paymentDate: receipt.date || inv.paymentDate,
-              paymentMode: inv.paymentMode === 'Credit' ? receipt.paymentMode : inv.paymentMode
+              paymentMode: inv.paymentMode === 'Credit' ? receipt.paymentMode : inv.paymentMode,
+              updatedAt: nowIso
             };
           }
           return inv;
@@ -816,7 +818,7 @@ export function useLPGStore() {
         setProducts(prev => {
           const next = prev.map(p =>
             p.id === targetProd.id
-              ? { ...p, stockEmpty: p.stockEmpty + emptiesCollected }
+              ? { ...p, stockEmpty: p.stockEmpty + emptiesCollected, updatedAt: nowIso }
               : p
           );
           saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
@@ -932,6 +934,7 @@ export function useLPGStore() {
     const productIds = new Set<string>([...oldGrouped.keys(), ...newGrouped.keys()]);
 
     if (productIds.size > 0) {
+      const nowIso = new Date().toISOString();
       setProducts(prev => {
         const next = prev.map(prod => {
           if (!prod.trackInventory || !productIds.has(prod.id)) return prod;
@@ -940,7 +943,8 @@ export function useLPGStore() {
           return {
             ...prod,
             stockFilled: Math.max(0, (Number(prod.stockFilled) || 0) + oldG.quantity - newG.quantity),
-            stockEmpty: Math.max(0, (Number(prod.stockEmpty) || 0) - oldG.empties + newG.empties)
+            stockEmpty: Math.max(0, (Number(prod.stockEmpty) || 0) - oldG.empties + newG.empties),
+            updatedAt: nowIso
           };
         });
         saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
@@ -1163,10 +1167,11 @@ export function useLPGStore() {
   /** Applies a signed bucket delta map to one product (clamped at 0). */
   const applyMovementEffect = (productId: string, effect: Partial<Record<StockBucketKey, number>>, msg: string) => {
     if (!Object.keys(effect).length) return;
+    const nowIso = new Date().toISOString();
     setProducts(prev => {
       const next = prev.map(p => {
         if (p.id !== productId) return p;
-        const updated: Product = { ...p };
+        const updated: Product = { ...p, updatedAt: nowIso };
         (Object.keys(effect) as StockBucketKey[]).forEach(bucket => {
           updated[bucket] = Math.max(0, (Number(updated[bucket]) || 0) + (effect[bucket] || 0));
         });
@@ -1483,13 +1488,14 @@ export function useLPGStore() {
     const newProdId = newRec?.cylinderProductId || fallbackProdId;
 
     if (oldProdId || newProdId) {
+      const nowIso = new Date().toISOString();
       setProducts(prev => {
         const next = prev.map(p => {
           let stockEmpty = Number(p.stockEmpty) || 0;
           let changed = false;
           if (oldProdId && p.id === oldProdId) { stockEmpty = Math.max(0, stockEmpty - oldEmp); changed = true; }
           if (newProdId && p.id === newProdId) { stockEmpty = stockEmpty + newEmp; changed = true; }
-          return changed ? { ...p, stockEmpty } : p;
+          return changed ? { ...p, stockEmpty, updatedAt: nowIso } : p;
         });
         saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
         apiClient.syncCollection('products', next, `Empty-stock reconciliation ${(oldRec || newRec)?.receiptNumber}`).catch(() => {});
@@ -1564,6 +1570,7 @@ export function useLPGStore() {
     const actualDamaged = prod ? Math.max(0, prod.stockDamaged + deltaDamaged) - prod.stockDamaged : deltaDamaged;
 
     let prodName = prod?.name || '';
+    const nowIso = new Date().toISOString();
     setProducts(prev => {
       const next = prev.map(p => {
         if (p.id === productId) {
@@ -1572,7 +1579,8 @@ export function useLPGStore() {
             ...p,
             stockFilled: Math.max(0, p.stockFilled + deltaFilled),
             stockEmpty: Math.max(0, p.stockEmpty + deltaEmpty),
-            stockDamaged: Math.max(0, p.stockDamaged + deltaDamaged)
+            stockDamaged: Math.max(0, p.stockDamaged + deltaDamaged),
+            updatedAt: nowIso
           };
         }
         return p;
@@ -1681,8 +1689,9 @@ export function useLPGStore() {
   const addBooking = (b: Booking) => {
     let bookingToStore = b;
     if (
-      (b.source === 'Sales App' || b.source === 'Walk-in') &&
-      ((b.customerId || '').startsWith('walkin-') || (b.customerId || '').startsWith('cust-walkin-'))
+      (b.customerId || '').startsWith('walkin-') ||
+      (b.customerId || '').startsWith('cust-walkin-') ||
+      !customers.some((c) => c.id === b.customerId)
     ) {
       const nameKey = (b.customerName || '').trim().toLowerCase();
       const existing = customers.find((c) => (c.name || '').trim().toLowerCase() === nameKey);
@@ -1730,8 +1739,9 @@ export function useLPGStore() {
 
   const updateBookingStatus = (id: string, status: Booking['status']) => {
     const target = bookings.find(b => b.id === id);
+    const nowIso = new Date().toISOString();
     setBookings(prev => {
-      const next = prev.map(b => b.id === id ? { ...b, status } : b);
+      const next = prev.map(b => b.id === id ? { ...b, status, updatedAt: nowIso } : b);
       saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
       apiClient.syncCollection('bookings', next, `Booking ${id} -> ${status}`).catch(() => {});
       return next;
@@ -1813,6 +1823,7 @@ export function useLPGStore() {
     const target = deliveries.find(d => d.id === deliveryId);
     const safeEmpty = Math.max(0, Number(emptyCollected) || 0);
     const safePayment = Math.max(0, Number(paymentCollected) || 0);
+    const nowIso = new Date().toISOString();
 
     setDeliveries(prev => {
       const next = prev.map(d =>
@@ -1823,7 +1834,8 @@ export function useLPGStore() {
               filledDelivered: d.quantity,
               emptyCollected: safeEmpty,
               paymentCollected: safePayment,
-              deliveredAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              deliveredAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              updatedAt: nowIso
             }
           : d
       );
@@ -2220,7 +2232,11 @@ export function useLPGStore() {
         // device's roster overwrite another's (seen live: cloud payload had 1
         // agent while the sales_team table had 2). Union by id, newest wins.
         if (col === 'sales_team' && Array.isArray(res.data)) {
-          const merged = mergeSalesRoster(readSalesRoster(), res.data as SalesAgentLocation[]);
+          const merged = mergeSalesRoster(
+            readSalesRoster(),
+            res.data as SalesAgentLocation[],
+            await fetchMergedTombstones('sales_team')
+          );
           (setter as (v: SalesAgentLocation[]) => void)(merged);
           saveAndBroadcast(lsKey, merged);
           updatedCount++;

@@ -1,4 +1,5 @@
 import { todayLocalISO } from '../utils/dateUtils';
+import { getEmailGatewayConfig } from '../services/emailGatewayService';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   HardDrive,
@@ -70,7 +71,7 @@ export const CloudDriveView: React.FC<CloudDriveViewProps> = ({ onOpenBackendMod
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [chainHierarchy, setChainHierarchy] = useState(() => driveService.getChainHierarchy());
-  const [gasUrl, setGasUrlState] = useState(() => driveService.getGasEmailUrl());
+  const [gasUrl, setGasUrlState] = useState(() => driveService.getGasEmailUrl() || getEmailGatewayConfig().gasUrl);
   const [gClientId, setGClientId] = useState(() => googleDriveService.getClientId());
   const [gConnected, setGConnected] = useState(() => googleDriveService.isConnected());
   const [gFolderId, setGFolderId] = useState(() => googleDriveService.getFolderId());

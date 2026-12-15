@@ -591,10 +591,14 @@ export const authService = {
 
   async saveUserToCloud(u: AuthUser): Promise<void> {
     if (!getSupabaseConfig().configured) return;
+    const cleanEmail = u.email.trim().toLowerCase();
+    const existingLocal = this.getRegisteredUsers().find((x) => x.email.toLowerCase() === cleanEmail);
+    const rawPw = u.password || existingLocal?.password;
+    if (!rawPw) return; // crm_users.password is NOT NULL; avoid Postgres 23502 violation
     await supabaseRestService.upsertCrmUser({
       id: u.id,
-      email: u.email.trim().toLowerCase(),
-      password: u.password ? (isHashedPassword(u.password) ? u.password : hashPasswordSync(u.password)) : undefined,
+      email: cleanEmail,
+      password: isHashedPassword(rawPw) ? rawPw : hashPasswordSync(rawPw),
       first_name: u.firstName,
       last_name: u.lastName,
       name: u.name,
@@ -1021,24 +1025,6 @@ export const authService = {
 
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(nextUsers));
 
-    // Complete server-side OTP verification + directory upsert via SECURITY DEFINER RPC (works even when anon)
-    if (verifiedOtp && getSupabaseConfig().configured) {
-      await supabaseRestService.completeOtpRequestRpc({
-        email: cleanEmail,
-        otp: verifiedOtp,
-        kind: 'signup',
-        passwordHash,
-        firstName: savedUser.firstName,
-        lastName: savedUser.lastName,
-        phone: savedUser.phone,
-        roleLabel,
-        accountType,
-        salesAgentId: savedUser.salesAgentId
-      }).catch(() => {});
-    } else {
-      await this.saveUserToCloud(savedUser).catch(() => {});
-    }
-
     const staffMetadata = {
       fullName,
       firstName: params.firstName.trim(),
@@ -1057,6 +1043,7 @@ export const authService = {
     const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl);
     const canTryExpress = !isLocalDefault || (typeof window !== 'undefined' && window.location.protocol !== 'https:');
 
+    // Run Express OTP provisioning BEFORE completeOtpRequestRpc (Express checks status='pending').
     if (activeIsBoss && canTryExpress) {
       const provisioned = await this.upsertStaffAuthUserViaServer({
         action: 'create',
@@ -1080,6 +1067,24 @@ export const authService = {
         salesAgentId: savedUser.salesAgentId
       });
       if (otpServer.ok) provisionedUserId = otpServer.userId;
+    }
+
+    // Complete server-side OTP verification + directory upsert via SECURITY DEFINER RPC (works even when anon)
+    if (verifiedOtp && getSupabaseConfig().configured) {
+      await supabaseRestService.completeOtpRequestRpc({
+        email: cleanEmail,
+        otp: verifiedOtp,
+        kind: 'signup',
+        passwordHash,
+        firstName: savedUser.firstName,
+        lastName: savedUser.lastName,
+        phone: savedUser.phone,
+        roleLabel,
+        accountType,
+        salesAgentId: savedUser.salesAgentId
+      }).catch(() => {});
+    } else {
+      await this.saveUserToCloud(savedUser).catch(() => {});
     }
 
     if (!provisionedUserId) {
@@ -1121,6 +1126,22 @@ export const authService = {
     }
 
     const passwordHash = await hashPassword(newPassword.trim());
+
+    // Run Express password update BEFORE completeOtpRequestRpc marks staff_requests.status = 'approved'
+    if (!activeIsBossForReset && verifiedOtp) {
+      const expressUrl = getExpressApiUrl();
+      const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl);
+      if (!isLocalDefault || (typeof window !== 'undefined' && window.location.protocol !== 'https:')) {
+        await supabaseRestService.completeOtpViaServer({
+          expressUrl,
+          email: cleanEmail,
+          otp: verifiedOtp,
+          kind: 'reset',
+          password: newPassword.trim()
+        }).catch(() => {});
+      }
+    }
+
     let cloudResetData: any = null;
     if (verifiedOtp && getSupabaseConfig().configured) {
       const rpcRes = await supabaseRestService.completeOtpRequestRpc({
@@ -1179,18 +1200,6 @@ export const authService = {
           phone: updated.phone
         }
       }).catch(() => ({ ok: false }));
-    } else if (verifiedOtp) {
-      const expressUrl = getExpressApiUrl();
-      const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl);
-      if (!isLocalDefault || (typeof window !== 'undefined' && window.location.protocol !== 'https:')) {
-        await supabaseRestService.completeOtpViaServer({
-          expressUrl,
-          email: cleanEmail,
-          otp: verifiedOtp,
-          kind: 'reset',
-          password: newPassword.trim()
-        }).catch(() => {});
-      }
     }
     return updated;
   },
