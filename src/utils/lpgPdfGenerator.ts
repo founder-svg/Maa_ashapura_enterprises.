@@ -412,27 +412,23 @@ class LpgPdfGenerator {
     streamCommands.push(`BT /F2 8 Tf 380 ${bottomY} Td (For, ${this.escapePdfText(agencyName)}) Tj ET`);
     streamCommands.push(`BT /F1 7.5 Tf 410 ${bottomY - 14} Td (Authorised Signatory) Tj ET`);
 
-    // WixFox vendor branding + professional conversion pitch strip (bounded below signatures and above footer)
-    const stripTop = Math.min(bottomY - 22, 92);
-    const stripHeight = 56;
+    // Compact WixFox vendor branding strip (bounded below signatures and above footer)
+    const stripTop = Math.min(bottomY - 18, 56);
+    const stripHeight = 28;
     const stripY = stripTop - stripHeight;
     streamCommands.push(`0.965 0.975 0.995 rg`);
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re f`);
-    streamCommands.push(`0.85 0.55 0.10 RG 0.9 w`);
+    streamCommands.push(`0.85 0.55 0.10 RG 0.6 w`);
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re S`);
     if (wixfoxLogo) {
-      streamCommands.push(`q 34 0 0 34 50 ${stripY + 11} cm /Im1 Do Q`);
+      streamCommands.push(`q 18 0 0 18 46 ${stripY + 5} cm /Im1 Do Q`);
     }
     streamCommands.push(`0.07 0.13 0.25 rg`);
-    streamCommands.push(`BT /F2 9 Tf 94 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_PITCH.en.brand)}) Tj ET`);
+    streamCommands.push(`BT /F2 7.2 Tf 70 ${stripTop - 11} Td (${this.escapePdfText(WIXFOX_PITCH.en.brand)}) Tj ET`);
     streamCommands.push(`0.85 0.45 0.05 rg`);
-    streamCommands.push(`BT /F2 8.5 Tf 446 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
-    streamCommands.push(`0.12 0.16 0.28 rg`);
-    streamCommands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PITCH.en.headline.slice(0, 125))}) Tj ET`);
+    streamCommands.push(`BT /F2 7 Tf 456 ${stripTop - 11} Td (${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
     streamCommands.push(`0.25 0.28 0.35 rg`);
-    streamCommands.push(`BT /F1 6.6 Tf 94 ${stripTop - 38} Td (${this.escapePdfText(WIXFOX_PITCH.en.services.replace(/\s*\|\s*/g, ' | '))}) Tj ET`);
-    streamCommands.push(`0.07 0.13 0.25 rg`);
-    streamCommands.push(`BT /F2 6.8 Tf 94 ${stripTop - 49} Td (${this.escapePdfText(WIXFOX_PITCH.en.offer)}) Tj ET`);
+    streamCommands.push(`BT /F1 6 Tf 70 ${stripTop - 21} Td (${this.escapePdfText(WIXFOX_PITCH.en.headline.slice(0, 110))}) Tj ET`);
 
     // Bottom Footer Strip
     streamCommands.push(`${darkNavy} rg`);
@@ -544,27 +540,23 @@ class LpgPdfGenerator {
       currentY -= 14;
     }
 
-    // WixFox vendor branding + conversion pitch strip (kept cleanly above bottom footer)
-    const stripTop = Math.min(Math.max(currentY - 8, 125), 210);
-    const stripHeight = 58;
+    // Compact WixFox vendor branding strip (kept cleanly above bottom footer)
+    const stripTop = Math.min(Math.max(currentY - 8, 60), 140);
+    const stripHeight = 28;
     const stripY = stripTop - stripHeight;
     streamCommands.push(`0.965 0.975 0.995 rg`);
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re f`);
-    streamCommands.push(`0.85 0.55 0.10 RG 0.9 w`);
+    streamCommands.push(`0.85 0.55 0.10 RG 0.6 w`);
     streamCommands.push(`40 ${stripY} 515 ${stripHeight} re S`);
     if (wixfoxLogo) {
-      streamCommands.push(`q 34 0 0 34 50 ${stripY + 12} cm /Im1 Do Q`);
+      streamCommands.push(`q 18 0 0 18 46 ${stripY + 5} cm /Im1 Do Q`);
     }
     streamCommands.push(`0.07 0.13 0.25 rg`);
-    streamCommands.push(`BT /F2 9 Tf 94 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_PITCH.en.brand)}) Tj ET`);
+    streamCommands.push(`BT /F2 7.2 Tf 70 ${stripTop - 11} Td (${this.escapePdfText(WIXFOX_PITCH.en.brand)}) Tj ET`);
     streamCommands.push(`0.85 0.45 0.05 rg`);
-    streamCommands.push(`BT /F2 8.5 Tf 446 ${stripTop - 15} Td (${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
-    streamCommands.push(`0.12 0.16 0.28 rg`);
-    streamCommands.push(`BT /F1 6.8 Tf 94 ${stripTop - 27} Td (${this.escapePdfText(WIXFOX_PITCH.en.headline.slice(0, 125))}) Tj ET`);
+    streamCommands.push(`BT /F2 7 Tf 456 ${stripTop - 11} Td (${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
     streamCommands.push(`0.25 0.28 0.35 rg`);
-    streamCommands.push(`BT /F1 6.6 Tf 94 ${stripTop - 38} Td (${this.escapePdfText(WIXFOX_PITCH.en.services.replace(/\s*\|\s*/g, ' | '))}) Tj ET`);
-    streamCommands.push(`0.07 0.13 0.25 rg`);
-    streamCommands.push(`BT /F2 6.8 Tf 94 ${stripTop - 50} Td (${this.escapePdfText(WIXFOX_PITCH.en.offer)}) Tj ET`);
+    streamCommands.push(`BT /F1 6 Tf 70 ${stripTop - 21} Td (${this.escapePdfText(WIXFOX_PITCH.en.headline.slice(0, 110))}) Tj ET`);
 
     // Bottom Strip
     streamCommands.push(`${darkNavy} rg`);

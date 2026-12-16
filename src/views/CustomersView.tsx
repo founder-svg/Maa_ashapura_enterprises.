@@ -25,8 +25,18 @@ interface CustomersViewProps {
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, onAddNewCustomer }) => {
-  const { customers, invoices, addCustomer, updateCustomer, deleteCustomer } = useLPGStore();
+  const { customers, invoices, addCustomer, updateCustomerWithCylinderStock, deleteCustomer } = useLPGStore();
   const [viewingCustomer, setViewingCustomer] = useState<Customer | null>(null);
+  const [custCylForm, setCustCylForm] = useState({
+    wentTotal: 0,
+    commercial19kg: 0,
+    domestic14kg: 0,
+    commercial47kg: 0,
+    emptyWithCustomer: 0,
+    emptyReturnedNow: 0,
+    syncToStock: true,
+    remarks: ''
+  });
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [editForm, setEditForm] = useState({
     name: '',
@@ -44,10 +54,69 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
     domestic14kg: 0,
     commercial19kg: 0,
     commercial47kg: 0,
+    wentTotal: 0,
+    emptyWithCustomer: 0,
+    syncToStock: true,
   });
+
+  const openPreviewCustomer = (c: Customer) => {
+    setViewingCustomer(c);
+    const held19 = c.cylinderHolding?.commercial19kg || 0;
+    const held14 = c.cylinderHolding?.domestic14kg || 0;
+    const held47 = c.cylinderHolding?.commercial47kg || 0;
+    const heldSum = held19 + held14 + held47;
+    setCustCylForm({
+      wentTotal: c.cylinderHolding?.wentTotal ?? heldSum,
+      commercial19kg: held19,
+      domestic14kg: held14,
+      commercial47kg: held47,
+      emptyWithCustomer: c.cylinderHolding?.emptyWithCustomer ?? 0,
+      emptyReturnedNow: 0,
+      syncToStock: true,
+      remarks: ''
+    });
+  };
+
+  const handleSaveCustomerCylinders = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!viewingCustomer) return;
+    const returnedNow = Math.max(0, Number(custCylForm.emptyReturnedNow) || 0);
+    const nextEmptyWithCust = Math.max(0, (Number(custCylForm.emptyWithCustomer) || 0) - returnedNow);
+    const updated: Customer = {
+      ...viewingCustomer,
+      cylinderHolding: {
+        commercial19kg: Math.max(0, Number(custCylForm.commercial19kg) || 0),
+        domestic14kg: Math.max(0, Number(custCylForm.domestic14kg) || 0),
+        commercial47kg: Math.max(0, Number(custCylForm.commercial47kg) || 0),
+        wentTotal: Math.max(0, Number(custCylForm.wentTotal) || 0),
+        emptyWithCustomer: nextEmptyWithCust,
+      }
+    };
+    updateCustomerWithCylinderStock(updated, {
+      syncToStock: custCylForm.syncToStock,
+      emptyReturnedNow: returnedNow,
+      remarks: custCylForm.remarks.trim() || undefined
+    });
+    setViewingCustomer(updated);
+    setCustCylForm(f => ({
+      ...f,
+      emptyWithCustomer: nextEmptyWithCust,
+      emptyReturnedNow: 0,
+      remarks: ''
+    }));
+    showToast(
+      custCylForm.syncToStock
+        ? `Cylinder stock updated for ${updated.name} & synced to Godown Stock`
+        : `Cylinder record updated for ${updated.name}`,
+      'success'
+    );
+  };
 
   const openEditModal = (c: Customer) => {
     setEditingCustomer(c);
+    const held19 = c.cylinderHolding?.commercial19kg || 0;
+    const held14 = c.cylinderHolding?.domestic14kg || 0;
+    const held47 = c.cylinderHolding?.commercial47kg || 0;
     setEditForm({
       name: c.name,
       phone: c.phone,
@@ -61,16 +130,19 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
       creditLimit: c.creditLimit,
       securityDeposit: c.securityDeposit,
       outstandingBalance: c.outstandingBalance,
-      domestic14kg: c.cylinderHolding?.domestic14kg || 0,
-      commercial19kg: c.cylinderHolding?.commercial19kg || 0,
-      commercial47kg: c.cylinderHolding?.commercial47kg || 0,
+      domestic14kg: held14,
+      commercial19kg: held19,
+      commercial47kg: held47,
+      wentTotal: c.cylinderHolding?.wentTotal ?? (held19 + held14 + held47),
+      emptyWithCustomer: c.cylinderHolding?.emptyWithCustomer ?? 0,
+      syncToStock: true,
     });
   };
 
   const handleSaveEdit = (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!editingCustomer || !editForm.name.trim()) return;
-    updateCustomer({
+    updateCustomerWithCylinderStock({
       ...editingCustomer,
       name: editForm.name.trim(),
       phone: editForm.phone.trim(),
@@ -88,9 +160,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
         domestic14kg: Math.max(0, Number(editForm.domestic14kg) || 0),
         commercial19kg: Math.max(0, Number(editForm.commercial19kg) || 0),
         commercial47kg: Math.max(0, Number(editForm.commercial47kg) || 0),
+        wentTotal: Math.max(0, Number(editForm.wentTotal) || 0),
+        emptyWithCustomer: Math.max(0, Number(editForm.emptyWithCustomer) || 0),
       },
-    });
+    }, { syncToStock: editForm.syncToStock });
     setEditingCustomer(null);
+    showToast('Customer details & stock synced', 'success');
   };
 
   const handleDeleteCustomer = async (c: Customer) => {
@@ -267,14 +342,22 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
               </div>
 
               {/* Cylinders with Customer */}
-              <div className="mt-3 p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
-                <span className="text-slate-500 font-medium">Cylinders with Customer:</span>
-                <span className="font-bold text-slate-900">
-                  {(c.cylinderHolding?.commercial19kg || 0) > 0 && `${c.cylinderHolding?.commercial19kg}x 19kg `}
-                  {(c.cylinderHolding?.domestic14kg || 0) > 0 && `${c.cylinderHolding?.domestic14kg}x 14.2kg `}
-                  {(c.cylinderHolding?.commercial47kg || 0) > 0 && `${c.cylinderHolding?.commercial47kg}x 47.5kg`}
-                  {(c.cylinderHolding?.commercial19kg || 0) === 0 && (c.cylinderHolding?.domestic14kg || 0) === 0 && (c.cylinderHolding?.commercial47kg || 0) === 0 && '0 Nos'}
-                </span>
+              <div className="mt-3 p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1 text-xs">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-medium">Cylinders with Customer:</span>
+                  <span className="font-bold text-slate-900">
+                    {(c.cylinderHolding?.commercial19kg || 0) > 0 && `${c.cylinderHolding?.commercial19kg}x 19kg `}
+                    {(c.cylinderHolding?.domestic14kg || 0) > 0 && `${c.cylinderHolding?.domestic14kg}x 14.2kg `}
+                    {(c.cylinderHolding?.commercial47kg || 0) > 0 && `${c.cylinderHolding?.commercial47kg}x 47.5kg`}
+                    {(c.cylinderHolding?.commercial19kg || 0) === 0 && (c.cylinderHolding?.domestic14kg || 0) === 0 && (c.cylinderHolding?.commercial47kg || 0) === 0 && '0 Nos'}
+                  </span>
+                </div>
+                {((c.cylinderHolding?.wentTotal || 0) > 0 || (c.cylinderHolding?.emptyWithCustomer || 0) > 0) && (
+                  <div className="flex justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
+                    <span>Went: <strong className="text-slate-800">{c.cylinderHolding?.wentTotal || 0}</strong></span>
+                    <span>Empty: <strong className="text-amber-700">{c.cylinderHolding?.emptyWithCustomer || 0}</strong></span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -283,7 +366,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setViewingCustomer(c)}
+                  onClick={() => openPreviewCustomer(c)}
                   className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
                   title="View / Preview Customer Profile & Ledger"
                 >
@@ -346,9 +429,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
                   <p className="text-sm font-black text-rose-600 mt-0.5">₹{(Number(viewingCustomer.outstandingBalance)||0).toLocaleString()}</p>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <p className="text-[10px] uppercase font-bold text-slate-400">Cylinders Held</p>
+                  <p className="text-[10px] uppercase font-bold text-slate-400">Cylinders Held / Went / Empty</p>
                   <p className="text-sm font-black text-blue-900 mt-0.5">
-                    {(viewingCustomer.cylinderHolding?.domestic14kg || 0) + (viewingCustomer.cylinderHolding?.commercial19kg || 0) + (viewingCustomer.cylinderHolding?.commercial47kg || 0)} Nos
+                    {(viewingCustomer.cylinderHolding?.domestic14kg || 0) + (viewingCustomer.cylinderHolding?.commercial19kg || 0) + (viewingCustomer.cylinderHolding?.commercial47kg || 0)} Held
+                  </p>
+                  <p className="text-[10px] text-slate-600 mt-0.5">
+                    Went: <strong>{viewingCustomer.cylinderHolding?.wentTotal ?? ((viewingCustomer.cylinderHolding?.domestic14kg || 0) + (viewingCustomer.cylinderHolding?.commercial19kg || 0) + (viewingCustomer.cylinderHolding?.commercial47kg || 0))}</strong> • Empty: <strong className="text-amber-700">{viewingCustomer.cylinderHolding?.emptyWithCustomer || 0}</strong>
                   </p>
                   <p className="text-[10px] text-slate-500 mt-0.5">
                     19kg: {viewingCustomer.cylinderHolding?.commercial19kg || 0} • 14.2kg: {viewingCustomer.cylinderHolding?.domestic14kg || 0} • 47.5kg: {viewingCustomer.cylinderHolding?.commercial47kg || 0}
@@ -369,6 +455,102 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
                 <p className="text-slate-600">Phone: <span className="font-semibold text-slate-900">{viewingCustomer.phone}</span> {viewingCustomer.email ? `• Email: ${viewingCustomer.email}` : ''}</p>
                 <p className="text-slate-600">Address: <span className="font-semibold text-slate-900">{viewingCustomer.address}, {viewingCustomer.city}, {viewingCustomer.state} ({viewingCustomer.stateCode})</span></p>
               </div>
+
+              {/* Fill / Update Customer Cylinders & Sync to Stock */}
+              <form onSubmit={handleSaveCustomerCylinders} className="bg-blue-50/60 border border-blue-200 rounded-xl p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-black text-[#061A48] flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5 text-orange-500" />
+                    <span>Fill Customer Cylinders (Went / Has / Empty) &amp; Sync Stock</span>
+                  </p>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={custCylForm.syncToStock}
+                      onChange={e => setCustCylForm(f => ({ ...f, syncToStock: e.target.checked }))}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Sync to Godown Stock</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Cylinders Went (Total)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={custCylForm.wentTotal}
+                      onChange={e => setCustCylForm(f => ({ ...f, wentTotal: Number(e.target.value) }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Customer Has (19kg)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={custCylForm.commercial19kg}
+                      onChange={e => setCustCylForm(f => ({ ...f, commercial19kg: Number(e.target.value) }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Customer Has (14.2kg)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={custCylForm.domestic14kg}
+                      onChange={e => setCustCylForm(f => ({ ...f, domestic14kg: Number(e.target.value) }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Customer Has (47.5kg)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={custCylForm.commercial47kg}
+                      onChange={e => setCustCylForm(f => ({ ...f, commercial47kg: Number(e.target.value) }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-amber-800 mb-0.5">Empty with Customer</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={custCylForm.emptyWithCustomer}
+                      onChange={e => setCustCylForm(f => ({ ...f, emptyWithCustomer: Number(e.target.value) }))}
+                      className="w-full px-2.5 py-1.5 bg-amber-50 border border-amber-300 rounded-lg font-bold text-amber-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-emerald-800 mb-0.5">Empty Returned Now</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={custCylForm.emptyReturnedNow}
+                      onChange={e => setCustCylForm(f => ({ ...f, emptyReturnedNow: Number(e.target.value) }))}
+                      className="w-full px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-lg font-bold text-emerald-900"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <input
+                    type="text"
+                    placeholder="Optional remark (e.g. Driver Ramesh collected 2 empty)"
+                    value={custCylForm.remarks}
+                    onChange={e => setCustCylForm(f => ({ ...f, remarks: e.target.value }))}
+                    className="flex-1 min-w-[180px] px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 rounded-xl bg-[#061A48] hover:bg-blue-900 text-white font-bold cursor-pointer"
+                  >
+                    Save Cylinder Entry &amp; Sync Stock
+                  </button>
+                </div>
+              </form>
 
               <div>
                 <p className="font-bold text-slate-800 mb-2 flex items-center gap-1.5">
@@ -560,6 +742,37 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ onShareStatement, 
                   onChange={e => setEditForm(f => ({ ...f, commercial47kg: Number(e.target.value) }))}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
                 />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Total Cylinders Went</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editForm.wentTotal}
+                  onChange={e => setEditForm(f => ({ ...f, wentTotal: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-amber-800 mb-1">Empty with Customer</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editForm.emptyWithCustomer}
+                  onChange={e => setEditForm(f => ({ ...f, emptyWithCustomer: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 bg-amber-50 border border-amber-300 rounded-xl focus:outline-none focus:border-amber-600"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-center pt-1">
+                <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.syncToStock}
+                    onChange={e => setEditForm(f => ({ ...f, syncToStock: e.target.checked }))}
+                    className="rounded border-slate-300 text-blue-600"
+                  />
+                  <span>Sync cylinder holding changes to Godown Stock &amp; Movement Ledger</span>
+                </label>
               </div>
             </div>
             <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">

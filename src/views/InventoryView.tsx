@@ -12,7 +12,7 @@ import { Product, InventoryMovement } from '../types';
 import { showToast, confirmDialog } from '../utils/toast';
 
 export const InventoryView: React.FC = () => {
-  const { products, movements, adjustStock, addProduct, updateProductWithStock, deleteProduct, deleteMovement, addMovement, updateMovement } = useLPGStore();
+  const { products, customers, movements, adjustStock, addProduct, updateProductWithStock, deleteProduct, deleteMovement, addMovement, updateMovement } = useLPGStore();
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [previewProduct, setPreviewProduct] = useState<Product | null>(null);
   const [previewMovement, setPreviewMovement] = useState<InventoryMovement | null>(null);
@@ -400,6 +400,79 @@ export const InventoryView: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {/* Cylinders with Customers (Live Synced from Customer Entries & Billing) */}
+      {(() => {
+        const custRows = customers
+          .map(c => {
+            const h19 = Number(c.cylinderHolding?.commercial19kg) || 0;
+            const h14 = Number(c.cylinderHolding?.domestic14kg) || 0;
+            const h47 = Number(c.cylinderHolding?.commercial47kg) || 0;
+            const held = h19 + h14 + h47;
+            const went = Number(c.cylinderHolding?.wentTotal) || held;
+            const emptyCust = Number(c.cylinderHolding?.emptyWithCustomer) || 0;
+            return { c, h19, h14, h47, held, went, emptyCust };
+          })
+          .filter(r => r.held > 0 || r.went > 0 || r.emptyCust > 0);
+        const sumHeld = custRows.reduce((s, r) => s + r.held, 0);
+        const sumWent = custRows.reduce((s, r) => s + r.went, 0);
+        const sumEmptyCust = custRows.reduce((s, r) => s + r.emptyCust, 0);
+
+        return (
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
+            <div className="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">Cylinders with Customers (Live Stock Sync)</h3>
+                <p className="text-xs text-slate-500">Every cylinder entry filled in Customers or billed on Invoices appears here and in the movement ledger</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800">Went: {sumWent} Nos</span>
+                <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 border border-blue-200">Held by Customers: {sumHeld} Nos</span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200">Empty at Customers: {sumEmptyCust} Nos</span>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
+                    <th className="pb-2">Customer / Firm</th>
+                    <th className="pb-2 text-center">Cylinders Went</th>
+                    <th className="pb-2 text-center">19kg</th>
+                    <th className="pb-2 text-center">14.2kg</th>
+                    <th className="pb-2 text-center">47.5kg</th>
+                    <th className="pb-2 text-center">Customer Has (Held)</th>
+                    <th className="pb-2 text-center">Empty with Customer</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {custRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-5 text-center text-slate-400">
+                        No customer cylinder entries yet. Update cylinders inside Customers &rarr; Preview/Edit Customer to sync here.
+                      </td>
+                    </tr>
+                  ) : (
+                    custRows.map(r => (
+                      <tr key={r.c.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 font-bold text-slate-900">
+                          {r.c.name}
+                          <span className="block text-[10px] font-normal text-slate-500">{r.c.phone}</span>
+                        </td>
+                        <td className="py-2.5 text-center font-bold text-slate-700">{r.went}</td>
+                        <td className="py-2.5 text-center text-slate-700">{r.h19}</td>
+                        <td className="py-2.5 text-center text-slate-700">{r.h14}</td>
+                        <td className="py-2.5 text-center text-slate-700">{r.h47}</td>
+                        <td className="py-2.5 text-center font-black text-blue-900">{r.held} Nos</td>
+                        <td className="py-2.5 text-center font-black text-amber-700">{r.emptyCust} Nos</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Stock Movement Ledger Table */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">

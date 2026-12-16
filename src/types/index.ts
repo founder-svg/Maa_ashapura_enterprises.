@@ -21,6 +21,8 @@ export interface Customer {
     domestic14kg: number;
     commercial19kg: number;
     commercial47kg: number;
+    wentTotal?: number;
+    emptyWithCustomer?: number;
   };
   securityDeposit: number;
   creditLimit: number;

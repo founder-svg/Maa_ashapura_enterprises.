@@ -372,51 +372,25 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
               </div>
             </div>
 
-            {/* WixFox vendor branding + professional multilingual sales pitch */}
-            <div className="mt-4 pt-3 border-t-2 border-amber-300">
-              <div className="bg-gradient-to-r from-[#fff7ea] via-[#fffdf8] to-[#eef4ff] border border-amber-300 rounded-xl px-4 py-3 shadow-sm">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-white border-2 border-amber-200 shadow flex items-center justify-center shrink-0">
-                      <img src={wixfoxLogo} alt="WixFox Digital Solutions logo" className="w-10 h-10 object-contain" />
-                    </div>
-                    <div>
-                      <p className="text-[10px] uppercase tracking-[0.18em] font-extrabold text-amber-700">{WIXFOX_BRAND.name}</p>
-                      <p className="text-[10px] font-bold text-slate-500">{WIXFOX_BRAND.tagline}</p>
-                    </div>
-                  </div>
-                  <p className="text-[12px] sm:text-[13px] font-black text-[#061A48] leading-tight sm:ml-2 sm:border-l sm:border-amber-200 sm:pl-3">
-                    {WIXFOX_PITCH.en.headline}
+            {/* Compact WixFox vendor branding strip */}
+            <div className="mt-2 pt-2 border-t border-amber-200">
+              <div className="bg-slate-50/90 border border-amber-200/80 rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <img src={wixfoxLogo} alt="WixFox Digital Solutions logo" className="w-5 h-5 rounded object-contain shrink-0 bg-white border border-amber-200 p-0.5" />
+                  <p className="text-[9px] text-slate-600 leading-tight truncate">
+                    <strong className="uppercase tracking-wider text-amber-700">{WIXFOX_BRAND.name}</strong>
+                    {' · '}
+                    <span className="font-semibold text-[#061A48]">{WIXFOX_PITCH.en.headline}</span>
                   </p>
                 </div>
-
-                <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wide text-emerald-700 mt-2">
-                  {WIXFOX_PITCH.en.services}
-                </p>
-
-                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] sm:text-[11px] leading-snug text-slate-700">
-                  <p className="bg-white/70 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                    <span className="font-extrabold text-amber-700">हिंदी · </span>
-                    {WIXFOX_PITCH.hi.headline}
-                    <span className="block font-bold text-emerald-700 mt-0.5">{WIXFOX_PITCH.hi.offer}</span>
-                  </p>
-                  <p className="bg-white/70 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                    <span className="font-extrabold text-amber-700">ગુજરાતી · </span>
-                    {WIXFOX_PITCH.gu.headline}
-                    <span className="block font-bold text-emerald-700 mt-0.5">{WIXFOX_PITCH.gu.offer}</span>
-                  </p>
-                </div>
-
-                <div className="mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <p className="text-[10px] sm:text-[11px] font-extrabold text-slate-900">
-                    {WIXFOX_PITCH.en.offer}
-                  </p>
-                  <a href={getWixfoxWhatsAppLink('en')} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#1e3a8a] text-white text-[10.5px] font-extrabold shadow hover:bg-[#172f6f] transition-colors whitespace-nowrap border border-[#2b4ea8]">
-                    💬 Book FREE Growth Audit
+                <div className="flex items-center gap-2 shrink-0 text-[8.5px]">
+                  <span className="text-slate-400 hidden sm:inline">{WIXFOX_BRAND.website}</span>
+                  <a href={getWixfoxWhatsAppLink('en')} target="_blank" rel="noreferrer" className="px-2 py-0.5 rounded bg-[#1e3a8a] text-white font-bold hover:bg-[#172f6f] transition-colors whitespace-nowrap">
+                    Growth Audit
                   </a>
                 </div>
               </div>
-              <p className="mt-2 text-center text-[9px] text-slate-400">
+              <p className="mt-1 text-center text-[8px] text-slate-400">
                 {WIXFOX_BRAND.location} · {WIXFOX_BRAND.email} · {WIXFOX_BRAND.website}
               </p>
             </div>

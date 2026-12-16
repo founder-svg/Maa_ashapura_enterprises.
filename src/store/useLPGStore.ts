@@ -591,18 +591,57 @@ export function useLPGStore() {
       return next;
     });
 
-    // 1. Update customer outstanding balance (skipped for Draft/Cancelled)
+    // 1. Update customer outstanding balance & cylinder holding (skipped for Draft/Cancelled)
     const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
-    const dueDelta = savedInv.status === 'Cancelled' || savedInv.status === 'Draft' ? 0 : (Number(savedInv.amountDue) || 0);
-    if (dueDelta > 0) {
+    const isActiveBill = savedInv.status !== 'Cancelled' && savedInv.status !== 'Draft';
+    const dueDelta = isActiveBill ? (Number(savedInv.amountDue) || 0) : 0;
+
+    let cylWent19 = 0;
+    let cylWent14 = 0;
+    let cylWent47 = 0;
+    let cylWentOther = 0;
+    let cylEmptiesReturned = 0;
+    if (isActiveBill) {
+      const prods = getStored<Product[]>(STORAGE_KEYS.PRODUCTS, products);
+      (Array.isArray(savedInv.items) ? savedInv.items : []).forEach(it => {
+        const p = prods.find(x => x.id === it.productId);
+        if (!p || p.category !== 'LPG Cylinder') return;
+        const q = Number(it.quantity) || 0;
+        const emp = Number(it.emptyCylindersReturned) || 0;
+        cylEmptiesReturned += emp;
+        const label = `${p.cylinderWeight || ''} ${p.name || ''}`.toLowerCase();
+        if (label.includes('19')) cylWent19 += q;
+        else if (label.includes('14')) cylWent14 += q;
+        else if (label.includes('47')) cylWent47 += q;
+        else cylWentOther += q;
+      });
+    }
+    const totalCylWent = cylWent19 + cylWent14 + cylWent47 + cylWentOther;
+
+    if (dueDelta > 0 || totalCylWent > 0 || cylEmptiesReturned > 0) {
       setCustomers(prev => {
-        const next = prev.map(c =>
-          c.id === savedInv.customerId
-            ? { ...c, outstandingBalance: round2((Number(c.outstandingBalance) || 0) + dueDelta), updatedAt: nowIso }
-            : c
-        );
+        const next = prev.map(c => {
+          if (c.id !== savedInv.customerId) return c;
+          const prevHold = c.cylinderHolding || { domestic14kg: 0, commercial19kg: 0, commercial47kg: 0 };
+          const prevWent = Number(prevHold.wentTotal) || 0;
+          const prevEmp = Number(prevHold.emptyWithCustomer) || 0;
+          const netNewHeld = Math.max(0, totalCylWent - cylEmptiesReturned);
+          return {
+            ...c,
+            outstandingBalance: round2((Number(c.outstandingBalance) || 0) + dueDelta),
+            cylinderHolding: {
+              ...prevHold,
+              commercial19kg: Math.max(0, (Number(prevHold.commercial19kg) || 0) + Math.max(0, cylWent19 - (cylWent19 > 0 ? Math.min(cylWent19, cylEmptiesReturned) : 0))),
+              domestic14kg: Math.max(0, (Number(prevHold.domestic14kg) || 0) + Math.max(0, cylWent14 - (cylWent14 > 0 && cylWent19 === 0 ? Math.min(cylWent14, cylEmptiesReturned) : 0))),
+              commercial47kg: Math.max(0, (Number(prevHold.commercial47kg) || 0) + Math.max(0, cylWent47 - (cylWent47 > 0 && cylWent19 === 0 && cylWent14 === 0 ? Math.min(cylWent47, cylEmptiesReturned) : 0))),
+              wentTotal: prevWent + totalCylWent,
+              emptyWithCustomer: Math.max(0, prevEmp + netNewHeld)
+            },
+            updatedAt: nowIso
+          };
+        });
         saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
-        apiClient.syncCollection('customers', next, `Update balance for ${savedInv.customerName}`).catch(() => {});
+        apiClient.syncCollection('customers', next, `Update customer ${savedInv.customerName}`).catch(() => {});
         return next;
       });
     }
@@ -897,6 +936,140 @@ export function useLPGStore() {
       return next;
     });
     recordAudit('Customers', 'CUSTOMER_UPDATED', updated.name, `Updated customer profile (${updated.phone})`);
+  };
+
+  /**
+   * Updates a customer's cylinder holding (went, held, empty) and optionally
+   * reconciles the delta against Godown product stock + Stock Movement Ledger.
+   */
+  const updateCustomerWithCylinderStock = (
+    updated: Customer,
+    opts?: { syncToStock?: boolean; emptyReturnedNow?: number; remarks?: string }
+  ) => {
+    const prevCust = customers.find(c => c.id === updated.id);
+    const nowIso = new Date().toISOString();
+    const stamped: Customer = { ...updated, updatedAt: nowIso };
+    setCustomers(prev => {
+      const next = prev.map(c => c.id === stamped.id ? stamped : c);
+      saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, next);
+      apiClient.syncCollection('customers', next, `Update cylinder holding for ${stamped.name}`).catch(() => {});
+      return next;
+    });
+
+    const syncToStock = opts?.syncToStock !== false;
+    const emptyReturnedNow = Math.max(0, Number(opts?.emptyReturnedNow) || 0);
+    if (!syncToStock) {
+      recordAudit('Customers', 'CUSTOMER_CYLINDER_UPDATED', updated.name, 'Updated customer cylinder record (stock sync off)');
+      return;
+    }
+
+    const oldHold = prevCust?.cylinderHolding || { domestic14kg: 0, commercial19kg: 0, commercial47kg: 0 };
+    const newHold = stamped.cylinderHolding || { domestic14kg: 0, commercial19kg: 0, commercial47kg: 0 };
+
+    const deltas: Array<{ weight: string; delta: number }> = [
+      { weight: '19kg', delta: (Number(newHold.commercial19kg) || 0) - (Number(oldHold.commercial19kg) || 0) },
+      { weight: '14.2kg', delta: (Number(newHold.domestic14kg) || 0) - (Number(oldHold.domestic14kg) || 0) },
+      { weight: '47.5kg', delta: (Number(newHold.commercial47kg) || 0) - (Number(oldHold.commercial47kg) || 0) }
+    ].filter(d => d.delta !== 0);
+
+    const findCylProduct = (weight: string) =>
+      products.find(p => p.trackInventory && (p.cylinderWeight === weight || p.name.toLowerCase().includes(weight.toLowerCase()))) ||
+      products.find(p => p.trackInventory && p.category === 'LPG Cylinder');
+
+    const movementStamp = nowIso.replace('T', ' ').substring(0, 16);
+    const createdMovements: InventoryMovement[] = [];
+    const filledAdjust = new Map<string, number>();
+    const emptyAdjust = new Map<string, number>();
+
+    deltas.forEach(({ weight, delta }) => {
+      const prod = findCylProduct(weight);
+      if (!prod) return;
+      if (delta > 0) {
+        filledAdjust.set(prod.id, (filledAdjust.get(prod.id) || 0) - delta);
+        createdMovements.push({
+          id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${weight}`,
+          date: movementStamp,
+          productId: prod.id,
+          productName: prod.name,
+          type: 'Sales Dispatch',
+          quantity: delta,
+          statusType: 'Filled',
+          fromLocation: 'Karmdhara Main Godown',
+          toLocation: `Customer (${stamped.name})`,
+          referenceNo: stamped.code,
+          performedBy: 'CRM Customer Stock Entry',
+          remarks: opts?.remarks || `Customer cylinder entry (${weight} held updated)`
+        });
+      } else {
+        const retQty = Math.abs(delta);
+        emptyAdjust.set(prod.id, (emptyAdjust.get(prod.id) || 0) + retQty);
+        createdMovements.push({
+          id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-ret-${weight}`,
+          date: movementStamp,
+          productId: prod.id,
+          productName: prod.name,
+          type: 'Empty Return',
+          quantity: retQty,
+          statusType: 'Empty',
+          fromLocation: `Customer (${stamped.name})`,
+          toLocation: 'Karmdhara Main Godown',
+          referenceNo: stamped.code,
+          performedBy: 'CRM Customer Stock Entry',
+          remarks: opts?.remarks || `Empty/held cylinder returned (${weight})`
+        });
+      }
+    });
+
+    if (emptyReturnedNow > 0) {
+      const prod = findCylProduct('19kg') || findCylProduct('14.2kg');
+      if (prod) {
+        emptyAdjust.set(prod.id, (emptyAdjust.get(prod.id) || 0) + emptyReturnedNow);
+        createdMovements.push({
+          id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-emp`,
+          date: movementStamp,
+          productId: prod.id,
+          productName: prod.name,
+          type: 'Empty Return',
+          quantity: emptyReturnedNow,
+          statusType: 'Empty',
+          fromLocation: `Customer (${stamped.name})`,
+          toLocation: 'Karmdhara Main Godown',
+          referenceNo: stamped.code,
+          performedBy: 'CRM Customer Stock Entry',
+          remarks: opts?.remarks || 'Empty cylinders received from customer into godown stock'
+        });
+      }
+    }
+
+    if (filledAdjust.size > 0 || emptyAdjust.size > 0) {
+      setProducts(prev => {
+        const next = prev.map(p => {
+          const df = filledAdjust.get(p.id) || 0;
+          const de = emptyAdjust.get(p.id) || 0;
+          if (!df && !de) return p;
+          return {
+            ...p,
+            stockFilled: Math.max(0, (Number(p.stockFilled) || 0) + df),
+            stockEmpty: Math.max(0, (Number(p.stockEmpty) || 0) + de),
+            updatedAt: nowIso
+          };
+        });
+        saveAndBroadcast(STORAGE_KEYS.PRODUCTS, next);
+        apiClient.syncCollection('products', next, `Customer stock sync for ${stamped.name}`).catch(() => {});
+        return next;
+      });
+    }
+
+    if (createdMovements.length > 0) {
+      setMovements(prev => {
+        const next = [...createdMovements, ...prev];
+        saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
+        apiClient.syncCollection('movements', next, `Customer cylinder movements (${stamped.name})`).catch(() => {});
+        return next;
+      });
+    }
+
+    recordAudit('Customers', 'CUSTOMER_STOCK_SYNCED', stamped.name, `Synced customer cylinder holdings & empty returns to Godown stock`);
   };
 
   const deleteCustomer = (customerId: string) => {
@@ -2645,6 +2818,7 @@ export function useLPGStore() {
     customers,
     addCustomer,
     updateCustomer,
+    updateCustomerWithCylinderStock,
     deleteCustomer,
     products,
     addProduct,
