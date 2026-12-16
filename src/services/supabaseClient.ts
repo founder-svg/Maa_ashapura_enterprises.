@@ -703,6 +703,34 @@ export const supabaseRestService = {
     }
   },
 
+  async confirmOtpAuthUserRpc(email: string, otp: string): Promise<{ ok: boolean; userId?: string }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !email || !otp) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/rpc/confirm_otp_auth_user`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${cfg.anonKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_email: email.trim().toLowerCase(), p_otp: otp.replace(/\D/g, '') })
+      });
+      if (!res.ok) return { ok: false };
+      const body = await res.json().catch(() => ({}));
+      return { ok: Boolean(body?.ok), userId: body?.userId };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  async hasAuthSession(): Promise<boolean> {
+    const client = this.getRealtimeClient();
+    if (!client) return false;
+    try {
+      const { data } = await client.auth.getSession();
+      return Boolean(data?.session?.access_token);
+    } catch {
+      return false;
+    }
+  },
+
   async lookupCrmUserForLogin(email: string): Promise<any | null> {
     const cfg = getSupabaseConfig();
     if (!cfg.configured || !email) return null;

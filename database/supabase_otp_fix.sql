@@ -392,3 +392,68 @@ WHERE u.id = p.id
   AND p.is_verified IS DISTINCT FROM true;
 
 NOTIFY pgrst, 'reload schema';
+
+
+-- Confirm auth.users after Boss OTP has been verified & approved in staff_requests
+CREATE OR REPLACE FUNCTION public.confirm_otp_auth_user(
+  p_email text,
+  p_otp text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_clean_email text := lower(trim(coalesce(p_email, '')));
+  v_clean_otp text := regexp_replace(coalesce(p_otp, ''), '[^0-9]', '', 'g');
+  v_req record;
+  v_uid uuid;
+BEGIN
+  IF v_clean_email = '' OR length(v_clean_otp) <> 6 THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'Valid email and 6-digit OTP required.');
+  END IF;
+
+  SELECT * INTO v_req
+  FROM public.staff_requests
+  WHERE lower(email) = v_clean_email
+    AND otp_code = v_clean_otp
+    AND status IN ('pending', 'approved')
+    AND expires_at > now() - interval '30 minutes'
+  ORDER BY created_at DESC
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'No verified Boss OTP found for this email.');
+  END IF;
+
+  UPDATE auth.users
+  SET email_confirmed_at = COALESCE(email_confirmed_at, now())
+  WHERE lower(email) = v_clean_email
+  RETURNING id INTO v_uid;
+
+  IF v_uid IS NOT NULL THEN
+    UPDATE public.profiles
+    SET is_verified = true,
+        is_active = true,
+        updated_at = now()
+    WHERE id = v_uid;
+  END IF;
+
+  RETURN jsonb_build_object('ok', v_uid IS NOT NULL, 'userId', v_uid);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.confirm_otp_auth_user(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.confirm_otp_auth_user(text, text) TO anon, authenticated;
+
+-- Backfill any existing OTP-created staff accounts left unconfirmed by mailer_autoconfirm=false
+UPDATE auth.users
+SET email_confirmed_at = COALESCE(email_confirmed_at, now())
+WHERE email_confirmed_at IS NULL
+  AND lower(email) IN (SELECT lower(email) FROM public.crm_users);
+
+UPDATE public.profiles
+SET is_verified = true, is_active = true
+WHERE is_verified = false
+  AND lower(email) IN (SELECT lower(email) FROM public.crm_users);

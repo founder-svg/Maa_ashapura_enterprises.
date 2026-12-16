@@ -1098,6 +1098,15 @@ export const authService = {
           })
           .catch(() => null);
         provisionedUserId = signUpRes?.data?.user?.id || undefined;
+        // If Boss OTP was verified and email confirmation blocked an immediate session,
+        // confirm via SECURITY DEFINER RPC and sign in so RLS-protected sync works right away.
+        if (verifiedOtp && !signUpRes?.data?.session) {
+          await supabaseRestService.confirmOtpAuthUserRpc(cleanEmail, verifiedOtp).catch(() => {});
+          const signInRes = await sbClient.auth
+            .signInWithPassword({ email: cleanEmail, password: params.password.trim() })
+            .catch(() => null);
+          if (signInRes?.data?.user?.id) provisionedUserId = signInRes.data.user.id;
+        }
       }
     }
     if (provisionedUserId) {
