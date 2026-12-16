@@ -838,16 +838,9 @@ export const authService = {
     } else {
       codeNum = 100000 + Math.floor(Math.random() * 900000);
     }
-    const code = String(codeNum);
+    let code = String(codeNum);
     const expiresAtMs = Date.now() + 15 * 60 * 1000;
-    const challengeHash = hashOtpSync(cleanEmail, code);
     const serverHash = await sha256HexClient(`${cleanEmail}:${code}`);
-
-    const remaining = readStoredOtpChallenges().filter((c) => c.email !== cleanEmail);
-    writeStoredOtpChallenges([
-      ...remaining,
-      { email: cleanEmail, codeHash: challengeHash, purpose: params.purpose, expiresAt: expiresAtMs, attempts: 0 }
-    ]);
 
     const applicantFullName = `${params.firstName || ''} ${params.lastName || ''}`.trim() || cleanEmail;
     const roleLabel = (params.role || 'Field Salesman (Android APK)').trim();
@@ -857,7 +850,7 @@ export const authService = {
     // so Boss sees the OTP live in CRM Settings in <0.3s AND verification works across tabs.
     const existingUsers = this.getRegisteredUsers();
     const existing = existingUsers.find((u) => u.email.toLowerCase() === cleanEmail);
-    await supabaseRestService.createOtpRequest({
+    const created = await supabaseRestService.createOtpRequest({
       kind: params.purpose,
       first_name: params.firstName || existing?.firstName || '',
       last_name: params.lastName || existing?.lastName || '',
@@ -871,7 +864,19 @@ export const authService = {
       token_hash: serverHash,
       otp_code: code,
       expires_at: new Date(expiresAtMs).toISOString()
-    }).catch(() => {});
+    }).catch(() => ({ ok: false, code: undefined as string | undefined }));
+
+    // Updated SQL generates the OTP server-side so an anon caller cannot pick
+    // a known code/hash. Email and verify whatever code the server accepted.
+    if (created.ok && created.code && created.code !== code) {
+      code = created.code;
+    }
+    const challengeHash = hashOtpSync(cleanEmail, code);
+    const remaining = readStoredOtpChallenges().filter((c) => c.email !== cleanEmail);
+    writeStoredOtpChallenges([
+      ...remaining,
+      { email: cleanEmail, codeHash: challengeHash, purpose: params.purpose, expiresAt: expiresAtMs, attempts: 0 }
+    ]);
 
     const actionLabel = params.purpose === 'reset' ? 'Password Reset Verification' : 'New Staff Account Approval';
     const res = await emailGatewayService.sendOtpEmail({
@@ -972,10 +977,10 @@ export const authService = {
     const users = await this.syncUsersFromCloud();
 
     const wasRevoked = getRevokedEmails().includes(cleanEmail);
-    const activeUser = this.getActiveUser();
-    const activeIsBoss = !!activeUser && this.isBossUser(activeUser);
+    // A client-side session is editable in devtools — it is NOT an approval
+    // credential. Only a verified Boss OTP may create an account here.
     const verifiedOtp = consumeOtpVerified(cleanEmail);
-    if (!verifiedOtp && !activeIsBoss) {
+    if (!verifiedOtp) {
       throw new Error(
         wasRevoked
           ? 'This account was revoked by the Proprietor. Ask the Proprietor to reinstate it before registering again.'
@@ -1044,15 +1049,7 @@ export const authService = {
     const canTryExpress = !isLocalDefault || (typeof window !== 'undefined' && window.location.protocol !== 'https:');
 
     // Run Express OTP provisioning BEFORE completeOtpRequestRpc (Express checks status='pending').
-    if (activeIsBoss && canTryExpress) {
-      const provisioned = await this.upsertStaffAuthUserViaServer({
-        action: 'create',
-        email: cleanEmail,
-        password: params.password.trim(),
-        metadata: staffMetadata
-      }).catch(() => ({ ok: false, userId: undefined as string | undefined }));
-      if (provisioned.ok) provisionedUserId = provisioned.userId;
-    } else if (verifiedOtp && canTryExpress) {
+    if (verifiedOtp && canTryExpress) {
       const otpServer = await supabaseRestService.completeOtpViaServer({
         expressUrl,
         email: cleanEmail,
@@ -1127,17 +1124,17 @@ export const authService = {
     if (getRevokedEmails().includes(cleanEmail)) {
       throw new Error('This account was revoked by the Proprietor and cannot be reset. Contact the Proprietor.');
     }
-    const activeForReset = this.getActiveUser();
-    const activeIsBossForReset = !!activeForReset && this.isBossUser(activeForReset);
-    const verifiedOtp = consumeOtpVerified(cleanEmail) || peekOtpVerified(cleanEmail);
-    if (!verifiedOtp && !activeIsBossForReset) {
+    // Only a verified Boss OTP authorizes a reset; an editable local session
+    // must never be treated as boss approval.
+    const verifiedOtp = consumeOtpVerified(cleanEmail);
+    if (!verifiedOtp) {
       throw new Error('Password reset requires a verified Boss OTP in this session. Use Forgot Password first.');
     }
 
     const passwordHash = await hashPassword(newPassword.trim());
 
     // Run Express password update BEFORE completeOtpRequestRpc marks staff_requests.status = 'approved'
-    if (!activeIsBossForReset && verifiedOtp) {
+    if (verifiedOtp) {
       const expressUrl = getExpressApiUrl();
       const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(expressUrl);
       if (!isLocalDefault || (typeof window !== 'undefined' && window.location.protocol !== 'https:')) {
@@ -1193,23 +1190,6 @@ export const authService = {
       : [...users, updated];
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(next));
 
-    if (activeIsBossForReset) {
-      await this.saveUserToCloud(updated).catch(() => {});
-      await this.upsertStaffAuthUserViaServer({
-        action: 'reset',
-        email: cleanEmail,
-        password: newPassword.trim(),
-        metadata: {
-          fullName: updated.name,
-          firstName: updated.firstName,
-          lastName: updated.lastName,
-          role: updated.role,
-          accountType: updated.accountType,
-          salesAgentId: updated.salesAgentId ?? null,
-          phone: updated.phone
-        }
-      }).catch(() => ({ ok: false }));
-    }
     return updated;
   },
 

@@ -562,6 +562,9 @@ export function useLPGStore() {
     const initialCollision = currentInvoices.some(
       i => i.status !== 'Cancelled' && i.invoiceNumber === newInv.invoiceNumber
     );
+    // Resolve the final invoice number exactly ONCE. Every side record below
+    // (receipt, movements, audit, bookings, Drive/Cloudinary) must use this
+    // same number — re-resolving inside the state updater desynchronised them.
     const savedInv: Invoice = {
       ...newInv,
       invoiceNumber: initialCollision
@@ -572,24 +575,14 @@ export function useLPGStore() {
       updatedAt: nowIso
     };
 
-    setInvoices(prev => {
-      if (prev.some(i => i.id === savedInv.id)) return prev;
-      const concurrentCollision = prev.some(
-        i => i.status !== 'Cancelled' && i.invoiceNumber === savedInv.invoiceNumber
-      );
-      const finalRec = concurrentCollision
-        ? {
-            ...savedInv,
-            invoiceNumber: getNextAvailableInvoiceNumber(
-              prev.filter(i => i.status !== 'Cancelled').map(i => i.invoiceNumber)
-            )
-          }
-        : savedInv;
-      const next = [finalRec, ...prev];
-      saveAndBroadcast(STORAGE_KEYS.INVOICES, next);
-      apiClient.syncCollection('invoices', next, `Create GST Invoice ${finalRec.invoiceNumber}`).catch(() => {});
-      return next;
-    });
+    // Side effects run OUTSIDE the updater using the already-computed value;
+    // the id guard still prevents a duplicate persist/broadcast.
+    const nextInvoices = currentInvoices.some(i => i.id === savedInv.id)
+      ? currentInvoices
+      : [savedInv, ...currentInvoices];
+    setInvoices(nextInvoices);
+    saveAndBroadcast(STORAGE_KEYS.INVOICES, nextInvoices);
+    apiClient.syncCollection('invoices', nextInvoices, `Create GST Invoice ${savedInv.invoiceNumber}`).catch(() => {});
 
     // 1. Update customer outstanding balance & cylinder holding (skipped for Draft/Cancelled)
     const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -601,6 +594,11 @@ export function useLPGStore() {
     let cylWent47 = 0;
     let cylWentOther = 0;
     let cylEmptiesReturned = 0;
+    // Empties are keyed to the product's weight bucket so that a returned
+    // cylinder offsets the bucket it came from before spilling to the others.
+    const empties19ByProduct = new Map<string, number>();
+    const empties14ByProduct = new Map<string, number>();
+    const empties47ByProduct = new Map<string, number>();
     if (isActiveBill) {
       const prods = getStored<Product[]>(STORAGE_KEYS.PRODUCTS, products);
       (Array.isArray(savedInv.items) ? savedInv.items : []).forEach(it => {
@@ -610,13 +608,48 @@ export function useLPGStore() {
         const emp = Number(it.emptyCylindersReturned) || 0;
         cylEmptiesReturned += emp;
         const label = `${p.cylinderWeight || ''} ${p.name || ''}`.toLowerCase();
-        if (label.includes('19')) cylWent19 += q;
-        else if (label.includes('14')) cylWent14 += q;
-        else if (label.includes('47')) cylWent47 += q;
-        else cylWentOther += q;
+        if (label.includes('19')) {
+          cylWent19 += q;
+          if (emp) empties19ByProduct.set(it.productId, (empties19ByProduct.get(it.productId) || 0) + emp);
+        } else if (label.includes('14')) {
+          cylWent14 += q;
+          if (emp) empties14ByProduct.set(it.productId, (empties14ByProduct.get(it.productId) || 0) + emp);
+        } else if (label.includes('47')) {
+          cylWent47 += q;
+          if (emp) empties47ByProduct.set(it.productId, (empties47ByProduct.get(it.productId) || 0) + emp);
+        } else cylWentOther += q;
       });
     }
     const totalCylWent = cylWent19 + cylWent14 + cylWent47 + cylWentOther;
+
+    // Apply ALL returned empties across the held weight buckets using a
+    // running remainder. The old chained checks dropped empties whenever an
+    // earlier bucket had any "went" count. Godown stock still rises by the
+    // full returned count below — only the per-customer allocation changes.
+    const emptiesOffset = [0, 0, 0];
+    {
+      const buckets = [
+        { went: cylWent19, empties: [...empties19ByProduct.values()].reduce((a, b) => a + b, 0) },
+        { went: cylWent14, empties: [...empties14ByProduct.values()].reduce((a, b) => a + b, 0) },
+        { went: cylWent47, empties: [...empties47ByProduct.values()].reduce((a, b) => a + b, 0) },
+      ];
+      let remainder = cylEmptiesReturned;
+      // First let each bucket consume empties returned against its own product.
+      buckets.forEach((b, i) => {
+        const use = Math.min(remainder, b.empties, b.went);
+        emptiesOffset[i] += use;
+        remainder -= use;
+      });
+      // Then spill any remainder across buckets in priority order.
+      buckets.forEach((b, i) => {
+        if (remainder <= 0) return;
+        const use = Math.min(remainder, Math.max(0, b.went - emptiesOffset[i]));
+        emptiesOffset[i] += use;
+        remainder -= use;
+      });
+      // Any empties beyond total "went" are ignored here (same clamp as
+      // netNewHeld) but are still reflected in godown stockEmpty below.
+    }
 
     if (dueDelta > 0 || totalCylWent > 0 || cylEmptiesReturned > 0) {
       setCustomers(prev => {
@@ -631,9 +664,9 @@ export function useLPGStore() {
             outstandingBalance: round2((Number(c.outstandingBalance) || 0) + dueDelta),
             cylinderHolding: {
               ...prevHold,
-              commercial19kg: Math.max(0, (Number(prevHold.commercial19kg) || 0) + Math.max(0, cylWent19 - (cylWent19 > 0 ? Math.min(cylWent19, cylEmptiesReturned) : 0))),
-              domestic14kg: Math.max(0, (Number(prevHold.domestic14kg) || 0) + Math.max(0, cylWent14 - (cylWent14 > 0 && cylWent19 === 0 ? Math.min(cylWent14, cylEmptiesReturned) : 0))),
-              commercial47kg: Math.max(0, (Number(prevHold.commercial47kg) || 0) + Math.max(0, cylWent47 - (cylWent47 > 0 && cylWent19 === 0 && cylWent14 === 0 ? Math.min(cylWent47, cylEmptiesReturned) : 0))),
+              commercial19kg: Math.max(0, (Number(prevHold.commercial19kg) || 0) + Math.max(0, cylWent19 - emptiesOffset[0])),
+              domestic14kg: Math.max(0, (Number(prevHold.domestic14kg) || 0) + Math.max(0, cylWent14 - emptiesOffset[1])),
+              commercial47kg: Math.max(0, (Number(prevHold.commercial47kg) || 0) + Math.max(0, cylWent47 - emptiesOffset[2])),
               wentTotal: prevWent + totalCylWent,
               emptyWithCustomer: Math.max(0, prevEmp + netNewHeld)
             },
@@ -647,8 +680,10 @@ export function useLPGStore() {
     }
 
     // 2. Adjust product inventory & log movements using fresh stored stock snapshot
+    // Draft bills must not consume stock either (mirror the balance logic above).
+    const stockStatus = String(savedInv.status || '').toLowerCase();
     const groupedLines = new Map<string, { quantity: number; empties: number }>();
-    if (savedInv.status !== 'Cancelled') {
+    if (stockStatus !== 'cancelled' && stockStatus !== 'draft') {
       (Array.isArray(savedInv.items) ? savedInv.items : []).forEach(item => {
         const g = groupedLines.get(item.productId) || { quantity: 0, empties: 0 };
         g.quantity += Number(item.quantity) || 0;
@@ -719,37 +754,34 @@ export function useLPGStore() {
     }
 
     if (newMovements.length > 0) {
-      setMovements(prev => {
-        const next = [...newMovements, ...prev];
-        saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, next);
-        apiClient.syncCollection('movements', next, `Cylinder movements for ${savedInv.invoiceNumber}`).catch(() => {});
-        return next;
-      });
+      const nextMovements = [...newMovements, ...getStored<InventoryMovement[]>(STORAGE_KEYS.MOVEMENTS, movements)];
+      setMovements(nextMovements);
+      saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, nextMovements);
+      apiClient.syncCollection('movements', nextMovements, `Cylinder movements for ${savedInv.invoiceNumber}`).catch(() => {});
     }
 
     // 3. Record payment receipt if paid
     if (savedInv.status !== 'Cancelled' && (Number(savedInv.amountPaid) || 0) > 0) {
-      setReceipts(prev => {
-        const newRec: PaymentReceipt = {
-          id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          receiptNumber: nextSequentialCode(prev.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 82),
-          date: savedInv.date,
-          customerId: savedInv.customerId,
-          customerName: savedInv.customerName,
-          amount: round2(savedInv.amountPaid),
-          paymentMode: savedInv.paymentMode === 'Credit' ? 'Cash' : savedInv.paymentMode,
-          referenceNo: savedInv.paymentReference || 'Direct Billing',
-          invoiceId: savedInv.id,
-          invoiceNumber: savedInv.invoiceNumber,
-          receivedBy: savedInv.createdBy,
-          isAutoBilling: true,
-          updatedAt: nowIso
-        };
-        const next = [newRec, ...prev];
-        saveAndBroadcast(STORAGE_KEYS.RECEIPTS, next);
-        apiClient.syncCollection('receipts', next, `Receipt for ${savedInv.invoiceNumber}`).catch(() => {});
-        return next;
-      });
+      const currentReceipts = getStored<PaymentReceipt[]>(STORAGE_KEYS.RECEIPTS, receipts);
+      const newRec: PaymentReceipt = {
+        id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        receiptNumber: nextSequentialCode(currentReceipts.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 82),
+        date: savedInv.date,
+        customerId: savedInv.customerId,
+        customerName: savedInv.customerName,
+        amount: round2(savedInv.amountPaid),
+        paymentMode: savedInv.paymentMode === 'Credit' ? 'Cash' : savedInv.paymentMode,
+        referenceNo: savedInv.paymentReference || 'Direct Billing',
+        invoiceId: savedInv.id,
+        invoiceNumber: savedInv.invoiceNumber,
+        receivedBy: savedInv.createdBy,
+        isAutoBilling: true,
+        updatedAt: nowIso
+      };
+      const nextReceipts = [newRec, ...currentReceipts];
+      setReceipts(nextReceipts);
+      saveAndBroadcast(STORAGE_KEYS.RECEIPTS, nextReceipts);
+      apiClient.syncCollection('receipts', nextReceipts, `Receipt for ${savedInv.invoiceNumber}`).catch(() => {});
     }
 
     // 4. Auto-archive <10 KB Invoice Vector PDF into Cloud Drive & GitHub `archive/invoices/`
@@ -1620,8 +1652,16 @@ export function useLPGStore() {
 
   const reconcileReceiptLinkedInvoice = (oldRec: PaymentReceipt | null, newRec: PaymentReceipt | null) => {
     const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
-    const matchId = newRec?.invoiceId || oldRec?.invoiceId;
-    const matchNumber = newRec?.invoiceNumber || oldRec?.invoiceNumber;
+    // When a receipt is moved to a different customer, PaymentsView clears the
+    // invoice link. Do NOT fall back to the old customer's invoice in that case
+    // or the delta corrupts the previous customer's ledger. Same-customer edits
+    // (and deletes, where newRec is null) keep the normal fallback behaviour.
+    const customerChanged = !!oldRec && !!newRec && (
+      (!!oldRec.customerId && !!newRec.customerId && oldRec.customerId !== newRec.customerId) ||
+      (!!oldRec.customerName && !!newRec.customerName && oldRec.customerName !== newRec.customerName)
+    );
+    const matchId = customerChanged ? newRec?.invoiceId : (newRec?.invoiceId || oldRec?.invoiceId);
+    const matchNumber = customerChanged ? newRec?.invoiceNumber : (newRec?.invoiceNumber || oldRec?.invoiceNumber);
     if (!matchId && !matchNumber) return;
     const delta = r2((newRec ? (Number(newRec.amount) || 0) : 0) - (oldRec ? (Number(oldRec.amount) || 0) : 0));
     if (!delta) return;

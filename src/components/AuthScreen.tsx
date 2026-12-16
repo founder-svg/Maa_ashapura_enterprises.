@@ -238,7 +238,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setLoading(true);
     try {
-      await authService.verifyOtpAsync(email, otpCode);
+      const verified = await authService.verifyOtpAsync(email, otpCode);
+      if (!verified) {
+        setErrorMsg('Invalid or expired OTP. Ask the Proprietor for the latest 6-digit code.');
+        return;
+      }
       const user = await authService.register({
         email: email.trim(),
         password,
@@ -299,7 +303,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setLoading(true);
     try {
-      await authService.verifyOtpAsync(email, otpCode);
+      const verified = await authService.verifyOtpAsync(email, otpCode);
+      if (!verified) {
+        setErrorMsg('Invalid or expired OTP. Ask the Proprietor for the latest 6-digit code.');
+        return;
+      }
       await authService.resetPassword(email.trim(), password);
       setPassword('');
       setConfirmPassword('');

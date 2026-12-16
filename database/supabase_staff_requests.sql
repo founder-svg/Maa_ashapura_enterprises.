@@ -46,7 +46,7 @@ RETURNS TABLE (
   role_label TEXT, account_type TEXT, sales_agent_id TEXT, status TEXT, expires_at TIMESTAMPTZ
 )
 LANGUAGE plpgsql
-SECURITY DEFINER SET search_path = public
+SECURITY DEFINER SET search_path = public, extensions
 AS $$
 BEGIN
   RETURN QUERY
@@ -64,7 +64,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.decide_staff_request(p_id UUID, p_token TEXT, p_decision TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
-SECURITY DEFINER SET search_path = public
+SECURITY DEFINER SET search_path = public, extensions
 AS $$
 DECLARE
   v_row public.staff_requests%ROWTYPE;

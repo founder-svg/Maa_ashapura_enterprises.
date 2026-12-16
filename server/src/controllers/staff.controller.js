@@ -1,6 +1,11 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const config = require('../config');
+const {
+  isOfficialBossEmail,
+  resolveAccountType,
+  resolveRoleMapping
+} = require('../utils/roleMapping');
 
 let serviceClient = null;
 function getServiceClient() {
@@ -65,8 +70,28 @@ function approvalRateLimited(ip) {
   return rec.count > 20;
 }
 
+// Per-email throttle: an attacker must not be able to reset the 5-attempt OTP
+// lockout simply by requesting a fresh challenge for the same victim email.
+const otpEmailHits = new Map();
+function otpEmailRateLimited(email) {
+  const key = String(email || '').trim().toLowerCase();
+  const now = Date.now();
+  const rec = otpEmailHits.get(key);
+  if (!rec || now - rec.since > 15 * 60 * 1000) {
+    otpEmailHits.set(key, { since: now, count: 1 });
+    return false;
+  }
+  rec.count += 1;
+  return rec.count > 8;
+}
+
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value || '')).digest('hex');
+}
+
+/** Same algorithm as authService.hashPassword so the legacy directory and Supabase Auth never drift. */
+function clientPasswordHash(plain) {
+  return `sha256:${sha256Hex(`mae_pw_v1::${String(plain || '')}`)}`;
 }
 
 function tempPassword() {
@@ -83,15 +108,21 @@ function tempPassword() {
  */
 async function provisionApprovedRequest(svc, row) {
   const pw = tempPassword();
+  // The applicant supplies role/accountType in the OTP request. Never trust it
+  // for boss privileges or for the Phase-3 CHECK-constrained columns.
+  const accountType = resolveAccountType(row.email, row.account_type);
+  const { roleType, allowedPlatform } = resolveRoleMapping(
+    accountType, row.role_type, row.allowed_platform, row.role_label || ''
+  );
   const metadata = {
     fullName: `${row.first_name} ${row.last_name}`.trim() || row.email,
     firstName: row.first_name || '',
     lastName: row.last_name || '',
     role: row.role_label || '',
-    accountType: row.account_type,
-    roleType: row.role_type || undefined,
+    accountType,
+    roleType,
     roleLabel: row.role_label || undefined,
-    allowedPlatform: row.allowed_platform || undefined,
+    allowedPlatform,
     salesAgentId: row.sales_agent_id || null,
     phone: row.phone || ''
   };
@@ -116,7 +147,7 @@ async function provisionApprovedRequest(svc, row) {
     user = data.user;
   }
   if (user) {
-    await svc.from('profiles').upsert({
+    const { error: profileError } = await svc.from('profiles').upsert({
       id: user.id,
       email: row.email,
       first_name: row.first_name || '',
@@ -124,14 +155,19 @@ async function provisionApprovedRequest(svc, row) {
       name: metadata.fullName,
       phone: row.phone || '',
       role: row.role_label || '',
-      account_type: row.account_type,
+      account_type: accountType,
       sales_agent_id: row.sales_agent_id || null,
-      role_type: row.role_type || undefined,
+      role_type: roleType,
       role_label: row.role_label || undefined,
-      allowed_platform: row.allowed_platform || undefined,
+      allowed_platform: allowedPlatform,
       is_verified: true,
       is_active: true
     }, { onConflict: 'id' });
+    if (profileError) {
+      const e = new Error(profileError.message || 'Could not save the staff profile.');
+      e.status = 400;
+      throw e;
+    }
   }
   await svc.from('staff_requests').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', row.id);
   return { pw, metadata };
@@ -299,14 +335,11 @@ exports.upsertStaffAuthUser = async (req, res) => {
     // Ensure the profiles row carries the intended role/agent mapping
     // (the handle_new_auth_user trigger may have created defaults).
     if (user) {
-      const allowedTypes = ['boss', 'billing', 'godown', 'salesman', 'accountant'];
-      const accountType = allowedTypes.includes(metadata.accountType) ? metadata.accountType : undefined;
+      const accountType = resolveAccountType(cleanEmail, metadata.accountType);
       const roleLabel = String(metadata.roleLabel || metadata.role || '');
-      const KNOWN_LABELS = [
-        'Boss / Proprietor (Full Access)', 'Office Billing Operator', 'Godown & Inventory Manager',
-        'Field Salesman (Android APK)', 'Delivery & Sales Rider', 'Accountant / CA Desk',
-        'Owner', 'Billing Operator', 'Inventory Manager', 'Delivery Staff', 'Admin / Billing', 'Salesman'
-      ];
+      const { roleType, allowedPlatform } = resolveRoleMapping(
+        accountType, metadata.roleType, metadata.allowedPlatform, roleLabel
+      );
       const profilePatch = { id: user.id, email: cleanEmail };
       if (accountType) profilePatch.account_type = accountType;
       if (metadata.role) profilePatch.role = String(metadata.role);
@@ -317,18 +350,13 @@ exports.upsertStaffAuthUser = async (req, res) => {
       if (metadata.salesAgentId !== undefined) profilePatch.sales_agent_id = metadata.salesAgentId || null;
       // Phase-1 (Master Prompt) mapping columns, derived boss-side.
       profilePatch.role_label = roleLabel || metadata.role || '';
-      profilePatch.role_type = ['ADMIN_BILLING', 'SALESMAN', 'CUSTOM'].includes(metadata.roleType)
-        ? metadata.roleType
-        : (roleLabel && !KNOWN_LABELS.includes(roleLabel)
-            ? 'CUSTOM'
-            : (accountType === 'salesman' ? 'SALESMAN' : 'ADMIN_BILLING'));
-      profilePatch.allowed_platform = ['WEB_CRM', 'SALESMAN_APK'].includes(metadata.allowedPlatform)
-        ? metadata.allowedPlatform
-        : (accountType === 'salesman' ? 'SALESMAN_APK' : 'WEB_CRM');
+      profilePatch.role_type = roleType;
+      profilePatch.allowed_platform = allowedPlatform;
       // Boss-provisioned/confirmed accounts count as verified.
       profilePatch.is_verified = metadata.isVerified !== undefined ? Boolean(metadata.isVerified) : true;
       profilePatch.is_active = true;
-      await svc.from('profiles').upsert(profilePatch, { onConflict: 'id' });
+      const { error: profileError } = await svc.from('profiles').upsert(profilePatch, { onConflict: 'id' });
+      if (profileError) return res.status(400).json({ success: false, message: profileError.message || 'Could not save the staff profile.' });
     }
 
     return res.json({ success: true, userId: user?.id || null, action });
@@ -357,6 +385,9 @@ exports.completeOtpAuth = async (req, res) => {
     const cleanOtp = String(otp || '').replace(/\D/g, '');
     if (!cleanEmail || !cleanEmail.includes('@') || cleanOtp.length !== 6 || !password || String(password).length < 6) {
       return res.status(400).json({ success: false, message: 'Valid email, 6-digit OTP, and password (min 6 chars) are required.' });
+    }
+    if (otpEmailRateLimited(cleanEmail)) {
+      return res.status(429).json({ success: false, message: 'Too many attempts for this email. Please wait a few minutes and request a fresh OTP.' });
     }
 
     const { data: row, error } = await svc
@@ -391,19 +422,20 @@ exports.completeOtpAuth = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Invalid 6-digit Boss Approval OTP.' });
     }
 
-    const isBossEmail = cleanEmail === 'info@maaashapuraentrprises.online' || cleanEmail === 'maaashapura.gogas@gmail.com';
     const existing = await findAuthUserByEmail(svc, cleanEmail);
     const { data: existingProfile } = await svc.from('profiles').select('*').eq('email', cleanEmail).maybeSingle();
 
-    const allowedTypes = ['billing', 'godown', 'salesman', 'accountant'];
-    const safeType = isBossEmail
-      ? 'boss'
-      : (existingProfile?.account_type && ['boss', ...allowedTypes].includes(existingProfile.account_type))
-        ? existingProfile.account_type
-        : (allowedTypes.includes(row.account_type) ? row.account_type : (allowedTypes.includes(accountType) ? accountType : 'salesman'));
-    const safeRole = isBossEmail
+    const safeType = resolveAccountType(
+      cleanEmail,
+      row.account_type || accountType,
+      existingProfile?.account_type
+    );
+    const safeRole = isOfficialBossEmail(cleanEmail)
       ? 'Boss / Proprietor (Full Access)'
       : (existingProfile?.role || row.role_label || role || 'Field Salesman (Android APK)');
+    const { roleType, allowedPlatform } = resolveRoleMapping(
+      safeType, existingProfile?.role_type, existingProfile?.allowed_platform, safeRole
+    );
 
     const metadata = {
       fullName: (`${firstName || row.first_name || ''} ${lastName || row.last_name || ''}`.trim()) || existingProfile?.name || cleanEmail,
@@ -411,6 +443,9 @@ exports.completeOtpAuth = async (req, res) => {
       lastName: lastName || row.last_name || existingProfile?.last_name || '',
       role: safeRole,
       accountType: safeType,
+      roleType,
+      roleLabel: safeRole,
+      allowedPlatform,
       salesAgentId: salesAgentId ?? row.sales_agent_id ?? existingProfile?.sales_agent_id ?? null,
       phone: phone || row.phone || existingProfile?.phone || ''
     };
@@ -436,9 +471,7 @@ exports.completeOtpAuth = async (req, res) => {
     }
 
     if (user) {
-      const roleType = safeType === 'boss' || safeType === 'billing' || safeType === 'accountant' ? 'admin' : safeType;
-      const allowedPlatform = safeType === 'salesman' ? 'android' : 'web';
-      await svc.from('profiles').upsert({
+      const { error: profileError } = await svc.from('profiles').upsert({
         id: user.id,
         email: cleanEmail,
         first_name: metadata.firstName,
@@ -454,6 +487,32 @@ exports.completeOtpAuth = async (req, res) => {
         is_verified: true,
         is_active: true
       }, { onConflict: 'id' });
+      if (profileError) {
+        return res.status(400).json({ success: false, message: profileError.message || 'Could not save the staff profile.' });
+      }
+    }
+
+    // Keep the legacy directory in step with Supabase Auth. The client also
+    // writes this via RPC, but that RPC fails once this endpoint marks the
+    // request 'approved' — so the hash must be written server-side here.
+    const directoryRow = {
+      id: existingProfile?.id || user?.id || `usr-${Date.now()}`,
+      email: cleanEmail,
+      password: clientPasswordHash(password),
+      first_name: metadata.firstName,
+      last_name: metadata.lastName,
+      name: metadata.fullName,
+      phone: metadata.phone,
+      role: safeRole,
+      account_type: safeType,
+      sales_agent_id: metadata.salesAgentId,
+      approved_by_email: 'info@maaashapuraentrprises.online',
+      is_active: true,
+      updated_at: new Date().toISOString()
+    };
+    const { error: directoryError } = await svc.from('crm_users').upsert(directoryRow, { onConflict: 'email' });
+    if (directoryError) {
+      return res.status(400).json({ success: false, message: directoryError.message || 'Could not save the staff directory row.' });
     }
 
     await svc.from('staff_requests').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', row.id);

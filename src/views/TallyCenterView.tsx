@@ -570,11 +570,11 @@ export const TallyCenterView: React.FC = () => {
                       <td className="py-2.5 px-3 font-sans font-semibold text-slate-900">{inv.customerName}</td>
                       <td className="py-2.5 px-3 font-sans text-slate-600">{ledgerFor(inv)}</td>
                       <td className="py-2.5 px-2 text-center font-bold text-slate-800">{inv.items?.length || 0}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-700">{(inv.taxableTotal || 0).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-700">{(inv.cgstTotal || 0).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-700">{(inv.sgstTotal || 0).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-700">{(inv.igstTotal || 0).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-900">{(inv.grandTotal || 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right text-slate-700">{Number(inv.taxableTotal ?? 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right text-slate-700">{Number(inv.cgstTotal ?? 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right text-slate-700">{Number(inv.sgstTotal ?? 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right text-slate-700">{Number(inv.igstTotal ?? 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-900">{Number(inv.grandTotal ?? 0).toFixed(2)}</td>
                     </tr>
                     {isOpen && (
                       <tr>
@@ -599,7 +599,7 @@ export const TallyCenterView: React.FC = () => {
                                       <td className="py-1 text-slate-600">{item.hsnCode || '27111900'}</td>
                                       <td className="py-1 text-right">{item.quantity}</td>
                                       <td className="py-1 text-right">{item.rate}</td>
-                                      <td className="py-1 text-right font-bold">{(item.taxableAmount || 0).toFixed(2)}</td>
+                                      <td className="py-1 text-right font-bold">{Number(item.taxableAmount ?? 0).toFixed(2)}</td>
                                     </tr>
                                   ))}
                                 </tbody>

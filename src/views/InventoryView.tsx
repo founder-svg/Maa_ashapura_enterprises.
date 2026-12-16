@@ -325,7 +325,7 @@ export const InventoryView: React.FC = () => {
                   <p className="text-[11px] text-slate-500 font-mono">SKU: {p.sku} | HSN: {p.hsnCode}</p>
                 </div>
                 <div className="text-right shrink-0">
-                  <p className="text-sm font-black text-blue-900">₹{p.sellingPrice.toFixed(2)}</p>
+                  <p className="text-sm font-black text-blue-900">₹{Number(p.sellingPrice ?? 0).toFixed(2)}</p>
                   <p className="text-[10px] text-slate-500">GST: {p.gstRate}%</p>
                 </div>
               </div>
@@ -612,7 +612,7 @@ export const InventoryView: React.FC = () => {
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
                 <div className="flex justify-between"><span>SKU Code:</span><strong className="font-mono">{previewProduct.sku}</strong></div>
                 <div className="flex justify-between"><span>HSN Code:</span><strong className="font-mono">{previewProduct.hsnCode}</strong></div>
-                <div className="flex justify-between"><span>Selling Rate:</span><strong className="text-blue-900">₹{previewProduct.sellingPrice.toFixed(2)} / {previewProduct.unit}</strong></div>
+                <div className="flex justify-between"><span>Selling Rate:</span><strong className="text-blue-900">₹{Number(previewProduct.sellingPrice ?? 0).toFixed(2)} / {previewProduct.unit}</strong></div>
                 <div className="flex justify-between"><span>GST Tax Rate:</span><strong>{previewProduct.gstRate}%</strong></div>
                 <div className="flex justify-between"><span>Min Stock Alert:</span><strong>{previewProduct.minStockAlert} {previewProduct.unit}</strong></div>
               </div>

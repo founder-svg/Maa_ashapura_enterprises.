@@ -635,13 +635,21 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
     {
       const claimedFromDb = await supabaseRestService.fetchClaimedInvoiceNumbers('MAE/');
       const excluded = new Set<string>(claimedFromDb);
+      let resolved = false;
       for (let attempt = 0; attempt < 6; attempt++) {
         const candidate = getNextAvailableInvoiceNumber([...latestNumbers, ...excluded]);
         const claim = await supabaseRestService.claimInvoiceNumber(candidate, 'invoice');
-        if (claim.unavailable) { finalInvoiceNumber = candidate; break; }
-        if (claim.claimed) { finalInvoiceNumber = candidate; break; }
+        // Supabase unreachable -> keep the intentional local gapless fallback.
+        if (claim.unavailable) { finalInvoiceNumber = candidate; resolved = true; break; }
+        if (claim.claimed) { finalInvoiceNumber = candidate; resolved = true; break; }
+        // claimed:false with unavailable:false -> another device won this
+        // number; exclude it and try the next candidate. Never fall back to
+        // a number that the claim explicitly proved was taken.
         excluded.add(candidate);
-        if (attempt === 5) finalInvoiceNumber = candidate;
+      }
+      if (!resolved) {
+        showToast('Number conflict: every candidate was claimed by another device. Please retry.');
+        return;
       }
     }
 

@@ -49,6 +49,9 @@ const csvCell = (value: unknown): string => {
  */
 export function formatTallyDate(dStr: unknown): string {
   const s = txt(dStr).trim();
+  // Tally itself emits YYYYMMDD — accept it on re-import/round-trip.
+  const compact = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (compact) return `${compact[1]}${compact[2]}${compact[3]}`;
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (iso) return `${iso[1]}${iso[2]}${iso[3]}`;
   const dmy = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);
@@ -119,6 +122,14 @@ export function generateTallyXML(
       )
       .join('');
 
+    /*
+     * Voucher balance: the party ledger is debited grandTotal, while GST and
+     * roundOff are credited as their own ledger entries. The sales ledger must
+     * therefore be credited exactly once for the taxable amount. That credit
+     * already happens item-by-item via ACCOUNTINGALLOCATIONS in each inventory
+     * entry, so no standalone sales-credit is emitted below — adding one would
+     * double-post taxableTotal (credits would exceed debits by taxableTotal).
+     */
     const isCreditNote = inv.type === 'Credit Note';
     const vchType = isCreditNote ? 'Credit Note' : 'Sales';
     return `
@@ -137,12 +148,6 @@ export function generateTallyXML(
           <LEDGERNAME>${esc(primaryPartyLedger)}</LEDGERNAME>
           <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
           <AMOUNT>-${fix2(inv.grandTotal)}</AMOUNT>
-        </ALLLEDGERENTRIES.LIST>
-
-        <ALLLEDGERENTRIES.LIST>
-          <LEDGERNAME>${esc(safeMapping.salesLedger)}</LEDGERNAME>
-          <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-          <AMOUNT>${fix2(inv.taxableTotal)}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>
 
         ${num(inv.cgstTotal) > 0 ? `

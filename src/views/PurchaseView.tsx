@@ -185,13 +185,21 @@ export const PurchaseView: React.FC = () => {
       // Atomic DB claim (Phase 2): cross-device races resolve to next gapless number.
       const claimedFromDb = await supabaseRestService.fetchClaimedInvoiceNumbers('PUR/');
       const excluded = new Set<string>(claimedFromDb);
+      let resolved = false;
       for (let attempt = 0; attempt < 6; attempt++) {
         const candidate = getNextAvailableInvoiceNumber([...latestPurchaseNumbers, ...excluded], { prefix: 'PUR/2026-27/' });
         const claim = await supabaseRestService.claimInvoiceNumber(candidate, 'purchase');
-        if (claim.unavailable) { purchaseNumber = candidate; break; }
-        if (claim.claimed) { purchaseNumber = candidate; break; }
+        // Supabase unreachable -> keep the intentional local gapless fallback.
+        if (claim.unavailable) { purchaseNumber = candidate; resolved = true; break; }
+        if (claim.claimed) { purchaseNumber = candidate; resolved = true; break; }
+        // claimed:false with unavailable:false -> another device won this
+        // number; exclude it and try the next candidate. Never fall back to
+        // a number that the claim explicitly proved was taken.
         excluded.add(candidate);
-        if (attempt === 5) purchaseNumber = candidate;
+      }
+      if (!resolved) {
+        showToast('Number conflict: every purchase number was claimed by another device. Please retry.');
+        return;
       }
     }
     const purchaseItems: PurchaseItem[] = items.map(it => {

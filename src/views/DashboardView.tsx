@@ -455,7 +455,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <p className="text-[11px] text-slate-500 font-mono">HSN: {p.hsnCode} | GST: {p.gstRate}%</p>
                     </div>
                     <span className="font-extrabold text-blue-900 text-xs">
-                      ₹{p.sellingPrice.toFixed(2)}
+                      ₹{Number(p.sellingPrice ?? 0).toFixed(2)}
                     </span>
                   </div>
 

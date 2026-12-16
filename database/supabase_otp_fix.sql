@@ -47,13 +47,16 @@ CREATE OR REPLACE FUNCTION public.create_otp_request(
   p_otp_code TEXT,
   p_expires_at TIMESTAMPTZ
 )
-RETURNS UUID
+RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER SET search_path = public, extensions
 AS $$
 DECLARE
   v_email TEXT := lower(trim(coalesce(p_email, '')));
   v_id UUID;
+  v_code TEXT;
+  v_hash TEXT;
+  v_recent INTEGER;
 BEGIN
   IF p_kind NOT IN ('signup', 'reset') THEN
     RAISE EXCEPTION 'Invalid request kind';
@@ -61,11 +64,22 @@ BEGIN
   IF v_email = '' OR position('@' in v_email) = 0 THEN
     RAISE EXCEPTION 'Valid email required';
   END IF;
-  IF coalesce(p_token_hash, '') = '' THEN
-    RAISE EXCEPTION 'Challenge hash required';
+
+  -- Per-email throttle: requesting a fresh challenge must not reset the
+  -- 5-attempt lockout or allow an email-bombing / victim-lockout attack.
+  SELECT count(*) INTO v_recent
+  FROM public.staff_requests
+  WHERE lower(email) = v_email AND created_at > now() - interval '15 minutes';
+  IF v_recent >= 8 THEN
+    RAISE EXCEPTION 'Too many OTP requests for this email. Please wait a few minutes.';
   END IF;
 
-  -- Expire prior pending OTP requests for this same email & flow so only newest OTP is valid
+  -- SECURITY: the OTP and its hash are generated here, never accepted from
+  -- the caller. p_otp_code / p_token_hash are kept only for signature
+  -- compatibility with older clients and are deliberately ignored.
+  v_code := lpad((floor(random() * 900000)::integer + 100000)::text, 6, '0');
+  v_hash := encode(digest(convert_to(v_email || ':' || v_code, 'UTF8'), 'sha256'), 'hex');
+
   UPDATE public.staff_requests
   SET status = 'expired'
   WHERE lower(email) = v_email AND kind = p_kind AND status = 'pending';
@@ -86,14 +100,15 @@ BEGIN
     p_allowed_platform,
     NULLIF(p_sales_agent_id, ''),
     'pending',
-    p_token_hash,
-    NULLIF(trim(coalesce(p_otp_code, '')), ''),
+    v_hash,
+    v_code,
     0,
     coalesce(p_expires_at, now() + interval '15 minutes')
   )
   RETURNING id INTO v_id;
 
-  RETURN v_id;
+  -- The applicant must receive the code the server actually accepts.
+  RETURN jsonb_build_object('id', v_id, 'code', v_code);
 END;
 $$;
 
@@ -139,7 +154,9 @@ BEGIN
   END IF;
 
   v_hash := encode(digest(convert_to(v_email || ':' || v_clean_otp, 'UTF8'), 'sha256'), 'hex');
-  IF v_row.token_hash <> v_hash AND coalesce(v_row.otp_code, '') <> v_clean_otp THEN
+  -- Verify the stored hash only: otp_code exists solely so the boss can
+  -- display/share the code, never as an alternative credential.
+  IF v_row.token_hash <> v_hash THEN
     UPDATE public.staff_requests
     SET otp_attempts = coalesce(otp_attempts, 0) + 1,
         status = CASE WHEN coalesce(otp_attempts, 0) + 1 >= 5 THEN 'expired' ELSE status END
@@ -209,7 +226,9 @@ BEGIN
   END IF;
 
   v_hash := encode(digest(convert_to(v_email || ':' || v_clean_otp, 'UTF8'), 'sha256'), 'hex');
-  IF v_row.token_hash <> v_hash AND coalesce(v_row.otp_code, '') <> v_clean_otp THEN
+  -- Verify the stored hash only: otp_code exists solely so the boss can
+  -- display/share the code, never as an alternative credential.
+  IF v_row.token_hash <> v_hash THEN
     UPDATE public.staff_requests
     SET otp_attempts = coalesce(otp_attempts, 0) + 1,
         status = CASE WHEN coalesce(otp_attempts, 0) + 1 >= 5 THEN 'expired' ELSE status END
@@ -402,12 +421,13 @@ CREATE OR REPLACE FUNCTION public.confirm_otp_auth_user(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth
+SET search_path = public, extensions, auth
 AS $$
 DECLARE
   v_clean_email text := lower(trim(coalesce(p_email, '')));
   v_clean_otp text := regexp_replace(coalesce(p_otp, ''), '[^0-9]', '', 'g');
-  v_req record;
+  v_hash text;
+  v_req public.staff_requests%ROWTYPE;
   v_uid uuid;
 BEGIN
   IF v_clean_email = '' OR length(v_clean_otp) <> 6 THEN
@@ -417,15 +437,29 @@ BEGIN
   SELECT * INTO v_req
   FROM public.staff_requests
   WHERE lower(email) = v_clean_email
-    AND otp_code = v_clean_otp
     AND status IN ('pending', 'approved')
+    AND coalesce(otp_attempts, 0) < 5
     AND expires_at > now() - interval '30 minutes'
   ORDER BY created_at DESC
   LIMIT 1;
 
   IF NOT FOUND THEN
-    RETURN jsonb_build_object('ok', false, 'message', 'No verified Boss OTP found for this email.');
+    RETURN jsonb_build_object('ok', false, 'message', 'No active Boss OTP found for this email. Request a fresh OTP.');
   END IF;
+
+  v_hash := encode(digest(convert_to(v_clean_email || ':' || v_clean_otp, 'UTF8'), 'sha256'), 'hex');
+  IF v_req.token_hash <> v_hash THEN
+    -- Same 5-attempt lockout as the other OTP verifiers: this RPC must not
+    -- be an unlimited oracle for the 6-digit code.
+    UPDATE public.staff_requests
+    SET otp_attempts = coalesce(otp_attempts, 0) + 1,
+        status = CASE WHEN coalesce(otp_attempts, 0) + 1 >= 5 THEN 'expired' ELSE status END
+    WHERE id = v_req.id;
+    RETURN jsonb_build_object('ok', false, 'message', 'Invalid 6-digit Boss Approval OTP.');
+  END IF;
+
+  -- Consume this challenge for confirmation purposes (one confirmation only).
+  UPDATE public.staff_requests SET otp_attempts = 5 WHERE id = v_req.id;
 
   UPDATE auth.users
   SET email_confirmed_at = COALESCE(email_confirmed_at, now())
@@ -435,7 +469,6 @@ BEGIN
   IF v_uid IS NOT NULL THEN
     UPDATE public.profiles
     SET is_verified = true,
-        is_active = true,
         updated_at = now()
     WHERE id = v_uid;
   END IF;
@@ -453,7 +486,8 @@ SET email_confirmed_at = COALESCE(email_confirmed_at, now())
 WHERE email_confirmed_at IS NULL
   AND lower(email) IN (SELECT lower(email) FROM public.crm_users);
 
+-- Do not flip is_active here: a revoked staff member must stay revoked.
 UPDATE public.profiles
-SET is_verified = true, is_active = true
+SET is_verified = true
 WHERE is_verified = false
   AND lower(email) IN (SELECT lower(email) FROM public.crm_users);

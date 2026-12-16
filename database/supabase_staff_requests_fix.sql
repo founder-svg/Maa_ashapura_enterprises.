@@ -81,5 +81,9 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.create_staff_request(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) TO anon, authenticated;
+-- The hosted email Approve/Reject page calls these as anon (the link token is
+-- the credential), so the EXECUTE grants must be explicit in this source file.
+GRANT EXECUTE ON FUNCTION public.get_staff_request(UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.decide_staff_request(UUID, TEXT, TEXT) TO anon, authenticated;
 
 NOTIFY pgrst, 'reload schema';

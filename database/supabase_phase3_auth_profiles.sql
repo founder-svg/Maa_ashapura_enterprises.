@@ -70,7 +70,9 @@ BEGIN
         COALESCE(NEW.raw_user_meta_data ->> 'role', 'Field Salesman (Android APK)'),
         CASE
           WHEN lower(NEW.email) IN ('maaashapura.gogas@gmail.com', 'info@maaashapuraentrprises.online') THEN 'boss'
-          WHEN NEW.raw_user_meta_data ->> 'accountType' IN ('boss','billing','godown','salesman','accountant')
+          -- Self-service signUp metadata must never grant boss: only the two
+          -- official proprietor inboxes above may be boss.
+          WHEN NEW.raw_user_meta_data ->> 'accountType' IN ('billing','godown','salesman','accountant')
             THEN NEW.raw_user_meta_data ->> 'accountType'
           ELSE 'salesman'
         END,

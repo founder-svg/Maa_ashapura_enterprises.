@@ -41,7 +41,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   const [pendingRequests, setPendingRequests] = useState<any[]>([]);
   const [decidingId, setDecidingId] = useState<string>('');
   const [approvedTemp, setApprovedTemp] = useState<{ email: string; password: string; phone: string; name: string } | null>(null);
-  const isBossSession = currentUser?.accountType === 'boss';
+  const isBossSession = authService.isBossUser(currentUser);
   const loadPendingRequests = React.useCallback(() => {
     supabaseRestService.fetchPendingStaffRequests().then(rows => setPendingRequests(rows)).catch(() => {});
   }, []);
@@ -399,8 +399,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
             <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">{pendingRequests.length} waiting</span>
           </h4>
           <p className="text-xs text-slate-500">
-            New signup / password-reset requests appear here instantly (also emailed to info@ with Approve/Reject buttons).
-            Approving creates the login instantly and shows a temporary password to share securely.
+            New signup / password-reset requests appear here instantly with their 6-digit OTP — copy it or send it on
+            WhatsApp so the applicant can set their own password. Share the OTP only after verifying the requester.
+            Legacy email-link requests (without an OTP) can still be Approved/Rejected here, which provisions a login
+            and shows a one-time temporary password.
           </p>
           {approvedTemp && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2">
@@ -458,7 +460,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">{r.email} · {r.phone || '—'} · {r.role_label || r.account_type}</p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    {r.otp_code && <span className="text-[9px] font-bold text-amber-700 uppercase">Share OTP — do not Approve (it would replace the OTP code)</span>}
                     {r.otp_code && r.phone && (
                       <a
                         href={`https://wa.me/91${String(r.phone).replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${r.first_name || 'ji'}, your Maa Ashapura CRM verification OTP is ${r.otp_code}. Enter this 6-digit code in the app to complete your ${r.kind === 'reset' ? 'password reset' : 'signup'}.`)}`}
@@ -469,14 +472,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
                         Send OTP (WA)
                       </a>
                     )}
-                    <button
-                      type="button"
-                      disabled={decidingId === r.id}
-                      onClick={() => handleDecideRequest(r, 'approve')}
-                      className="min-h-9 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
-                    >
-                      ✓ Approve
-                    </button>
+                    {!r.otp_code && (
+                      <button
+                        type="button"
+                        disabled={decidingId === r.id}
+                        onClick={() => handleDecideRequest(r, 'approve')}
+                        className="min-h-9 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                      >
+                        ✓ Approve
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={decidingId === r.id}

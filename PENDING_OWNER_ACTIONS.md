@@ -3,6 +3,20 @@
 These three steps are deferred to the very end of the project. Everything else
 (Phase-1 live system + Phase-2 tombstones/claims/code-splitting/toasts) is live.
 
+## 0. Re-apply corrected Supabase SQL (security — do first)
+The 2026-12-16 QA pass fixed SQL-only security bugs (server-generated OTP codes,
+hash-only verification, bounded OTP confirmation, boss-self-escalation block in
+the auth trigger, RPC grants). The Management API token in `server/.env` is now
+invalid (401), so these could not be applied from the dev machine. In Supabase
+SQL Editor, run (in this order):
+1. `database/supabase_staff_requests.sql`
+2. `database/supabase_staff_requests_fix.sql`
+3. `database/supabase_phase3_auth_profiles.sql`
+4. `database/supabase_otp_fix.sql`
+
+All are idempotent. Code-side fixes are already deployed in the web bundle.
+Details: `QA_FIX_REPORT_2026-12-16.md`.
+
 ## 1. Android APK (salesman phone)
 - GitHub repo → **Actions** tab → **Build Android APK (Salesman)** → **Run workflow**
 - When it finishes, download the `maa-ashapura-salesman-apk` artifact (`app-debug.apk`)

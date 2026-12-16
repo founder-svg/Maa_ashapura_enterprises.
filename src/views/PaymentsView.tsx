@@ -22,6 +22,14 @@ import { PaymentReceipt } from '../types';
 import { formatINR } from '../utils/gstCalculator';
 import { showToast, confirmDialog } from '../utils/toast';
 
+/**
+ * Legacy receipt series floor. The store's dominant floor for receipts is 82;
+ * there is no shared floor constant in utils/numbering.ts. Keep this as the
+ * single view-level floor (it used to be 83 here) so view and store numbering
+ * cannot drift apart.
+ */
+const RECEIPT_NUMBER_FLOOR = 82;
+
 export const PaymentsView: React.FC = () => {
   const { receipts, invoices, customers, products, addPaymentReceipt, updatePaymentReceipt, deletePaymentReceipt } = useLPGStore();
   const [showModal, setShowModal] = useState(false);
@@ -131,7 +139,7 @@ export const PaymentsView: React.FC = () => {
     const safeEmpties = Math.max(0, Number(emptyCylindersReturned) || 0);
     const receipt: PaymentReceipt = {
       id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      receiptNumber: nextSequentialCode(receipts.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, 83),
+      receiptNumber: nextSequentialCode(receipts.map(r => r.receiptNumber), n => `REC-${String(n).padStart(4, '0')}`, RECEIPT_NUMBER_FLOOR),
       date: todayLocalISO(),
       customerId: cust.id,
       customerName: cust.name,

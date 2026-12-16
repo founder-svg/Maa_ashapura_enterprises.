@@ -551,7 +551,8 @@ export const supabaseRestService = {
 
   /**
    * Creates a Boss OTP challenge row in staff_requests (readable only by Boss RLS).
-   * Returns the request id.
+   * Newer SQL generates the OTP server-side and returns { id, code }; older
+   * deployments return a bare UUID string. Both shapes are supported.
    */
   async createOtpRequest(row: {
     kind: 'signup' | 'reset';
@@ -567,7 +568,7 @@ export const supabaseRestService = {
     token_hash: string;
     otp_code: string;
     expires_at: string;
-  }): Promise<{ ok: boolean; id?: string; error?: string }> {
+  }): Promise<{ ok: boolean; id?: string; code?: string; error?: string }> {
     const cfg = getSupabaseConfig();
     if (!cfg.configured) return { ok: false, error: 'Supabase is not configured on this device.' };
     try {
@@ -597,7 +598,17 @@ export const supabaseRestService = {
       const body = await res.json().catch(() => null);
       if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
       const id = typeof body === 'string' ? body : (body?.id || null);
-      return { ok: Boolean(id), id: id || undefined, error: id ? undefined : 'Insert returned no id.' };
+      // Server-generated code wins; fall back to the locally generated one
+      // until the updated SQL is applied in Supabase.
+      const code = typeof body === 'object' && typeof body?.code === 'string'
+        ? String(body.code).replace(/\D/g, '')
+        : undefined;
+      return {
+        ok: Boolean(id),
+        id: id || undefined,
+        code: code && code.length === 6 ? code : undefined,
+        error: id ? undefined : 'Insert returned no id.'
+      };
     } catch (err: any) {
       return { ok: false, error: err?.message };
     }
@@ -923,13 +934,20 @@ export const supabaseRestService = {
         if (res) {
           const body = await res.json().catch(() => ({}));
           if (res.ok && body?.success) return { ok: true, body };
+          // Never silently fall through to a status-only "approval".
+          return { ok: false, body: { ...body, message: body?.message || `Server returned ${res.status}.` } };
         }
       }
 
-      // Serverless fallback: update staff_requests directly via Supabase Boss RLS policy
+      // Serverless fallback: a direct RLS update can mark a request rejected,
+      // but approving MUST go through the server — only it can create the
+      // confirmed Supabase Auth user and return the temporary password.
+      if (decision === 'approve') {
+        return { ok: false, body: { message: 'Backend server is unreachable. Approval needs it to create the login — retry when the server is online, or ask the applicant to complete the OTP flow.' } };
+      }
       if (cfg.configured) {
-        const nextStatus = decision === 'approve' ? 'approved' : 'rejected';
-        const rlsRes = await fetch(`${cfg.url}/rest/v1/staff_requests?id=eq.${encodeURIComponent(requestId)}`, {
+        const nextStatus = 'rejected';
+        const rlsRes = await fetch(`${cfg.url}/rest/v1/staff_requests?id=eq.${encodeURIComponent(requestId)}&status=eq.pending`, {
           method: 'PATCH',
           headers: {
             apikey: cfg.anonKey,
