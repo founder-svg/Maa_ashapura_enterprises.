@@ -2811,14 +2811,20 @@ export function useLPGStore() {
   const factoryResetAllData = () => {
     pullPausedUntilRef.current = Date.now() + 60000;
     clearDeletedTombstones();
+    // Keep the configuration the owner asked to preserve on a data reset:
+    // agency profile, product catalogue, Tally mapping, sales-team roster and
+    // saved bank accounts. Only business entries are cleared.
+    const keptAgency = agency;
+    const keptTallyMapping = tallyMapping;
+    const keptSalesTeam = salesTeam;
+    const keptBanks = savedBankAccounts;
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
     try {
       Object.keys(localStorage).forEach(k => {
         if (k.startsWith('mae_number_counter:')) localStorage.removeItem(k);
       });
     } catch {}
-    const emptyAgency = { ...initialAgencyProfile, name: agency.name || initialAgencyProfile.name };
-    setAgencyState(emptyAgency);
+    setAgencyState(keptAgency);
     setCustomers([]);
     setProducts(initialProducts);
     setInvoices([]);
@@ -2827,15 +2833,15 @@ export function useLPGStore() {
     setMovements([]);
     setReceipts([]);
     setExpenses([]);
-    setSalesTeam([]);
+    setSalesTeam(keptSalesTeam);
     setSalesVisits([]);
-    setTallyMappingState(defaultTallyMapping);
+    setTallyMappingState(keptTallyMapping);
     setDriveFiles([]);
     setAuditLogs([]);
-    setSavedBankAccounts([]);
+    setSavedBankAccounts(keptBanks);
     setPurchases([]);
     saveAndBroadcast(STORAGE_KEYS.PURCHASES, []);
-    saveAndBroadcast(STORAGE_KEYS.AGENCY, emptyAgency);
+    saveAndBroadcast(STORAGE_KEYS.AGENCY, keptAgency);
     saveAndBroadcast(STORAGE_KEYS.CUSTOMERS, []);
     saveAndBroadcast(STORAGE_KEYS.PRODUCTS, initialProducts);
     saveAndBroadcast(STORAGE_KEYS.INVOICES, []);
@@ -2844,12 +2850,12 @@ export function useLPGStore() {
     saveAndBroadcast(STORAGE_KEYS.MOVEMENTS, []);
     saveAndBroadcast(STORAGE_KEYS.RECEIPTS, []);
     saveAndBroadcast(STORAGE_KEYS.EXPENSES, []);
-    saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, []);
+    saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, keptSalesTeam);
     saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, []);
-    saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping);
+    saveAndBroadcast(STORAGE_KEYS.TALLY_MAP, keptTallyMapping);
     saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, []);
     saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
-    saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, []);
+    saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, keptBanks);
   };
 
   return {
