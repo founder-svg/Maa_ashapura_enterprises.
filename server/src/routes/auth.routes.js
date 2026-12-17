@@ -10,7 +10,7 @@ router.get('/staff', requireAuth, authController.getUsers);
 // Boss-only confirmed Supabase Auth user creation/reset (self-guarded inside).
 router.post('/staff-upsert', staffController.upsertStaffAuthUser);
 // Boss email Approve/Reject decisions + branded approval email via Resend.
-// (The old Boss-OTP email endpoint was removed — approvals are email-link based.)
+// Boss OTP mail dispatch (with legacy email-link approval backup still routed below).
 router.post('/staff-approval', staffController.decideStaffRequest);
 router.post('/staff-approval-by-boss', staffController.decideStaffRequestByBoss);
 router.post('/send-otp', mailController.sendOtpEmail);
