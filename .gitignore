@@ -22,6 +22,9 @@ dist-ssr
 # Local recovery snapshots / exports (business data — never commit)
 backups/
 
+# Packaged desktop/APK build artifacts (generated locally)
+installer/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
