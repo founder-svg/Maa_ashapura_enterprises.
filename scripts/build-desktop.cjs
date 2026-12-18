@@ -30,7 +30,7 @@ createWindowsInstaller({
   outputDirectory: outDir,
   exe: 'Maa Ashapura CRM.exe',
   setupExe: 'Maa-Ashapura-CRM-Setup.exe',
-  appVersion: '1.0.0',
+  appVersion: require('../package.json').version,
   description: 'Maa Ashapura Enterprise LPG CRM',
   authors: 'WixFox Digital Solutions',
   iconFile: path.join(root, 'build', 'icon.ico'),

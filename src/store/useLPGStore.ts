@@ -315,7 +315,10 @@ function saveAndBroadcast<T>(key: string, value: T): void {
  * the app starts fresh for the client (first invoice = MAE/2026-27/00001).
  */
 const FACTORY_EPOCH_KEY = 'mae_factory_epoch';
-const FACTORY_EPOCH = 'phase1-golive-2026-12-06-v2';
+// 2026-12-18 full reset: every device (browser, Windows desktop app and the
+// salesman APK) clears its cached CRM data on next launch. Keep auth/session
+// keys untouched so staff can still sign in after the reset.
+const FACTORY_EPOCH = 'full-reset-2026-12-18-v1';
 
 function applyPhase1FactoryResetIfNeeded(): void {
   try {
@@ -353,9 +356,10 @@ function applyPhase1FactoryResetIfNeeded(): void {
     Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
     const write = (key: string, value: unknown) => localStorage.setItem(key, JSON.stringify(value));
 
-    write(STORAGE_KEYS.AGENCY, preservedAgency || initialAgencyProfile);
+    void preservedAgency; // full reset: configuration is zeroed, not carried over
+    write(STORAGE_KEYS.AGENCY, initialAgencyProfile);
     write(STORAGE_KEYS.CUSTOMERS, []);
-    write(STORAGE_KEYS.PRODUCTS, initialProducts);
+    write(STORAGE_KEYS.PRODUCTS, []);
     write(STORAGE_KEYS.INVOICES, []);
     write(STORAGE_KEYS.BOOKINGS, []);
     write(STORAGE_KEYS.DELIVERIES, []);
@@ -367,6 +371,14 @@ function applyPhase1FactoryResetIfNeeded(): void {
     write(STORAGE_KEYS.TALLY_MAP, defaultTallyMapping);
     write(STORAGE_KEYS.DRIVE_FILES, []);
     write(STORAGE_KEYS.AUDIT_LOGS, []);
+    write(STORAGE_KEYS.BANK_ACCOUNTS, []);
+    write(STORAGE_KEYS.PURCHASES, []);
+    write(STORAGE_KEYS.LAST_SYNCED, '');
+    try {
+      Object.keys(localStorage).forEach((key) => {
+        if (key.startsWith('mae_number_counter:') || key.startsWith('mae_deleted')) localStorage.removeItem(key);
+      });
+    } catch {}
 
     localStorage.setItem(FACTORY_EPOCH_KEY, FACTORY_EPOCH);
   } catch {}
