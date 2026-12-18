@@ -17,7 +17,7 @@ const KEEP_FROM_SYNC = 'mae_email_gateway_config';
 const TABLES_TO_CLEAR = [
   'invoices', 'customers', 'payment_receipts', 'bookings', 'expenses',
   'inventory_movements', 'sales_visits', 'drive_files', 'audit_logs',
-  'deliveries', 'deleted_records', 'invoice_numbers', 'sales_pings', 'tally_mapping'
+  'deliveries', 'deleted_records', 'invoice_numbers', 'sales_pings', 'tally_mapping', 'sales_team'
 ];
 const TABLES_TO_KEEP = ['profiles', 'crm_users', 'staff_requests', 'organizations'];
 
