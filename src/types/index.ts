@@ -109,6 +109,13 @@ export interface Invoice {
   customerPhone: string;
   customerAddress: string;
   customerGstin?: string;
+  /** Supplier GST identity selected at billing time (survives later settings edits). */
+  supplierGstProfileId?: string;
+  supplierGstin?: string;
+  supplierLegalName?: string;
+  supplierTradeName?: string;
+  supplierAddress?: string;
+  supplierStateCode?: string;
   customerState: string;
   customerStateCode: string;
   placeOfSupply: string;
@@ -242,6 +249,30 @@ export interface Expense {
   paidTo: string;
   paymentMode: 'Cash' | 'UPI' | 'Bank';
   voucherNo: string;
+  updatedAt?: string;
+}
+
+/** Reusable GST registration details (preloaded from the certificate or entered manually). */
+export interface GstProfile {
+  id: string;
+  label: string;
+  gstin: string;
+  legalName: string;
+  tradeName: string;
+  constitution?: string;
+  addressLine1?: string;
+  addressLine2?: string;
+  city?: string;
+  district?: string;
+  state?: string;
+  stateCode?: string;
+  pinCode?: string;
+  registrationType?: string;
+  validityFrom?: string;
+  validityTo?: string;
+  issueDate?: string;
+  certificateUrl?: string;
+  isDefault?: boolean;
   updatedAt?: string;
 }
 

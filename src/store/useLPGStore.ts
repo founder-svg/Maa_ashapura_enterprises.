@@ -8,6 +8,7 @@ import {
   DriveFileRecord,
   DriveId,
   Expense,
+  GstProfile,
   InventoryMovement,
   Invoice,
   PaymentReceipt,
@@ -33,6 +34,7 @@ import {
   initialSalesVisits
 } from '../data/seedData';
 import { defaultTallyMapping } from '../utils/tallyExporter';
+import { DEFAULT_GST_PROFILES } from '../data/gstProfiles';
 import { driveService, initialDriveFiles } from '../services/driveService';
 import { apiClient } from '../services/apiClient';
 import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClient';
@@ -57,6 +59,7 @@ const STORAGE_KEYS = {
   DRIVE_FILES: 'mae_lpg_drive_files',
   AUDIT_LOGS: 'mae_lpg_audit_logs',
   BANK_ACCOUNTS: 'mae_lpg_saved_banks',
+  GST_PROFILES: 'mae_lpg_gst_profiles',
   PURCHASES: 'mae_lpg_purchases',
   LAST_SYNCED: 'mae_lpg_last_synced'
 };
@@ -105,6 +108,27 @@ function initialSavedBankAccounts(): SavedBankAccount[] {
 function readSavedBankAccounts(): SavedBankAccount[] {
   try {
     const v = getStored<SavedBankAccount[]>(STORAGE_KEYS.BANK_ACCOUNTS, []);
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+
+/** GST profiles: stored user edits win; certificate profile is added if missing. */
+function initialGstProfiles(): GstProfile[] {
+  let stored: GstProfile[] = [];
+  try {
+    const v = getStored<GstProfile[]>(STORAGE_KEYS.GST_PROFILES, []);
+    if (Array.isArray(v)) stored = v;
+  } catch {}
+  const merged = [...stored];
+  for (const preset of DEFAULT_GST_PROFILES) {
+    if (!merged.some((p) => p.id === preset.id || p.gstin === preset.gstin)) merged.push({ ...preset });
+  }
+  return merged;
+}
+
+function readGstProfiles(): GstProfile[] {
+  try {
+    const v = getStored<GstProfile[]>(STORAGE_KEYS.GST_PROFILES, []);
     return Array.isArray(v) ? v : [];
   } catch { return []; }
 }
@@ -372,6 +396,8 @@ function applyPhase1FactoryResetIfNeeded(): void {
     write(STORAGE_KEYS.DRIVE_FILES, []);
     write(STORAGE_KEYS.AUDIT_LOGS, []);
     write(STORAGE_KEYS.BANK_ACCOUNTS, []);
+    // GST details come from the uploaded registration certificate — reseed them.
+    write(STORAGE_KEYS.GST_PROFILES, DEFAULT_GST_PROFILES);
     write(STORAGE_KEYS.PURCHASES, []);
     write(STORAGE_KEYS.LAST_SYNCED, '');
     try {
@@ -402,6 +428,7 @@ export function useLPGStore() {
   const [driveFiles, setDriveFiles] = useState<DriveFileRecord[]>(() => getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => getStored(STORAGE_KEYS.AUDIT_LOGS, []));
   const [savedBankAccounts, setSavedBankAccounts] = useState<SavedBankAccount[]>(() => initialSavedBankAccounts());
+  const [gstProfiles, setGstProfiles] = useState<GstProfile[]>(() => initialGstProfiles());
   const [purchases, setPurchases] = useState<PurchaseBill[]>(() => getStored(STORAGE_KEYS.PURCHASES, []));
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const pullInFlightRef = useRef(false);
@@ -434,6 +461,7 @@ export function useLPGStore() {
       if (!key || key === STORAGE_KEYS.DRIVE_FILES) setDriveFiles(getStored(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles));
       if (!key || key === STORAGE_KEYS.AUDIT_LOGS) setAuditLogs(getStored(STORAGE_KEYS.AUDIT_LOGS, []));
       if (!key || key === STORAGE_KEYS.BANK_ACCOUNTS) setSavedBankAccounts(readSavedBankAccounts());
+      if (!key || key === STORAGE_KEYS.GST_PROFILES) setGstProfiles(initialGstProfiles());
       if (!key || key === STORAGE_KEYS.PURCHASES) setPurchases(getStored(STORAGE_KEYS.PURCHASES, []));
     };
     const onStoreEvent = (e: Event) => {
@@ -565,6 +593,69 @@ export function useLPGStore() {
       ? { ...b, usageCount: (Number(b.usageCount) || 0) + 1, lastUsedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') }
       : b);
     persistSavedBanks(next, `Bank account used on bill (${target.label})`);
+  };
+
+  // --- GST profiles (certificate preload + manual entry, synced to every user) ---
+  const persistGstProfiles = (next: GstProfile[], msg: string) => {
+    setGstProfiles(next);
+    saveAndBroadcast(STORAGE_KEYS.GST_PROFILES, next);
+    apiClient.syncCollection('gst_profiles', next, msg).catch(() => {});
+  };
+
+  /** Keep agency fields in step with the default profile for legacy print/PDF fallbacks. */
+  const mirrorDefaultGstToAgency = (profile: GstProfile) => {
+    try {
+      const ag = getStored<AgencyProfile>(STORAGE_KEYS.AGENCY, initialAgencyProfile);
+      setAgency({
+        ...ag,
+        gstin: profile.gstin || ag.gstin,
+        state: profile.state || ag.state,
+        stateCode: profile.stateCode || ag.stateCode,
+        address: profile.addressLine1 || ag.address,
+        city: profile.city || ag.city,
+        pincode: profile.pinCode || ag.pincode
+      });
+    } catch {}
+  };
+
+  const saveGstProfile = (profile: GstProfile): GstProfile => {
+    const current = readGstProfiles();
+    const normalized: GstProfile = {
+      ...profile,
+      id: profile.id || `gst-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      gstin: (profile.gstin || '').trim().toUpperCase(),
+      updatedAt: new Date().toISOString()
+    };
+    const next = normalized.isDefault ? current.map(p => ({ ...p, isDefault: false })) : [...current];
+    const idx = next.findIndex(p => p.id === normalized.id);
+    if (idx >= 0) next[idx] = normalized;
+    else next.unshift(normalized);
+    if (!next.some(p => p.isDefault) && next.length) next[0] = { ...next[0], isDefault: true };
+    persistGstProfiles(next, `Save GST profile ${normalized.label || normalized.gstin}`);
+    const effective = next.find(p => p.isDefault) || normalized;
+    if (effective.isDefault) mirrorDefaultGstToAgency(effective);
+    recordAudit('Settings', 'GST_PROFILE_SAVED', normalized.label || normalized.gstin,
+      `Saved GST details (${normalized.gstin || 'no GSTIN'}) — synced to all users`);
+    return normalized;
+  };
+
+  const deleteGstProfile = (id: string) => {
+    const current = readGstProfiles();
+    const target = current.find(p => p.id === id);
+    if (!target) return;
+    let next = current.filter(p => p.id !== id);
+    if (target.isDefault && next.length) next = next.map((p, i) => ({ ...p, isDefault: i === 0 }));
+    persistGstProfiles(next, `Delete GST profile ${target.label || target.gstin}`);
+    if (next[0]?.isDefault) mirrorDefaultGstToAgency(next[0]);
+  };
+
+  const setDefaultGstProfile = (id: string) => {
+    const current = readGstProfiles();
+    if (!current.some(p => p.id === id)) return;
+    const next = current.map(p => ({ ...p, isDefault: p.id === id }));
+    persistGstProfiles(next, 'Set default GST profile');
+    const chosen = next.find(p => p.isDefault);
+    if (chosen) mirrorDefaultGstToAgency(chosen);
   };
 
   // Create new invoice + trigger inventory/ledger updates + auto-archive PDF + sync backend
@@ -2417,6 +2508,7 @@ export function useLPGStore() {
         ['drive_files', setDriveFiles, STORAGE_KEYS.DRIVE_FILES],
         ['audit_logs', setAuditLogs, STORAGE_KEYS.AUDIT_LOGS],
         ['saved_bank_accounts', setSavedBankAccounts, STORAGE_KEYS.BANK_ACCOUNTS],
+        ['gst_profiles', setGstProfiles, STORAGE_KEYS.GST_PROFILES],
         ['purchases', setPurchases, STORAGE_KEYS.PURCHASES]
       ];
 
@@ -2425,7 +2517,7 @@ export function useLPGStore() {
         bookings: bookings.length, deliveries: deliveries.length, movements: movements.length,
         receipts: receipts.length, expenses: expenses.length, sales_team: salesTeam.length,
         sales_visits: salesVisits.length, drive_files: driveFiles.length, audit_logs: auditLogs.length,
-        saved_bank_accounts: savedBankAccounts.length, purchases: purchases.length
+        saved_bank_accounts: savedBankAccounts.length, gst_profiles: gstProfiles.length, purchases: purchases.length
       };
 
       let updatedCount = 0;
@@ -2619,6 +2711,7 @@ export function useLPGStore() {
       ['drive_files', driveFiles],
       ['audit_logs', auditLogs],
       ['saved_bank_accounts', savedBankAccounts],
+      ['gst_profiles', gstProfiles],
       ['purchases', purchases]
     ];
 
@@ -2658,7 +2751,7 @@ export function useLPGStore() {
       ['bookings', bookings], ['deliveries', deliveries], ['movements', movements], ['receipts', receipts],
       ['expenses', expenses], ['sales_team', salesTeam], ['sales_visits', salesVisits],
       ['tally_mapping', tallyMapping], ['drive_files', driveFiles], ['audit_logs', auditLogs],
-      ['saved_bank_accounts', savedBankAccounts], ['purchases', purchases]
+      ['saved_bank_accounts', savedBankAccounts], ['gst_profiles', gstProfiles], ['purchases', purchases]
     ];
     let uploaded = 0;
     let failed = 0;
@@ -2800,6 +2893,7 @@ export function useLPGStore() {
     setDriveFiles(initialDriveFiles);
     setAuditLogs([]);
     setSavedBankAccounts(initBanks);
+    setGstProfiles(DEFAULT_GST_PROFILES.map(p => ({ ...p })));
     setPurchases([]);
     saveAndBroadcast(STORAGE_KEYS.PURCHASES, []);
     saveAndBroadcast(STORAGE_KEYS.AGENCY, initialAgencyProfile);
@@ -2817,6 +2911,7 @@ export function useLPGStore() {
     saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, initialDriveFiles);
     saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
     saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, initBanks);
+    saveAndBroadcast(STORAGE_KEYS.GST_PROFILES, DEFAULT_GST_PROFILES);
   };
 
   // Factory reset for go-live: clears ALL business data (keeps cloud/backend connection keys + product catalog)
