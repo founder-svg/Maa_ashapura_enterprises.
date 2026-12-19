@@ -91,7 +91,10 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   prefillBooking,
   onConsumePrefillBooking
 }) => {
-  const { customers, products, agency, addInvoice, invoices, savedBankAccounts, addSavedBankAccount, deleteSavedBankAccount, setDefaultSavedBankAccount } = useLPGStore();
+  const {
+    customers, products, agency, addInvoice, invoices, savedBankAccounts,
+    addSavedBankAccount, deleteSavedBankAccount, setDefaultSavedBankAccount, gstProfiles
+  } = useLPGStore();
 
   // Booking being billed (kept so the order can be marked Confirmed on invoice)
   const [sourceBooking, setSourceBooking] = useState<Booking | null>(null);
@@ -99,6 +102,17 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
   // Selected customer state
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const selectedCustomer = customers.find(c => c.id === selectedCustomerId) || customers[0];
+
+  // GST: a saved supplier profile auto-loads the firm's GST identity; the
+  // buyer GSTIN can be typed manually when the party record has none.
+  const [selectedGstProfileId, setSelectedGstProfileId] = useState<string>('');
+  const selectedGstProfile = gstProfiles.find(p => p.id === selectedGstProfileId)
+    || gstProfiles.find(p => p.isDefault)
+    || gstProfiles[0];
+  const [manualCustomerGstin, setManualCustomerGstin] = useState<string>('');
+  useEffect(() => {
+    setManualCustomerGstin((selectedCustomer?.gstin || '').toUpperCase());
+  }, [selectedCustomer?.id, selectedCustomer?.gstin]);
 
   // Keep selection valid when customers load/change (e.g. after factory reset)
   useEffect(() => {
@@ -675,7 +689,14 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
       customerName: selectedCustomer.name,
       customerPhone: selectedCustomer.phone,
       customerAddress: selectedCustomer.address,
-      customerGstin: selectedCustomer.gstin,
+      customerGstin: manualCustomerGstin.trim() || selectedCustomer.gstin,
+      supplierGstProfileId: selectedGstProfile?.id,
+      supplierGstin: selectedGstProfile?.gstin,
+      supplierLegalName: selectedGstProfile?.legalName,
+      supplierTradeName: selectedGstProfile?.tradeName,
+      supplierAddress: [selectedGstProfile?.addressLine1, selectedGstProfile?.addressLine2, selectedGstProfile?.city, selectedGstProfile?.pinCode]
+        .filter(Boolean).join(', '),
+      supplierStateCode: selectedGstProfile?.stateCode,
       customerState: selectedCustomer.state,
       customerStateCode: selectedCustomer.stateCode,
       placeOfSupply: `${selectedCustomer.state} (${selectedCustomer.stateCode})`,
@@ -929,6 +950,39 @@ export const NewBillingView: React.FC<NewBillingViewProps> = ({
               <span><strong>Phone:</strong> {selectedCustomer ? selectedCustomer.phone || '-' : '—'}</span>
               {selectedCustomer?.gstin && (
                 <span className="text-blue-900 font-semibold">GSTIN: {selectedCustomer.gstin}</span>
+              )}
+            </div>
+          </div>
+
+          {/* Supplier GST profile (auto-loaded) + manual buyer GSTIN */}
+          <div className="md:col-span-2">
+            <label className="block font-bold text-slate-700 mb-1">Supplier GST Details (auto-load):</label>
+            <select
+              value={selectedGstProfile?.id || ''}
+              onChange={(e) => setSelectedGstProfileId(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:border-blue-500 outline-none"
+            >
+              {gstProfiles.length === 0 && <option value="">No GST profile — add one in Settings</option>}
+              {gstProfiles.map(p => (
+                <option key={p.id} value={p.id}>{p.label} — {p.gstin || 'no GSTIN'}</option>
+              ))}
+            </select>
+            <div className="flex flex-col sm:flex-row gap-2 mt-2">
+              <div className="flex-1">
+                <label className="block font-bold text-slate-700 mb-1 text-[11px]">Buyer GSTIN (manual entry):</label>
+                <input
+                  type="text"
+                  value={manualCustomerGstin}
+                  onChange={(e) => setManualCustomerGstin(e.target.value.toUpperCase())}
+                  placeholder="Enter 15-digit GSTIN"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono font-bold text-xs text-slate-900 outline-none focus:border-blue-500"
+                />
+              </div>
+              {selectedGstProfile && (
+                <div className="flex-1 text-[11px] text-slate-600 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  <strong>{selectedGstProfile.tradeName || selectedGstProfile.legalName}</strong>
+                  <br />GSTIN {selectedGstProfile.gstin || '—'} · {selectedGstProfile.state} ({selectedGstProfile.stateCode})
+                </div>
               )}
             </div>
           </div>

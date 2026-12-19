@@ -140,8 +140,8 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                 </p>
                 <div className="flex flex-wrap gap-x-4 text-[11px] text-slate-700 font-medium">
                   <span><strong>Mo:</strong> {agency.phone}</span>
-                  <span><strong>GSTIN:</strong> {agency.gstin}</span>
-                  <span><strong>State Code:</strong> {agency.stateCode} ({agency.state})</span>
+                  <span><strong>GSTIN:</strong> {invoice.supplierGstin || agency.gstin}</span>
+                  <span><strong>State Code:</strong> {invoice.supplierStateCode || agency.stateCode} ({agency.state})</span>
                 </div>
               </div>
 

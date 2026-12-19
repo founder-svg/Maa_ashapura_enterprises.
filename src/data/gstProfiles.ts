@@ -30,4 +30,4 @@ export const DEFAULT_GST_PROFILES = [
   }
 ] as GstProfile[];
 
-export { GstProfile };
+export type { GstProfile };

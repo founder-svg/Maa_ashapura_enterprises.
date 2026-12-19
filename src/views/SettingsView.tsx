@@ -13,13 +13,18 @@ import { authService } from '../services/authService';
 import { AuthUser, OFFICIAL_BOSS_EMAIL, LEGACY_BOSS_EMAIL } from '../types/auth';
 import { showToast, confirmDialog } from '../utils/toast';
 import { supabaseRestService } from '../services/supabaseClient';
+import type { GstProfile } from '../types';
+import { DEFAULT_GST_PROFILES } from '../data/gstProfiles';
 
 interface SettingsViewProps {
   currentUser?: AuthUser | null;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }) => {
-  const { agency, setAgency, resetDemoData, factoryResetAllData, addSavedBankAccount } = useLPGStore();
+  const {
+    agency, setAgency, resetDemoData, factoryResetAllData, addSavedBankAccount,
+    gstProfiles, saveGstProfile, deleteGstProfile, setDefaultGstProfile
+  } = useLPGStore();
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>(() => authService.getRegisteredUsers());
   const [copiedLink, setCopiedLink] = useState(false);
   const [staffStatus, setStaffStatus] = useState('');
@@ -28,6 +33,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   const [agencyDraft, setAgencyDraft] = useState(agency);
   const [isAgencyDirty, setIsAgencyDirty] = useState(false);
   const [agencySavedMsg, setAgencySavedMsg] = useState('');
+
+  // GST profiles: preloaded from the registration certificate; any edit is
+  // pushed to lpg_crm_sync so every staff account, the web app and the
+  // installed Windows app pick it up on their next sync/reload.
+  const [gstDraft, setGstDraft] = useState<GstProfile>(() => ({ ...DEFAULT_GST_PROFILES[0] }));
+  const [selectedGstId, setSelectedGstId] = useState('');
+  const [gstSavedMsg, setGstSavedMsg] = useState('');
+  useEffect(() => {
+    if (!selectedGstId) {
+      const def = gstProfiles.find(p => p.isDefault) || gstProfiles[0];
+      if (def) setGstDraft({ ...def });
+    }
+  }, [gstProfiles, selectedGstId]);
+
+  const selectGstProfile = (id: string) => {
+    setSelectedGstId(id);
+    const p = gstProfiles.find(x => x.id === id);
+    if (p) setGstDraft({ ...p });
+  };
+  const startNewGstProfile = () => {
+    setSelectedGstId('');
+    setGstDraft({ id: `gst-${Date.now()}`, label: '', gstin: '', legalName: '', tradeName: '' });
+  };
+  const updateGstDraft = (field: keyof GstProfile, value: string | boolean) => {
+    setGstDraft(prev => ({ ...prev, [field]: value }) as GstProfile);
+  };
+  const saveGstDetails = () => {
+    const gstin = (gstDraft.gstin || '').trim().toUpperCase();
+    if (gstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) {
+      showToast('Enter a valid 15-character GSTIN (or leave it blank).', 'error');
+      return;
+    }
+    const saved = saveGstProfile({
+      ...gstDraft,
+      label: (gstDraft.label || '').trim() || gstDraft.tradeName || gstin || 'GST Details',
+      gstin
+    });
+    setSelectedGstId(saved.id);
+    setGstDraft({ ...saved });
+    setGstSavedMsg(`Saved "${saved.label}" — synced to all users, web app and desktop app.`);
+    showToast('GST details saved and synced to all users.', 'success');
+    window.setTimeout(() => setGstSavedMsg(''), 6000);
+  };
   useEffect(() => {
     if (!isAgencyDirty) setAgencyDraft(agency);
   }, [agency, isAgencyDirty]);
@@ -388,6 +436,110 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* GST Details / Master Data — saved once, synced to every user & app */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" /> GST Details &amp; Certificate
+          </h4>
+          <button
+            type="button"
+            onClick={startNewGstProfile}
+            className="min-h-9 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-black cursor-pointer"
+          >
+            + Manual Entry
+          </button>
+        </div>
+        <p className="text-xs text-slate-500">
+          The certificate details are preloaded. Choose a saved profile to auto-fill it, or enter GST details manually.
+          Saving pushes the change to every user account, the web app and the installed desktop app automatically.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="block font-bold text-slate-700 mb-1 text-[11px]">Select saved GST profile</label>
+            <select
+              value={selectedGstId}
+              onChange={(e) => selectGstProfile(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none"
+            >
+              <option value="">{gstProfiles.find(p => p.isDefault)?.label || 'Choose a profile…'}</option>
+              {gstProfiles.map(p => (
+                <option key={p.id} value={p.id}>{p.label} — {p.gstin || 'no GSTIN'}</option>
+              ))}
+            </select>
+          </div>
+          <div className="md:col-span-2 flex items-end gap-2">
+            <a
+              href={gstDraft.certificateUrl || './gst-certificate.pdf'}
+              target="_blank"
+              rel="noreferrer"
+              className="min-h-9 px-3 py-2 rounded-xl bg-[#061A48] text-white text-[11px] font-black inline-flex items-center"
+            >
+              View GST Certificate
+            </a>
+            <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(gstDraft.isDefault)}
+                onChange={(e) => updateGstDraft('isDefault', e.target.checked)}
+              />
+              Use as default on new bills
+            </label>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {([
+            ['label', 'Profile label'], ['gstin', 'GSTIN'], ['legalName', 'Legal name'],
+            ['tradeName', 'Trade name'], ['constitution', 'Constitution'],
+            ['addressLine1', 'Address line 1'], ['addressLine2', 'Address line 2'],
+            ['city', 'City'], ['district', 'District'], ['state', 'State'],
+            ['stateCode', 'State code'], ['pinCode', 'PIN code'],
+            ['registrationType', 'Registration type'], ['validityFrom', 'Valid from'],
+            ['validityTo', 'Valid to'], ['issueDate', 'Issue date'], ['certificateUrl', 'Certificate URL']
+          ] as Array<[keyof GstProfile, string]>).map(([field, label]) => (
+            <div key={field}>
+              <label className="block font-bold text-slate-700 mb-1 text-[11px]">{label}</label>
+              <input
+                type="text"
+                value={String(gstDraft[field] ?? '')}
+                onChange={(e) => updateGstDraft(field, e.target.value)}
+                className={`w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none ${field === 'gstin' ? 'font-mono font-bold uppercase' : ''}`}
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={saveGstDetails}
+            className="min-h-10 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
+          >
+            Save &amp; Sync GST Details
+          </button>
+          {selectedGstId && (
+            <button
+              type="button"
+              onClick={() => { deleteGstProfile(selectedGstId); startNewGstProfile(); showToast('GST profile deleted and synced.', 'success'); }}
+              className="min-h-10 px-4 py-2.5 rounded-xl bg-white text-rose-600 border border-rose-300 text-xs font-black cursor-pointer"
+            >
+              Delete selected profile
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => { if (selectedGstId) setDefaultGstProfile(selectedGstId); showToast('Default GST profile updated for all users.', 'success'); }}
+            disabled={!selectedGstId}
+            className="min-h-10 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black cursor-pointer disabled:opacity-50"
+          >
+            Set as default
+          </button>
+          {gstSavedMsg && <span className="text-[11px] font-bold text-emerald-700">{gstSavedMsg}</span>}
         </div>
       </div>
 

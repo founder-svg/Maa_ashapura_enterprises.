@@ -2828,6 +2828,7 @@ export function useLPGStore() {
       ['salesTeam', (vault as any).salesTeam], ['salesVisits', (vault as any).salesVisits],
       ['driveFiles', vault.driveFiles], ['auditLogs', (vault as any).auditLogs],
       ['savedBankAccounts', (vault as any).savedBankAccounts],
+      ['gstProfiles', (vault as any).gstProfiles],
       ['purchases', (vault as any).purchases]
     ];
     for (const [name, value] of arrayCollections) {
@@ -2867,6 +2868,7 @@ export function useLPGStore() {
     if (Array.isArray(vault.driveFiles)) { setDriveFiles(vault.driveFiles); saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, vault.driveFiles); }
     if (Array.isArray((vault as any).auditLogs)) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
     if (Array.isArray((vault as any).savedBankAccounts)) { setSavedBankAccounts((vault as any).savedBankAccounts); saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, (vault as any).savedBankAccounts); }
+    if (Array.isArray((vault as any).gstProfiles)) { setGstProfiles((vault as any).gstProfiles); saveAndBroadcast(STORAGE_KEYS.GST_PROFILES, (vault as any).gstProfiles); }
     if (Array.isArray((vault as any).purchases)) { setPurchases((vault as any).purchases); saveAndBroadcast(STORAGE_KEYS.PURCHASES, (vault as any).purchases); }
     pullPausedUntilRef.current = Date.now() + 60000;
     recordAudit('Disaster Recovery', 'VAULT_RESTORED', 'Master Database Backup', `Restored ${vault.invoices?.length || 0} invoices & ${vault.customers?.length || 0} customers`);
@@ -3027,6 +3029,10 @@ export function useLPGStore() {
     addSavedBankAccount,
     deleteSavedBankAccount,
     setDefaultSavedBankAccount,
+    gstProfiles,
+    saveGstProfile,
+    deleteGstProfile,
+    setDefaultGstProfile,
     driveFiles,
     addDriveFile,
     addDriveFilesBatch,

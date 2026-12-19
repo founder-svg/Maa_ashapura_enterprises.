@@ -140,7 +140,7 @@ export const PublicBillView: React.FC<PublicBillViewProps> = ({
               </p>
               <div className="flex flex-wrap gap-x-4 text-[11px] text-slate-700 font-medium pt-0.5">
                 <span><strong>Phone:</strong> {agency.phone}</span>
-                <span><strong>GSTIN:</strong> {agency.gstin}</span>
+                <span><strong>GSTIN:</strong> {invoice.supplierGstin || agency.gstin}</span>
                 <span><strong>State:</strong> {agency.state} ({agency.stateCode})</span>
               </div>
             </div>

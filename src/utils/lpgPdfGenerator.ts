@@ -185,7 +185,7 @@ class LpgPdfGenerator {
     const agencyName = agency?.name || 'MAA ASHAPURA ENTERPRISE';
     const agencyTagline = agency?.tagline || 'Authorized Dealer For Go Gas LPG Cylinders';
     const agencyPhone = agency?.phone || '7801921514';
-    const agencyGstin = agency?.gstin || '24AAECM4582K1Z9';
+    const agencyGstin = (invoice as any)?.supplierGstin || agency?.gstin || '24BBEPT3651G2ZN';
     const agencyAddr = agency?.address || 'Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch';
 
     // Top Auspicious line
