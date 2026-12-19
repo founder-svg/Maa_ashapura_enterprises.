@@ -45,6 +45,7 @@ export interface MasterVaultPayload {
   driveFiles: DriveFileRecord[];
   tallyMapping: TallyMapping;
   savedBankAccounts?: SavedBankAccount[];
+  gstProfiles?: GstProfile[];
   purchases?: PurchaseBill[];
 }
 
