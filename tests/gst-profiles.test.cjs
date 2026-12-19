@@ -28,7 +28,7 @@ test('GST profiles are synced to every user (pull, push, snapshots, vault)', () 
   assert.match(store, /\['gst_profiles', gstProfiles\]/);
   assert.match(store, /\['gstProfiles', \(vault as any\)\.gstProfiles\]/);
   const data = read('src/views/DataView.tsx');
-  assert.match(data, /gstProfiles, purchases/);
+  assert.match(data, /gstProfiles, crmSettings, purchases/);
 });
 
 test('Settings exposes saved-profile selection, manual entry and certificate link', () => {

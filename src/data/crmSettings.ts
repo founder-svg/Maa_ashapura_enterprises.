@@ -31,3 +31,21 @@ export const DEFAULT_CRM_SETTINGS: CrmSettings = {
   },
   updatedAt: '2026-12-19T00:00:00.000Z'
 };
+
+/** Read synced CRM settings outside React (print modal, PDF generator). */
+export function readCrmSettings(): CrmSettings {
+  try {
+    if (typeof localStorage === 'undefined') return DEFAULT_CRM_SETTINGS;
+    const raw = localStorage.getItem('mae_crm_settings');
+    if (!raw) return DEFAULT_CRM_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<CrmSettings>;
+    return {
+      ...DEFAULT_CRM_SETTINGS,
+      ...parsed,
+      billing: { ...DEFAULT_CRM_SETTINGS.billing, ...(parsed.billing || {}) },
+      print: { ...DEFAULT_CRM_SETTINGS.print, ...(parsed.print || {}) }
+    };
+  } catch {
+    return DEFAULT_CRM_SETTINGS;
+  }
+}

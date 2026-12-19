@@ -84,10 +84,22 @@ export const App: React.FC = () => {
     agency,
     invoices,
     lastSyncedAt,
+    crmSettings,
     syncPullFromCloud,
     syncPushAllToCloud,
     resetDemoData
   } = useLPGStore();
+
+  // Announce synced CRM updates once per version on every account/device.
+  useEffect(() => {
+    if (!crmSettings?.version || !crmSettings?.whatsNew) return;
+    const key = `${crmSettings.version}:${crmSettings.whatsNew}`;
+    try {
+      if (localStorage.getItem('mae_seen_app_update') === key) return;
+      localStorage.setItem('mae_seen_app_update', key);
+    } catch {}
+    showToast(`Update ${crmSettings.version}: ${crmSettings.whatsNew}`, 'info');
+  }, [crmSettings?.version, crmSettings?.whatsNew]);
 
   useEffect(() => {
     const refreshBackendInfo = () => setBackendInfo(apiClient.getConnectionInfo());

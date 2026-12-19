@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Invoice, AgencyProfile } from '../types';
 import { formatINR } from '../utils/gstCalculator';
+import { readCrmSettings } from '../data/crmSettings';
 
 /** Safe 2-dp formatting for legacy invoices whose numeric fields may be strings/missing. */
 const amt = (value: unknown): string => {
@@ -42,6 +43,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
 }) => {
   // Hooks must run unconditionally, before any early return.
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const crmSettings = readCrmSettings();
 
   if (!invoice) return null;
 
@@ -119,13 +121,15 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
             <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b-2 border-[#061A48]">
               <div className="space-y-1">
                 <div className="flex items-center gap-3.5">
-                  <div className="w-16 h-16 rounded-2xl divine-logo-badge p-1 border-2 border-amber-400 flex items-center justify-center shrink-0">
-                    <img 
-                      src={logoCylinders} 
-                      alt="Maa Ashapura Mataji Emblem" 
-                      className="w-full h-full object-contain divine-logo-glow"
-                    />
-                  </div>
+                  {crmSettings.billing.showLogo && (
+                    <div className="w-16 h-16 rounded-2xl divine-logo-badge p-1 border-2 border-amber-400 flex items-center justify-center shrink-0">
+                      <img
+                        src={logoCylinders}
+                        alt="Maa Ashapura Mataji Emblem"
+                        className="w-full h-full object-contain divine-logo-glow"
+                      />
+                    </div>
+                  )}
                   <div>
                     <h2 className="text-xl font-black text-[#061A48] uppercase tracking-tight">
                       {agency.name}
@@ -140,7 +144,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                 </p>
                 <div className="flex flex-wrap gap-x-4 text-[11px] text-slate-700 font-medium">
                   <span><strong>Mo:</strong> {agency.phone}</span>
-                  <span><strong>GSTIN:</strong> {invoice.supplierGstin || agency.gstin}</span>
+                  {crmSettings.billing.showGstin && <span><strong>GSTIN:</strong> {invoice.supplierGstin || agency.gstin}</span>}
                   <span><strong>State Code:</strong> {invoice.supplierStateCode || agency.stateCode} ({agency.state})</span>
                 </div>
               </div>
@@ -360,15 +364,20 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
               </div>
 
               <div className="sm:text-right flex flex-col justify-between">
-                <div>
-                  <p className="font-bold text-slate-800 uppercase mb-0.5">Terms & Conditions:</p>
-                  <p>1. Check cylinder seal & weight on receipt.</p>
-                  <p>2. Keep cylinders upright in ventilated area.</p>
-                </div>
-                <div className="mt-4 pt-4">
-                  <p className="font-bold text-slate-900">For, {agency.name}</p>
-                  <p className="text-slate-500 mt-5">Authorized Signatory</p>
-                </div>
+                {crmSettings.billing.showTerms && (
+                  <div>
+                    <p className="font-bold text-slate-800 uppercase mb-0.5">Terms & Conditions:</p>
+                    <p>1. Check cylinder seal & weight on receipt.</p>
+                    <p>2. Keep cylinders upright in ventilated area.</p>
+                    {crmSettings.print.footerText && <p className="mt-1 text-slate-600">{crmSettings.print.footerText}</p>}
+                  </div>
+                )}
+                {crmSettings.billing.showSignature && (
+                  <div className="mt-4 pt-4">
+                    <p className="font-bold text-slate-900">For, {agency.name}</p>
+                    <p className="text-slate-500 mt-5">Authorized Signatory</p>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -13,8 +13,9 @@ import { authService } from '../services/authService';
 import { AuthUser, OFFICIAL_BOSS_EMAIL, LEGACY_BOSS_EMAIL } from '../types/auth';
 import { showToast, confirmDialog } from '../utils/toast';
 import { supabaseRestService } from '../services/supabaseClient';
-import type { GstProfile } from '../types';
+import type { CrmSettings, GstProfile } from '../types';
 import { DEFAULT_GST_PROFILES } from '../data/gstProfiles';
+import { DEFAULT_CRM_SETTINGS } from '../data/crmSettings';
 
 interface SettingsViewProps {
   currentUser?: AuthUser | null;
@@ -23,7 +24,8 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }) => {
   const {
     agency, setAgency, resetDemoData, factoryResetAllData, addSavedBankAccount,
-    gstProfiles, saveGstProfile, deleteGstProfile, setDefaultGstProfile
+    gstProfiles, saveGstProfile, deleteGstProfile, setDefaultGstProfile,
+    crmSettings, saveCrmSettings, lastSyncedAt
   } = useLPGStore();
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>(() => authService.getRegisteredUsers());
   const [copiedLink, setCopiedLink] = useState(false);
@@ -40,6 +42,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
   const [gstDraft, setGstDraft] = useState<GstProfile>(() => ({ ...DEFAULT_GST_PROFILES[0] }));
   const [selectedGstId, setSelectedGstId] = useState('');
   const [gstSavedMsg, setGstSavedMsg] = useState('');
+
+  // Whole-CRM preferences (billing style, print style, app version notes).
+  // Every save is pushed to all accounts and installed apps.
+  const [settingsDraft, setSettingsDraft] = useState<CrmSettings>(() => JSON.parse(JSON.stringify(crmSettings)));
+  useEffect(() => {
+    setSettingsDraft(JSON.parse(JSON.stringify(crmSettings)));
+  }, [crmSettings]);
+  const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
+  const updateBillingSetting = <K extends keyof CrmSettings['billing']>(field: K, value: CrmSettings['billing'][K]) => {
+    setSettingsDraft(prev => ({ ...prev, billing: { ...prev.billing, [field]: value } }));
+  };
+  const updatePrintSetting = <K extends keyof CrmSettings['print']>(field: K, value: CrmSettings['print'][K]) => {
+    setSettingsDraft(prev => ({ ...prev, print: { ...prev.print, [field]: value } }));
+  };
+  const saveSettingsForEveryone = () => {
+    saveCrmSettings(settingsDraft);
+    setSettingsSavedMsg('Saved — every user, the web app and installed apps will show this on their next sync.');
+    showToast('Settings saved and synced to all users.', 'success');
+    window.setTimeout(() => setSettingsSavedMsg(''), 6000);
+  };
   useEffect(() => {
     if (!selectedGstId) {
       const def = gstProfiles.find(p => p.isDefault) || gstProfiles[0];
@@ -212,7 +234,99 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
         </span>
       </div>
 
-      {/* Main Profile Form */}
+      {/* Settings module — available to every user; each save syncs to all accounts */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+            <RefreshCw className="w-4 h-4 text-blue-600" /> CRM Settings (syncs to every account)
+          </h4>
+          <span className="text-[11px] text-slate-500">Last synced: {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString('en-IN') : '—'}</span>
+        </div>
+
+        <div>
+          <h5 className="font-black text-xs text-slate-800 border-b pb-1.5 mb-3">Billing Style</h5>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <label className="text-[11px] font-bold text-slate-700">Invoice title
+              <input type="text" value={settingsDraft.billing.invoiceTitle} onChange={e => updateBillingSetting('invoiceTitle', e.target.value)} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Invoice number prefix
+              <input type="text" value={settingsDraft.billing.invoicePrefix} onChange={e => updateBillingSetting('invoicePrefix', e.target.value)} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Receipt number prefix
+              <input type="text" value={settingsDraft.billing.receiptPrefix} onChange={e => updateBillingSetting('receiptPrefix', e.target.value)} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Default GST %
+              <input type="number" min={0} max={100} value={settingsDraft.billing.defaultGstRate} onChange={e => updateBillingSetting('defaultGstRate', Number(e.target.value))} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Print font scale
+              <input type="number" step={0.05} min={0.8} max={1.3} value={settingsDraft.billing.fontScale} onChange={e => updateBillingSetting('fontScale', Number(e.target.value))} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <div className="flex flex-wrap gap-3 items-end pb-2">
+              {([
+                ['showLogo', 'Logo'], ['showGstin', 'GSTIN'], ['showTerms', 'Terms'],
+                ['showSignature', 'Signature'], ['bankDetailsByDefault', 'Bank on new bills'], ['roundOff', 'Round off']
+              ] as Array<[keyof CrmSettings['billing'], string]>).map(([field, label]) => (
+                <label key={field} className="flex items-center gap-1 text-[11px] font-bold text-slate-700 cursor-pointer">
+                  <input type="checkbox" checked={Boolean(settingsDraft.billing[field])} onChange={e => updateBillingSetting(field, e.target.checked as never)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h5 className="font-black text-xs text-slate-800 border-b pb-1.5 mb-3">Print Style</h5>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <label className="text-[11px] font-bold text-slate-700">Paper size
+              <select value={settingsDraft.print.paper} onChange={e => updatePrintSetting('paper', e.target.value as CrmSettings['print']['paper'])} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900">
+                <option value="A4">A4</option><option value="Letter">Letter</option><option value="80mm">80 mm thermal</option>
+              </select>
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Font size (pt)
+              <input type="number" min={7} max={14} value={settingsDraft.print.fontSize} onChange={e => updatePrintSetting('fontSize', Number(e.target.value))} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Margin (mm)
+              <input type="number" min={0} max={30} value={settingsDraft.print.marginMm} onChange={e => updatePrintSetting('marginMm', Number(e.target.value))} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700 md:col-span-3">Header on print
+              <input type="text" value={settingsDraft.print.headerText} onChange={e => updatePrintSetting('headerText', e.target.value)} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700 md:col-span-3">Footer on print
+              <input type="text" value={settingsDraft.print.footerText} onChange={e => updatePrintSetting('footerText', e.target.value)} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700 md:col-span-3">Watermark (blank = none)
+              <input type="text" value={settingsDraft.print.watermarkText} onChange={e => updatePrintSetting('watermarkText', e.target.value)} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <h5 className="font-black text-xs text-slate-800 border-b pb-1.5 mb-3">App version &amp; announcement (shown to all users)</h5>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <label className="text-[11px] font-bold text-slate-700">Version
+              <input type="text" value={settingsDraft.version} onChange={e => setSettingsDraft(prev => ({ ...prev, version: e.target.value }))} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700 md:col-span-2">What's new
+              <input type="text" value={settingsDraft.whatsNew} onChange={e => setSettingsDraft(prev => ({ ...prev, whatsNew: e.target.value }))} className="mt-1 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900" />
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={saveSettingsForEveryone} className="min-h-10 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black cursor-pointer">
+            Save &amp; Sync Settings
+          </button>
+          <button type="button" onClick={() => setSettingsDraft(JSON.parse(JSON.stringify(DEFAULT_CRM_SETTINGS)))} className="min-h-10 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black cursor-pointer">
+            Restore defaults
+          </button>
+          {settingsSavedMsg && <span className="text-[11px] font-bold text-emerald-700">{settingsSavedMsg}</span>}
+        </div>
+      </div>
+
+      {/* Master panels — proprietor only */}
+      {isBossSession && (
+      <>
       <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 text-xs">
         <h3 className="font-bold text-sm text-slate-900 border-b pb-2">
           Business Identity & Location
@@ -542,6 +656,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
           {gstSavedMsg && <span className="text-[11px] font-bold text-emerald-700">{gstSavedMsg}</span>}
         </div>
       </div>
+      </>
+      )}
+
+      {!isBossSession && (
+        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 text-xs text-blue-900">
+          <strong>Master settings</strong> (agency profile, GST details and staff access) can only be changed by the proprietor.
+          You can still personalise billing &amp; print styles below — your choices sync to every user.
+        </div>
+      )}
 
       {/* Pending Staff Approvals (boss only — instant, realtime) */}
       {isBossSession && (
@@ -686,7 +809,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
         </form>
       </div>
 
-      {/* Demo Reset Card */}
+      {/* Data reset cards — proprietor only */}
+      {isBossSession && (
+      <>
       <div className="bg-amber-50 p-6 rounded-2xl border border-amber-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h4 className="font-bold text-amber-900 text-sm">Reset Client Demo Data</h4>
@@ -730,6 +855,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
           <span>Factory Reset All Data</span>
         </button>
       </div>
+      </>
+      )}
     </div>
   );
 };

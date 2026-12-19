@@ -3,6 +3,7 @@ import { todayLocalISO } from './dateUtils';
 import { COMPANY_LOGO_JPEG_DATA_URL } from '../assets/companyLogo';
 import { WIXFOX_LOGO_JPEG_DATA_URL } from '../assets/wixfoxLogo';
 import { WIXFOX_BRAND, WIXFOX_PITCH } from './wixfoxPitch';
+import { readCrmSettings } from '../data/crmSettings';
 
 /**
  * Client-Side Ultra-Lightweight Vector PDF Generator for Maa Ashapura Enterprise
@@ -182,10 +183,14 @@ class LpgPdfGenerator {
     const tableHeaderBg = '0.93 0.95 0.98';
     const borderColor = '0.75 0.80 0.88';
 
+    const crmSettings = readCrmSettings();
+    const fontScale = Math.min(1.4, Math.max(0.7, crmSettings.print.fontSize / 10));
     const agencyName = agency?.name || 'MAA ASHAPURA ENTERPRISE';
     const agencyTagline = agency?.tagline || 'Authorized Dealer For Go Gas LPG Cylinders';
     const agencyPhone = agency?.phone || '7801921514';
-    const agencyGstin = (invoice as any)?.supplierGstin || agency?.gstin || '24BBEPT3651G2ZN';
+    const agencyGstin = crmSettings.billing.showGstin
+      ? ((invoice as any)?.supplierGstin || agency?.gstin || '24BBEPT3651G2ZN')
+      : '';
     const agencyAddr = agency?.address || 'Shop No. 33, Karmdhara, Bhuj-Bhachau Highway, Anjar - Kutch';
 
     // Top Auspicious line
@@ -205,13 +210,13 @@ class LpgPdfGenerator {
     streamCommands.push(`${darkNavy} rg`);
     streamCommands.push(`40 750 515 58 re f`);
     streamCommands.push(`1 1 1 rg`);
-    streamCommands.push(`BT /F2 16 Tf 55 788 Td (${this.escapePdfText(agencyName.toUpperCase())}) Tj ET`);
+    streamCommands.push(`BT /F2 ${(16 * fontScale).toFixed(1)} Tf 55 788 Td (${this.escapePdfText(agencyName.toUpperCase())}) Tj ET`);
     streamCommands.push(`BT /F2 9.5 Tf 55 773 Td (${this.escapePdfText(agencyTagline.toUpperCase())} - LPG CYLINDER DISTRIBUTION) Tj ET`);
     streamCommands.push(`BT /F1 7.5 Tf 55 758 Td (${this.escapePdfText(agencyAddr.slice(0, 75))}) Tj ET`);
 
     // Right side of Header Box
     const isNonGstBill = invoice.type === 'Cash Memo' && (Number(invoice.totalGst) || 0) === 0;
-    streamCommands.push(`BT /F2 9.5 Tf 410 788 Td (${isNonGstBill ? 'CASH MEMO (NON-GST)' : 'GST TAX INVOICE'}) Tj ET`);
+    streamCommands.push(`BT /F2 ${(9.5 * fontScale).toFixed(1)} Tf 410 788 Td (${this.escapePdfText(isNonGstBill ? 'CASH MEMO (NON-GST)' : crmSettings.billing.invoiceTitle)}) Tj ET`);
     streamCommands.push(`BT /F1 8 Tf 410 773 Td (Mo: ${this.escapePdfText(agencyPhone)}) Tj ET`);
     streamCommands.push(`BT /F1 8 Tf 410 758 Td (GSTIN: ${this.escapePdfText(agencyGstin)}) Tj ET`);
 
@@ -436,6 +441,14 @@ class LpgPdfGenerator {
     streamCommands.push(`1 1 1 rg`);
     const docFooterTitle = isNonGstBill ? 'Computer Generated Bill (Cash Memo)' : 'Computer Generated GST Tax Invoice';
     streamCommands.push(`BT /F1 7.2 Tf 40 7 Td (${docFooterTitle} - ${this.escapePdfText(agencyName)} | ${this.escapePdfText(agencyTagline || 'Authorized Dealer For Go Gas')} | Helpline: ${this.escapePdfText(agencyPhone)} | Software by ${this.escapePdfText(WIXFOX_BRAND.name)} - ${this.escapePdfText(WIXFOX_BRAND.website)}) Tj ET`);
+    if (crmSettings.print.footerText) {
+      streamCommands.push(`0.35 0.38 0.45 rg`);
+      streamCommands.push(`BT /F1 7 Tf 40 30 Td (${this.escapePdfText(crmSettings.print.footerText.slice(0, 110))}) Tj ET`);
+    }
+    if (crmSettings.print.watermarkText) {
+      streamCommands.push(`0.90 0.91 0.94 rg`);
+      streamCommands.push(`BT /F2 40 Tf 120 420 Td (${this.escapePdfText(crmSettings.print.watermarkText.slice(0, 40))}) Tj ET`);
+    }
     const contentStream = streamCommands.join('\n');
     const pdfImages: Array<{ name: string; base64: string; width: number; height: number }> = [];
     if (logo) pdfImages.push({ name: 'Im0', ...logo });

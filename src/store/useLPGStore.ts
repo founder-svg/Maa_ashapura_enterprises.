@@ -2847,6 +2847,7 @@ export function useLPGStore() {
       ['driveFiles', vault.driveFiles], ['auditLogs', (vault as any).auditLogs],
       ['savedBankAccounts', (vault as any).savedBankAccounts],
       ['gstProfiles', (vault as any).gstProfiles],
+      ['crmSettings', (vault as any).crmSettings],
       ['purchases', (vault as any).purchases]
     ];
     for (const [name, value] of arrayCollections) {
