@@ -44,9 +44,12 @@ test('Billing auto-loads a supplier GST profile and allows manual buyer GSTIN', 
   const b = read('src/views/NewBillingView.tsx');
   assert.match(b, /Supplier GST Details \(auto-load\)/);
   assert.match(b, /Buyer GSTIN \(manual entry\)/);
+  assert.match(b, /manualGstinEnabled \? 'yes' : 'no'/);
+  assert.match(b, /disabled=\{!manualGstinEnabled\}/);
+  assert.match(b, /manualGstinEnabled && manualCustomerGstin\.trim\(\)/);
   assert.match(b, /supplierGstProfileId: selectedGstProfile\?\.id/);
   assert.match(b, /supplierGstin: selectedGstProfile\?\.gstin/);
-  assert.match(b, /manualCustomerGstin\.trim\(\) \|\| selectedCustomer\.gstin/);
+  assert.match(b, /selectedCustomer\.gstin/);
 });
 
 test('Printed invoice and PDF use the supplier GST identity with agency fallback', () => {
