@@ -41,7 +41,7 @@ function loadAutoBackupConfig(): AutoBackupConfig {
 export const DataView: React.FC = () => {
   const {
     agency, customers, products, invoices, bookings, deliveries, movements, receipts, expenses,
-    salesTeam, salesVisits, tallyMapping, driveFiles, auditLogs, savedBankAccounts, gstProfiles, purchases,
+    salesTeam, salesVisits, tallyMapping, driveFiles, auditLogs, savedBankAccounts, gstProfiles, crmSettings, purchases,
     syncPushAllToCloud, syncPullFromCloud, restoreFromVault,
     uploadCloudinarySnapshots, runAutoBackupNow, lastSyncedAt, syncStatus
   } = useLPGStore();
@@ -72,7 +72,7 @@ export const DataView: React.FC = () => {
 
   const buildVaultState = (): MasterVaultState => ({
     agency, customers, products, invoices, bookings, deliveries, movements, receipts, expenses,
-    salesTeam, salesVisits, auditLogs, driveFiles, tallyMapping, savedBankAccounts, gstProfiles, purchases
+    salesTeam, salesVisits, auditLogs, driveFiles, tallyMapping, savedBankAccounts, gstProfiles, crmSettings, purchases
   });
 
   const run = async (key: string, fn: () => Promise<void>) => {

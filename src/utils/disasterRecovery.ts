@@ -3,6 +3,7 @@ import {
   AgencyProfile,
   AuditLogEntry,
   Booking,
+  CrmSettings,
   Customer,
   Delivery,
   DriveFileRecord,
@@ -46,6 +47,7 @@ export interface MasterVaultPayload {
   tallyMapping: TallyMapping;
   savedBankAccounts?: SavedBankAccount[];
   gstProfiles?: GstProfile[];
+  crmSettings?: CrmSettings;
   purchases?: PurchaseBill[];
 }
 

@@ -3,6 +3,7 @@ import {
   AgencyProfile,
   AuditLogEntry,
   Booking,
+  CrmSettings,
   Customer,
   Delivery,
   DriveFileRecord,
@@ -35,6 +36,7 @@ import {
 } from '../data/seedData';
 import { defaultTallyMapping } from '../utils/tallyExporter';
 import { DEFAULT_GST_PROFILES } from '../data/gstProfiles';
+import { DEFAULT_CRM_SETTINGS } from '../data/crmSettings';
 import { driveService, initialDriveFiles } from '../services/driveService';
 import { apiClient } from '../services/apiClient';
 import { supabaseRestService, getSupabaseConfig } from '../services/supabaseClient';
@@ -60,6 +62,7 @@ const STORAGE_KEYS = {
   AUDIT_LOGS: 'mae_lpg_audit_logs',
   BANK_ACCOUNTS: 'mae_lpg_saved_banks',
   GST_PROFILES: 'mae_lpg_gst_profiles',
+  CRM_SETTINGS: 'mae_crm_settings',
   PURCHASES: 'mae_lpg_purchases',
   LAST_SYNCED: 'mae_lpg_last_synced'
 };
@@ -398,6 +401,7 @@ function applyPhase1FactoryResetIfNeeded(): void {
     write(STORAGE_KEYS.BANK_ACCOUNTS, []);
     // GST details come from the uploaded registration certificate — reseed them.
     write(STORAGE_KEYS.GST_PROFILES, DEFAULT_GST_PROFILES);
+    write(STORAGE_KEYS.CRM_SETTINGS, DEFAULT_CRM_SETTINGS);
     write(STORAGE_KEYS.PURCHASES, []);
     write(STORAGE_KEYS.LAST_SYNCED, '');
     try {
@@ -429,6 +433,7 @@ export function useLPGStore() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => getStored(STORAGE_KEYS.AUDIT_LOGS, []));
   const [savedBankAccounts, setSavedBankAccounts] = useState<SavedBankAccount[]>(() => initialSavedBankAccounts());
   const [gstProfiles, setGstProfiles] = useState<GstProfile[]>(() => initialGstProfiles());
+  const [crmSettings, setCrmSettings] = useState<CrmSettings>(() => getStored<CrmSettings>(STORAGE_KEYS.CRM_SETTINGS, DEFAULT_CRM_SETTINGS));
   const [purchases, setPurchases] = useState<PurchaseBill[]>(() => getStored(STORAGE_KEYS.PURCHASES, []));
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const pullInFlightRef = useRef(false);
@@ -462,6 +467,7 @@ export function useLPGStore() {
       if (!key || key === STORAGE_KEYS.AUDIT_LOGS) setAuditLogs(getStored(STORAGE_KEYS.AUDIT_LOGS, []));
       if (!key || key === STORAGE_KEYS.BANK_ACCOUNTS) setSavedBankAccounts(readSavedBankAccounts());
       if (!key || key === STORAGE_KEYS.GST_PROFILES) setGstProfiles(initialGstProfiles());
+      if (!key || key === STORAGE_KEYS.CRM_SETTINGS) setCrmSettings(getStored(STORAGE_KEYS.CRM_SETTINGS, DEFAULT_CRM_SETTINGS));
       if (!key || key === STORAGE_KEYS.PURCHASES) setPurchases(getStored(STORAGE_KEYS.PURCHASES, []));
     };
     const onStoreEvent = (e: Event) => {
@@ -656,6 +662,15 @@ export function useLPGStore() {
     persistGstProfiles(next, 'Set default GST profile');
     const chosen = next.find(p => p.isDefault);
     if (chosen) mirrorDefaultGstToAgency(chosen);
+  };
+
+  /** One save pushes CRM-wide preferences to every account and installed app. */
+  const saveCrmSettings = (next: CrmSettings) => {
+    const saved = { ...next, updatedAt: new Date().toISOString() };
+    setCrmSettings(saved);
+    saveAndBroadcast(STORAGE_KEYS.CRM_SETTINGS, saved);
+    apiClient.syncCollection('crm_settings', saved, 'Update CRM settings (billing/print preferences)').catch(() => {});
+    recordAudit('Settings', 'CRM_SETTINGS_UPDATED', saved.version || 'CRM', 'Settings saved and synced to all users');
   };
 
   // Create new invoice + trigger inventory/ledger updates + auto-archive PDF + sync backend
@@ -2509,6 +2524,7 @@ export function useLPGStore() {
         ['audit_logs', setAuditLogs, STORAGE_KEYS.AUDIT_LOGS],
         ['saved_bank_accounts', setSavedBankAccounts, STORAGE_KEYS.BANK_ACCOUNTS],
         ['gst_profiles', setGstProfiles, STORAGE_KEYS.GST_PROFILES],
+        ['crm_settings', setCrmSettings, STORAGE_KEYS.CRM_SETTINGS],
         ['purchases', setPurchases, STORAGE_KEYS.PURCHASES]
       ];
 
@@ -2525,7 +2541,7 @@ export function useLPGStore() {
       for (const [col, setter, lsKey] of pairs) {
         const res = await apiClient.pullCollection<any>(col);
         if (res.data === null || res.data === undefined) continue;
-        const isObjectCollection = col === 'agency' || col === 'tally_mapping';
+        const isObjectCollection = col === 'agency' || col === 'tally_mapping' || col === 'crm_settings';
         const shapeOk = isObjectCollection
           ? (typeof res.data === 'object' && !Array.isArray(res.data))
           : Array.isArray(res.data);
@@ -2712,6 +2728,7 @@ export function useLPGStore() {
       ['audit_logs', auditLogs],
       ['saved_bank_accounts', savedBankAccounts],
       ['gst_profiles', gstProfiles],
+      ['crm_settings', crmSettings],
       ['purchases', purchases]
     ];
 
@@ -2751,7 +2768,8 @@ export function useLPGStore() {
       ['bookings', bookings], ['deliveries', deliveries], ['movements', movements], ['receipts', receipts],
       ['expenses', expenses], ['sales_team', salesTeam], ['sales_visits', salesVisits],
       ['tally_mapping', tallyMapping], ['drive_files', driveFiles], ['audit_logs', auditLogs],
-      ['saved_bank_accounts', savedBankAccounts], ['gst_profiles', gstProfiles], ['purchases', purchases]
+      ['saved_bank_accounts', savedBankAccounts], ['gst_profiles', gstProfiles],
+      ['crm_settings', crmSettings], ['purchases', purchases]
     ];
     let uploaded = 0;
     let failed = 0;
@@ -2842,6 +2860,9 @@ export function useLPGStore() {
     if (vault.tallyMapping !== undefined && (vault.tallyMapping === null || typeof vault.tallyMapping !== 'object' || Array.isArray(vault.tallyMapping))) {
       throw new Error('Invalid backup: "tallyMapping" must be an object. Restore aborted; your current data is untouched.');
     }
+    if ((vault as any).crmSettings !== undefined && ((vault as any).crmSettings === null || typeof (vault as any).crmSettings !== 'object' || Array.isArray((vault as any).crmSettings))) {
+      throw new Error('Invalid backup: "crmSettings" must be an object. Restore aborted; your current data is untouched.');
+    }
 
     // Snapshot current local data so a bad restore is recoverable.
     try {
@@ -2869,6 +2890,7 @@ export function useLPGStore() {
     if (Array.isArray((vault as any).auditLogs)) { setAuditLogs((vault as any).auditLogs); saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, (vault as any).auditLogs); }
     if (Array.isArray((vault as any).savedBankAccounts)) { setSavedBankAccounts((vault as any).savedBankAccounts); saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, (vault as any).savedBankAccounts); }
     if (Array.isArray((vault as any).gstProfiles)) { setGstProfiles((vault as any).gstProfiles); saveAndBroadcast(STORAGE_KEYS.GST_PROFILES, (vault as any).gstProfiles); }
+    if ((vault as any).crmSettings) { setCrmSettings((vault as any).crmSettings); saveAndBroadcast(STORAGE_KEYS.CRM_SETTINGS, (vault as any).crmSettings); }
     if (Array.isArray((vault as any).purchases)) { setPurchases((vault as any).purchases); saveAndBroadcast(STORAGE_KEYS.PURCHASES, (vault as any).purchases); }
     pullPausedUntilRef.current = Date.now() + 60000;
     recordAudit('Disaster Recovery', 'VAULT_RESTORED', 'Master Database Backup', `Restored ${vault.invoices?.length || 0} invoices & ${vault.customers?.length || 0} customers`);
@@ -2896,6 +2918,7 @@ export function useLPGStore() {
     setAuditLogs([]);
     setSavedBankAccounts(initBanks);
     setGstProfiles(DEFAULT_GST_PROFILES.map(p => ({ ...p })));
+    setCrmSettings({ ...DEFAULT_CRM_SETTINGS });
     setPurchases([]);
     saveAndBroadcast(STORAGE_KEYS.PURCHASES, []);
     saveAndBroadcast(STORAGE_KEYS.AGENCY, initialAgencyProfile);
@@ -2914,6 +2937,7 @@ export function useLPGStore() {
     saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
     saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, initBanks);
     saveAndBroadcast(STORAGE_KEYS.GST_PROFILES, DEFAULT_GST_PROFILES);
+    saveAndBroadcast(STORAGE_KEYS.CRM_SETTINGS, DEFAULT_CRM_SETTINGS);
   };
 
   // Factory reset for go-live: clears ALL business data (keeps cloud/backend connection keys + product catalog)
@@ -2928,6 +2952,7 @@ export function useLPGStore() {
     const keptSalesTeam = salesTeam;
     const keptBanks = savedBankAccounts;
     const keptGstProfiles = gstProfiles.length ? gstProfiles : DEFAULT_GST_PROFILES.map(p => ({ ...p }));
+    const keptCrmSettings = crmSettings;
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
     try {
       Object.keys(localStorage).forEach(k => {
@@ -2950,6 +2975,7 @@ export function useLPGStore() {
     setAuditLogs([]);
     setSavedBankAccounts(keptBanks);
     setGstProfiles(keptGstProfiles);
+    setCrmSettings(keptCrmSettings);
     setPurchases([]);
     saveAndBroadcast(STORAGE_KEYS.PURCHASES, []);
     saveAndBroadcast(STORAGE_KEYS.AGENCY, keptAgency);
@@ -2968,6 +2994,7 @@ export function useLPGStore() {
     saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
     saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, keptBanks);
     saveAndBroadcast(STORAGE_KEYS.GST_PROFILES, keptGstProfiles);
+    saveAndBroadcast(STORAGE_KEYS.CRM_SETTINGS, keptCrmSettings);
   };
 
   return {
@@ -3033,6 +3060,8 @@ export function useLPGStore() {
     saveGstProfile,
     deleteGstProfile,
     setDefaultGstProfile,
+    crmSettings,
+    saveCrmSettings,
     driveFiles,
     addDriveFile,
     addDriveFilesBatch,

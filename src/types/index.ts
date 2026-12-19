@@ -252,6 +252,34 @@ export interface Expense {
   updatedAt?: string;
 }
 
+/** Whole-CRM preferences, saved once and synced to every user/device. */
+export interface CrmSettings {
+  version: string;
+  whatsNew: string;
+  billing: {
+    invoiceTitle: string;
+    showLogo: boolean;
+    showGstin: boolean;
+    showTerms: boolean;
+    showSignature: boolean;
+    bankDetailsByDefault: boolean;
+    defaultGstRate: number;
+    invoicePrefix: string;
+    receiptPrefix: string;
+    roundOff: boolean;
+    fontScale: number;
+  };
+  print: {
+    paper: 'A4' | 'Letter' | '80mm';
+    fontSize: number;
+    marginMm: number;
+    headerText: string;
+    footerText: string;
+    watermarkText: string;
+  };
+  updatedAt?: string;
+}
+
 /** Reusable GST registration details (preloaded from the certificate or entered manually). */
 export interface GstProfile {
   id: string;
