@@ -134,13 +134,15 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'inventory',
     'sales_tracking',
     'customers',
-    'add_customer'
+    'add_customer',
+    'settings'
   ],
   salesman: [
     'sales_tracking',
     'bookings',
     'customers',
-    'add_customer'
+    'add_customer',
+    'settings'
   ],
   accountant: [
     'dashboard',
@@ -151,7 +153,8 @@ export const ROLE_ALLOWED_TABS: Record<AccountType, NavTab[]> = {
     'reports',
     'data',
     'customers',
-    'add_customer'
+    'add_customer',
+    'settings'
   ]
 };
 
