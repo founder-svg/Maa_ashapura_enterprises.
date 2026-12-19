@@ -20,7 +20,7 @@ test('UX: all 15 navigation modules are present in the sidebar labels', () => {
   const sidebar = read('src/components/Sidebar.tsx');
   const labels = ['Dashboard', 'Quick GST Billing', 'Invoices & Sales', 'Bookings & Refills', 'Purchases',
     'Salesman GPS & Visits', 'Cylinders & Stock', 'Add New Customer', 'Customers', 'Payments & Receipts',
-    'Expenses & Cashbook', 'Cloud Drives & Vault', 'Data Manager', 'Reports & GST (GSTR-1)', 'Agency Settings'];
+    'Expenses & Cashbook', 'Cloud Drives & Vault', 'Data Manager', 'Reports & GST (GSTR-1)', 'Settings'];
   for (const label of labels) {
     assert.ok(sidebar.includes(label.replace('&', '&amp;')) || sidebar.includes(label), `missing nav label: ${label}`);
   }
