@@ -7,6 +7,7 @@ import {
   Delivery,
   DriveFileRecord,
   Expense,
+  GstProfile,
   InventoryMovement,
   Invoice,
   PaymentReceipt,

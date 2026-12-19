@@ -2925,6 +2925,7 @@ export function useLPGStore() {
     const keptTallyMapping = tallyMapping;
     const keptSalesTeam = salesTeam;
     const keptBanks = savedBankAccounts;
+    const keptGstProfiles = gstProfiles.length ? gstProfiles : DEFAULT_GST_PROFILES.map(p => ({ ...p }));
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
     try {
       Object.keys(localStorage).forEach(k => {
@@ -2946,6 +2947,7 @@ export function useLPGStore() {
     setDriveFiles([]);
     setAuditLogs([]);
     setSavedBankAccounts(keptBanks);
+    setGstProfiles(keptGstProfiles);
     setPurchases([]);
     saveAndBroadcast(STORAGE_KEYS.PURCHASES, []);
     saveAndBroadcast(STORAGE_KEYS.AGENCY, keptAgency);
@@ -2963,6 +2965,7 @@ export function useLPGStore() {
     saveAndBroadcast(STORAGE_KEYS.DRIVE_FILES, []);
     saveAndBroadcast(STORAGE_KEYS.AUDIT_LOGS, []);
     saveAndBroadcast(STORAGE_KEYS.BANK_ACCOUNTS, keptBanks);
+    saveAndBroadcast(STORAGE_KEYS.GST_PROFILES, keptGstProfiles);
   };
 
   return {
