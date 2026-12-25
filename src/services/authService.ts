@@ -539,8 +539,11 @@ export const authService = {
       isActive: true,
       loggedInAt: current?.loggedInAt || new Date().toISOString()
     };
-    const rememberMe = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(ACTIVE_SESSION_USER_KEY));
-    if (!current || current.email.toLowerCase() !== email || current.accountType !== user.accountType || current.role !== user.role) {
+    const hasLocalSession = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(ACTIVE_SESSION_USER_KEY));
+    const hasTempSession = typeof sessionStorage !== 'undefined' && Boolean(sessionStorage.getItem(ACTIVE_SESSION_USER_KEY));
+    const rememberMe = hasLocalSession || !hasTempSession;
+    rememberLastLoginEmail(email);
+    if (!current || current.email.toLowerCase() !== email || current.accountType !== user.accountType || current.role !== user.role || (rememberMe && !hasLocalSession)) {
       this.setActiveUser(user, rememberMe);
     }
     return user;
