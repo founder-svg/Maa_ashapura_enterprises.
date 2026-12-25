@@ -597,11 +597,13 @@ export const authService = {
       if (!ru?.email) return;
       const emailKey = String(ru.email).trim().toLowerCase();
       cloudEmails.add(emailKey);
+      const prevLocal = map.get(emailKey);
       const mapped: AuthUser = {
         id: ru.id,
         email: ru.email,
-        // Hash legacy plaintext cloud passwords before persisting locally.
-        password: ru.password ? String(ru.password) : ru.password,
+        // Hash legacy plaintext cloud passwords before persisting locally;
+        // preserve a valid local hash if the cloud row has no password yet.
+        password: ru.password ? String(ru.password) : (prevLocal?.password || ru.password),
         firstName: ru.first_name || ru.firstName || '',
         lastName: ru.last_name || ru.lastName || '',
         name: ru.name || ru.email,
@@ -823,8 +825,11 @@ export const authService = {
     }
 
     if (matched) {
-      if (!matched.password || isRetiredSharedCredential(matched.password)) {
+      if (isRetiredSharedCredential(matched.password)) {
         throw new Error('This account\'s old shared default password has been retired. Use Forgot Password (Boss OTP sent to info@) to set a new password.');
+      }
+      if (!matched.password) {
+        throw new Error('No password is set for this account yet, or the entered password does not match your cloud account. Use "Forgot Password" (Boss OTP sent to info@) to set a new password.');
       }
       const passwordOk = await verifyPassword(matched.password, cleanPass);
       if (!passwordOk) {
@@ -1164,7 +1169,7 @@ export const authService = {
 
     // Complete server-side OTP verification + directory upsert via SECURITY DEFINER RPC (works even when anon)
     if (verifiedOtp && getSupabaseConfig().configured) {
-      await supabaseRestService.completeOtpRequestRpc({
+      const rpcRes = await supabaseRestService.completeOtpRequestRpc({
         email: cleanEmail,
         otp: verifiedOtp,
         kind: 'signup',
@@ -1175,7 +1180,10 @@ export const authService = {
         roleLabel,
         accountType,
         salesAgentId: savedUser.salesAgentId
-      }).catch(() => {});
+      }).catch(() => ({ ok: false }));
+      if (!rpcRes.ok) {
+        await this.saveUserToCloud(savedUser).catch(() => {});
+      }
     } else {
       await this.saveUserToCloud(savedUser).catch(() => {});
     }
@@ -1285,6 +1293,10 @@ export const authService = {
       ? users.map((u) => (u.email.toLowerCase() === cleanEmail ? updated : u))
       : [...users, updated];
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(next));
+
+    if (!cloudResetData) {
+      await this.saveUserToCloud(updated).catch(() => {});
+    }
 
     return updated;
   },
