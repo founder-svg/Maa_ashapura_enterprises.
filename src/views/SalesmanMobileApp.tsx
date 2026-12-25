@@ -375,11 +375,16 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
       const stopFn = await nativeGpsService.startContinuousTracking(
         handlePos,
-        (errMsg) => {
+        (errMsg, isFatalPermissionError) => {
           if (gpsSessionIdRef.current !== sessionId) return;
-          void stopGpsTracking(true).finally(() => {
-            setStatusBanner({ ok: false, text: errMsg });
-          });
+          if (isFatalPermissionError) {
+            void stopGpsTracking(true).finally(() => {
+              setStatusBanner({ ok: false, text: errMsg });
+            });
+          } else {
+            // Transient timeout / signal drop: keep Live GPS running and let watchdog/next fix recover
+            setStatusBanner({ ok: false, text: `${errMsg} (Keeping GPS active — waiting for next fix)` });
+          }
         }
       );
 

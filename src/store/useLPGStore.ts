@@ -2621,13 +2621,90 @@ export function useLPGStore() {
     try {
       let teamCount = 0;
       let visitCount = 0;
-      const teamRes = await apiClient.pullCollection<SalesAgentLocation[]>('sales_team');
+      const [teamRes, sqlTeamRows, latestPings] = await Promise.all([
+        apiClient.pullCollection<SalesAgentLocation[]>('sales_team'),
+        supabaseRestService.fetchSalesTeamTable().catch(() => []),
+        supabaseRestService.fetchLatestSalesPings(100).catch(() => [])
+      ]);
+
+      const remoteFromSql: SalesAgentLocation[] = (Array.isArray(sqlTeamRows) ? sqlTeamRows : [])
+        .filter((r: any) => r?.id)
+        .map((r: any) => ({
+          id: String(r.id),
+          name: String(r.name || 'Field Salesman'),
+          phone: String(r.phone || ''),
+          role: (r.role || 'Field Salesman') as SalesAgentLocation['role'],
+          vehicleNo: String(r.vehicle_no || ''),
+          status: (r.status || 'Live Tracking') as SalesAgentLocation['status'],
+          latitude: Number(r.latitude) || 23.1182,
+          longitude: Number(r.longitude) || 70.0391,
+          accuracyMeters: Number(r.accuracy_meters) || 15,
+          areaName: String(r.area_name || ''),
+          batteryPercent: r.battery_percent != null ? Number(r.battery_percent) : undefined,
+          ordersBookedToday: Number(r.orders_booked_today) || 0,
+          visitsToday: Number(r.visits_today) || 0,
+          apkLinked: true,
+          lastUpdatedAt: String(r.last_updated_at || r.updated_at || '')
+        }));
+
+      const latestPingByAgent = new Map<string, SalesAgentLocation>();
+      (Array.isArray(latestPings) ? latestPings : []).forEach((p: any) => {
+        const aid = String(p?.sales_agent_id || '').trim();
+        if (!aid || latestPingByAgent.has(aid)) return;
+        latestPingByAgent.set(aid, {
+          id: aid,
+          name: String(p.salesman_name || 'Field Salesman'),
+          phone: '',
+          role: 'Field Salesman',
+          vehicleNo: '',
+          status: 'Live Tracking',
+          latitude: Number(p.latitude) || 23.1182,
+          longitude: Number(p.longitude) || 70.0391,
+          accuracyMeters: p.accuracy_meters != null ? Number(p.accuracy_meters) : 15,
+          areaName: String(p.area_name || ''),
+          batteryPercent: p.battery_percent != null ? Number(p.battery_percent) : undefined,
+          ordersBookedToday: 0,
+          visitsToday: 0,
+          apkLinked: true,
+          lastUpdatedAt: String(p.pinged_at || '')
+        });
+      });
+
+      const tombstones = getDeletedTombstones('sales_team');
+      let merged = readSalesRoster();
       if (Array.isArray(teamRes.data) && teamRes.data.length > 0) {
-        const merged = mergeSalesRoster(readSalesRoster(), teamRes.data, getDeletedTombstones('sales_team'));
+        merged = mergeSalesRoster(merged, teamRes.data, tombstones);
+      }
+      if (remoteFromSql.length > 0) {
+        merged = mergeSalesRoster(merged, remoteFromSql, tombstones);
+      }
+      if (latestPingByAgent.size > 0) {
+        // Preserve roster metadata (phone/vehicleNo) while updating coords from freshest ping
+        const pingUpdates: SalesAgentLocation[] = Array.from(latestPingByAgent.values()).map((pingAgent) => {
+          const existing = merged.find(a => a.id === pingAgent.id);
+          return existing
+            ? {
+                ...existing,
+                name: pingAgent.name || existing.name,
+                latitude: pingAgent.latitude,
+                longitude: pingAgent.longitude,
+                accuracyMeters: pingAgent.accuracyMeters ?? existing.accuracyMeters,
+                areaName: pingAgent.areaName || existing.areaName,
+                batteryPercent: pingAgent.batteryPercent ?? existing.batteryPercent,
+                status: 'Live Tracking',
+                lastUpdatedAt: pingAgent.lastUpdatedAt
+              }
+            : pingAgent;
+        });
+        merged = mergeSalesRoster(merged, pingUpdates, tombstones);
+      }
+
+      if (merged.length > 0) {
         setSalesTeam(merged);
         saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, merged);
         teamCount = merged.length;
       }
+
       const visitsRes = await apiClient.pullCollection<SalesVisitOrder[]>('sales_visits');
       if (Array.isArray(visitsRes.data) && visitsRes.data.length > 0) {
         const localVisits = getStored<SalesVisitOrder[]>(STORAGE_KEYS.SALES_VISITS, []);

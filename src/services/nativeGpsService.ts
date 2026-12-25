@@ -106,19 +106,29 @@ export const nativeGpsService = {
     }
 
     return new Promise((resolve, reject) => {
+      const toResult = (pos: GeolocationPosition): GpsPositionUpdate => ({
+        latitude: Number(pos.coords.latitude.toFixed(6)),
+        longitude: Number(pos.coords.longitude.toFixed(6)),
+        accuracyMeters: Math.round(pos.coords.accuracy || 15),
+        speed: pos.coords.speed,
+        time: pos.timestamp || Date.now(),
+        source: 'web_browser'
+      });
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          resolve({
-            latitude: Number(pos.coords.latitude.toFixed(6)),
-            longitude: Number(pos.coords.longitude.toFixed(6)),
-            accuracyMeters: Math.round(pos.coords.accuracy || 15),
-            speed: pos.coords.speed,
-            time: pos.timestamp || Date.now(),
-            source: 'web_browser'
-          });
+        (pos) => resolve(toResult(pos)),
+        (err) => {
+          // If high-accuracy GPS times out or is unavailable indoors, fall back to network/cell location
+          if (err && (err.code === 2 || err.code === 3)) {
+            navigator.geolocation.getCurrentPosition(
+              (fallbackPos) => resolve(toResult(fallbackPos)),
+              (fallbackErr) => reject(new Error(describeGeolocationError(fallbackErr?.code, fallbackErr?.message))),
+              { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+            );
+          } else {
+            reject(new Error(describeGeolocationError(err?.code, err?.message)));
+          }
         },
-        (err) => reject(new Error(describeGeolocationError(err?.code, err?.message))),
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
       );
     });
   },
@@ -130,7 +140,7 @@ export const nativeGpsService = {
    */
   async startContinuousTracking(
     onUpdate: (pos: GpsPositionUpdate) => void,
-    onError?: (errMsg: string) => void
+    onError?: (errMsg: string, isFatalPermissionError?: boolean) => void
   ): Promise<() => Promise<void>> {
     if (Capacitor.isNativePlatform()) {
       const watcherId = await BackgroundGeolocation.addWatcher(
@@ -144,10 +154,10 @@ export const nativeGpsService = {
         (location?: Location, error?: { message?: string; code?: string }) => {
           if (error) {
             if (error.code === 'NOT_AUTHORIZED') {
-              onError?.('Background location permission required. Opening Android App Settings...');
+              onError?.('Background location permission required. Opening Android App Settings...', true);
               BackgroundGeolocation.openSettings().catch(() => {});
             } else {
-              onError?.(error.message || 'Background GPS error');
+              onError?.(error.message || 'Background GPS error', false);
             }
             return;
           }
@@ -185,9 +195,9 @@ export const nativeGpsService = {
         });
       },
       (err) => {
-        onError?.(describeGeolocationError(err.code, err.message));
+        onError?.(describeGeolocationError(err.code, err.message), err.code === 1);
       },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 }
     );
 
     return async () => {

@@ -54,7 +54,7 @@ export const App: React.FC = () => {
   const [showBackendModal, setShowBackendModal] = useState(false);
   const [accessNotice, setAccessNotice] = useState('');
   const [backendInfo, setBackendInfo] = useState(() => apiClient.getConnectionInfo());
-  
+
   // WhatsApp Share Modal State
   const [whatsappInvoice, setWhatsappInvoice] = useState<Invoice | null>(null);
   const [whatsappCustomer, setWhatsappCustomer] = useState<Customer | null>(null);
@@ -97,7 +97,7 @@ export const App: React.FC = () => {
     try {
       if (localStorage.getItem('mae_seen_app_update') === key) return;
       localStorage.setItem('mae_seen_app_update', key);
-    } catch {}
+    } catch { }
     showToast(`Update ${crmSettings.version}: ${crmSettings.whatsNew}`, 'info');
   }, [crmSettings?.version, crmSettings?.whatsNew]);
 
@@ -384,8 +384,8 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#FDF9F0] text-slate-900 flex">
       {/* Sidebar */}
-      <Sidebar 
-        currentTab={currentTab} 
+      <Sidebar
+        currentTab={currentTab}
         onTabChange={navigateTab}
         isMobileOpen={isMobileOpen}
         setIsMobileOpen={setIsMobileOpen}
@@ -395,7 +395,7 @@ export const App: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-        <Header 
+        <Header
           onOpenMobileSidebar={() => setIsMobileOpen(true)}
           onNavigateTab={navigateTab}
           onSelectInvoice={setSelectedInvoice}
@@ -417,9 +417,8 @@ export const App: React.FC = () => {
           onLogout={handleLogout}
         />
 
-        <main className={`flex-1 p-4 sm:p-6 lg:p-8 transition-all ${
-          isMobileDeviceView ? 'flex justify-center bg-slate-800/80 py-6' : ''
-        }`}>
+        <main className={`flex-1 p-4 sm:p-6 lg:p-8 transition-all ${isMobileDeviceView ? 'flex justify-center bg-slate-800/80 py-6' : ''
+          }`}>
           {accessNotice && (
             <div className="max-w-4xl mx-auto mb-4 bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-3">
               <span>{accessNotice}</span>

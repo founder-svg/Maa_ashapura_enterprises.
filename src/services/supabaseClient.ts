@@ -283,7 +283,7 @@ export const supabaseRestService = {
     const cfg = getSupabaseConfig();
     if (!cfg.configured) return { ok: false };
     try {
-      const res = await fetch(`${cfg.url}/rest/v1/sales_team`, {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_team?on_conflict=id`, {
         method: 'POST',
         headers: {
           apikey: cfg.anonKey,
@@ -394,6 +394,36 @@ export const supabaseRestService = {
       return { ok: res.ok };
     } catch {
       return { ok: false };
+    }
+  },
+
+  async fetchSalesTeamTable(): Promise<any[]> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return [];
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_team?select=*`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+      if (!res.ok) return [];
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async fetchLatestSalesPings(limit = 100): Promise<any[]> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return [];
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_pings?select=*&order=pinged_at.desc&limit=${limit}`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+      if (!res.ok) return [];
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
     }
   },
 
