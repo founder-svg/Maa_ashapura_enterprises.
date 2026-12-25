@@ -30,6 +30,8 @@ import { FeedbackHost } from './components/FeedbackHost';
 import { supabaseRestService } from './services/supabaseClient';
 import { showToast } from './utils/toast';
 import { StaffApprovalView } from './views/StaffApprovalView';
+import { UpdateModal } from './components/UpdateModal';
+import { UPDATE_DOWNLOAD_LINKS } from './data/crmSettings';
 import { useLPGStore } from './store/useLPGStore';
 import { apiClient } from './services/apiClient';
 import { authService } from './services/authService';
@@ -54,6 +56,7 @@ export const App: React.FC = () => {
   const [showBackendModal, setShowBackendModal] = useState(false);
   const [accessNotice, setAccessNotice] = useState('');
   const [backendInfo, setBackendInfo] = useState(() => apiClient.getConnectionInfo());
+  const [updateInfo, setUpdateInfo] = useState<{ version: string; note?: string } | null>(null);
 
   // WhatsApp Share Modal State
   const [whatsappInvoice, setWhatsappInvoice] = useState<Invoice | null>(null);
@@ -99,6 +102,27 @@ export const App: React.FC = () => {
       localStorage.setItem('mae_seen_app_update', key);
     } catch { }
     showToast(`Update ${crmSettings.version}: ${crmSettings.whatsNew}`, 'info');
+  }, [crmSettings?.version, crmSettings?.whatsNew]);
+
+  // Update popup: shown whenever a newer cloud version or bundle is detected.
+  // Clicking Update Now clears stale caches/service worker and loads the latest CRM.
+  useEffect(() => {
+    const version = crmSettings?.version || '';
+    if (!version) return;
+    const note = crmSettings?.whatsNew;
+    const show = (bundle?: string) => {
+      const key = `mae_update_dismissed_${bundle || 'version'}_${version}`;
+      try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch {}
+      setUpdateInfo({ version, note });
+    };
+    try {
+      const prev = localStorage.getItem('mae_seen_crm_version');
+      if (prev && prev !== version) show();
+      localStorage.setItem('mae_seen_crm_version', version);
+    } catch {}
+    const onBundle = (e: Event) => show((e as CustomEvent)?.detail?.bundle);
+    window.addEventListener('mae-bundle-update-ready', onBundle);
+    return () => window.removeEventListener('mae-bundle-update-ready', onBundle);
   }, [crmSettings?.version, crmSettings?.whatsNew]);
 
   useEffect(() => {
@@ -239,6 +263,21 @@ export const App: React.FC = () => {
     );
   }
 
+  const applyLatestUpdate = async () => {
+    try { await (window as any).__maeHardReset?.(); } catch {}
+    window.location.replace(`${window.location.pathname}?crm-update=${Date.now()}`);
+  };
+  const renderUpdateModal = () => updateInfo ? (
+    <UpdateModal
+      version={updateInfo.version}
+      note={updateInfo.note}
+      installerUrl={UPDATE_DOWNLOAD_LINKS.installer}
+      apkUrl={UPDATE_DOWNLOAD_LINKS.apk}
+      onUpdate={applyLatestUpdate}
+      onDismiss={() => setUpdateInfo(null)}
+    />
+  ) : null;
+
   // Protected App Auth Gate (requires verified staff/Boss sign in)
   if (!currentUser) {
     return (
@@ -258,6 +297,7 @@ export const App: React.FC = () => {
           lastSyncedAt={lastSyncedAt}
         />
         <FeedbackHost />
+        {renderUpdateModal()}
       </>
     );
   }
@@ -281,6 +321,7 @@ export const App: React.FC = () => {
           lastSyncedAt={lastSyncedAt}
         />
         <FeedbackHost />
+        {renderUpdateModal()}
       </>
     );
   }
@@ -477,6 +518,7 @@ export const App: React.FC = () => {
       />
 
       <FeedbackHost />
+      {renderUpdateModal()}
     </div>
   );
 };

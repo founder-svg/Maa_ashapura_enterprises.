@@ -6,8 +6,8 @@ import type { CrmSettings } from '../types';
  * Windows desktop app and the salesman APK.
  */
 export const DEFAULT_CRM_SETTINGS: CrmSettings = {
-  version: '1.0.2',
-  whatsNew: 'Manual buyer GSTIN (Yes/No), GST profiles from the registration certificate, and a synced Settings module for billing & print styles.',
+  version: '1.0.3',
+  whatsNew: 'One-tap CRM update popup with desktop/APK installer links, plus account-session and login persistence fixes.',
   billing: {
     invoiceTitle: 'GST TAX INVOICE',
     showLogo: true,
@@ -30,6 +30,12 @@ export const DEFAULT_CRM_SETTINGS: CrmSettings = {
     watermarkText: ''
   },
   updatedAt: '2026-12-19T00:00:00.000Z'
+};
+
+/** Public GitHub release assets for reinstalling the desktop/salesman builds. */
+export const UPDATE_DOWNLOAD_LINKS = {
+  installer: 'https://github.com/founder-svg/Maa_ashapura_enterprises./releases/latest/download/Maa-Ashapura-CRM-Setup.exe',
+  apk: 'https://github.com/founder-svg/Maa_ashapura_enterprises./releases/latest/download/Maa-Ashapura-Sales-Tracker.apk'
 };
 
 /** Read synced CRM settings outside React (print modal, PDF generator). */

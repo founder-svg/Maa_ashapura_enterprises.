@@ -20,11 +20,9 @@ const checkForAppUpdate = async () => {
     const latest = html.match(/index-[A-Za-z0-9_-]+\.js/)?.[0];
     const current = document.documentElement.innerHTML.match(/index-[A-Za-z0-9_-]+\.js/)?.[0];
     if (latest && current && latest !== current) {
-      const key = `mae_app_bundle_${latest}`;
-      if (!sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, '1');
-        window.location.reload();
-      }
+      // Show an explicit update popup (handled by App) instead of silently
+      // reloading the running tab mid-entry.
+      window.dispatchEvent(new CustomEvent('mae-bundle-update-ready', { detail: { bundle: latest } }));
     }
   } catch {
     /* Network check is best-effort only. */

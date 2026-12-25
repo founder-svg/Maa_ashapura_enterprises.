@@ -9,8 +9,8 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 const { DEFAULT_CRM_SETTINGS } = require('../src/data/crmSettings.ts');
 
 test('CRM settings defaults cover billing style, print style and update notes', () => {
-  assert.equal(DEFAULT_CRM_SETTINGS.version, '1.0.2');
-  assert.match(DEFAULT_CRM_SETTINGS.whatsNew, /GST/);
+  assert.equal(DEFAULT_CRM_SETTINGS.version, '1.0.3');
+  assert.match(DEFAULT_CRM_SETTINGS.whatsNew, /update/i);
   assert.equal(DEFAULT_CRM_SETTINGS.billing.invoiceTitle, 'GST TAX INVOICE');
   assert.equal(typeof DEFAULT_CRM_SETTINGS.billing.showLogo, 'boolean');
   assert.equal(typeof DEFAULT_CRM_SETTINGS.billing.bankDetailsByDefault, 'boolean');
