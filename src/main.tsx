@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { authService } from './services/authService';
 import './index.css';
 
 /**
@@ -72,10 +73,17 @@ try {
 
 try { sessionStorage.removeItem('mae_boot_auto_recovered'); } catch {}
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </React.StrictMode>
-);
+// Restore a valid Supabase Auth session before first paint so auto-updates or
+// cleared local session keys never log staff out automatically.
+void Promise.race([
+  authService.restoreSessionFromSupabase().catch(() => null),
+  new Promise(resolve => setTimeout(resolve, 1500))
+]).finally(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </React.StrictMode>
+  );
+});

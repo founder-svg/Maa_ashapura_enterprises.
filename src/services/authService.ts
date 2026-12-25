@@ -443,15 +443,12 @@ export const authService = {
               clearStoredSession();
               return null;
             }
-            // Terminate stale real sessions whose credential was retired.
-            {
-              const registered = findStoredRegisteredUser(parsed.email);
-              const wasRetired = getRetiredCredentialEmails().has(parsed.email.toLowerCase());
-              if (wasRetired && (!registered || !registered.password)) {
-                clearStoredSession();
-                return null;
-              }
-            }
+            // NOTE: do NOT terminate a session merely because the local
+            // directory currently has no password for this email. Accounts
+            // created/authenticated through Supabase Auth intentionally carry
+            // no legacy directory password — that used to log staff out on
+            // every reload. Revocation is enforced via getRevokedEmails() above
+            // and via crm_users/profiles.is_active in syncUsersFromCloud().
             // Never expose a stored password through the session object.
             const { password: _storedPassword, ...safeUser } = parsed;
             return safeUser;
@@ -493,6 +490,60 @@ export const authService = {
       await client.auth.signOut().catch(() => {});
     }
     this.setActiveUser(null);
+  },
+
+  /**
+   * Restore the signed-in user from the Supabase Auth session on app start.
+   * Previously, a cleared/expired local session key logged staff out even
+   * though Supabase still held a valid session; this reconciles both stores
+   * and refreshes the JWT so cloud sync/RLS keep working.
+   */
+  async restoreSessionFromSupabase(): Promise<AuthUser | null> {
+    const current = this.getActiveUser();
+    if (!getSupabaseConfig().configured) return current;
+    const client = supabaseRestService.getRealtimeClient();
+    if (!client) return current;
+    const { data } = await client.auth.getSession().catch(() => ({ data: { session: null } }));
+    const session = data?.session;
+    if (!session?.user?.email) return current;
+    const email = String(session.user.email).trim().toLowerCase();
+    if (getRevokedEmails().includes(email)) {
+      await client.auth.signOut().catch(() => {});
+      this.setActiveUser(null);
+      return null;
+    }
+    const profile = await supabaseRestService.fetchProfileByEmail(email).catch(() => null);
+    if (profile?.is_active === false) {
+      await client.auth.signOut().catch(() => {});
+      this.setActiveUser(null);
+      return null;
+    }
+    const meta = session.user.user_metadata || {};
+    const role = String(profile?.role || meta.role || 'Field Salesman (Android APK)');
+    const accountType = ((profile?.account_type as AccountType) || determineAccountType(email, role));
+    const user: AuthUser = {
+      id: String(profile?.id || session.user.id),
+      email,
+      firstName: String(profile?.first_name || meta.firstName || email.split('@')[0]),
+      lastName: String(profile?.last_name || meta.lastName || ''),
+      name: String(profile?.name || meta.fullName || email.split('@')[0]),
+      phone: String(profile?.phone || meta.phone || ''),
+      role,
+      accountType,
+      roleType: (profile?.role_type as AuthUser['roleType']) || deriveRoleType(accountType, profile?.role_label || role),
+      roleLabel: String(profile?.role_label || role),
+      allowedPlatform: (profile?.allowed_platform as AuthUser['allowedPlatform']) || deriveAllowedPlatform(accountType),
+      isVerified: profile?.is_verified ?? true,
+      salesAgentId: (profile?.sales_agent_id as string) || meta.salesAgentId || null,
+      approvedByEmail: OFFICIAL_BOSS_EMAIL,
+      isActive: true,
+      loggedInAt: current?.loggedInAt || new Date().toISOString()
+    };
+    const rememberMe = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(ACTIVE_SESSION_USER_KEY));
+    if (!current || current.email.toLowerCase() !== email || current.accountType !== user.accountType || current.role !== user.role) {
+      this.setActiveUser(user, rememberMe);
+    }
+    return user;
   },
 
   getRegisteredUsers(): AuthUser[] {
@@ -569,12 +620,54 @@ export const authService = {
       }
     });
 
+    // BUGFIX: crm_users is only the legacy directory. Staff created/confirmed
+    // through Supabase Auth live in auth.users + profiles, so pruning to
+    // crm_users emails deleted 5 real accounts from Settings and from local
+    // fallback login. Merge active profiles so every confirmed account stays.
+    const profiles = await supabaseRestService.fetchProfiles().catch(() => []);
+    for (const pr of profiles) {
+      const emailKey = String(pr?.email || '').trim().toLowerCase();
+      if (!emailKey || !emailKey.includes('@')) continue;
+      cloudEmails.add(emailKey);
+      if (pr.is_active === false) {
+        addRevokedEmail(emailKey);
+        map.delete(emailKey);
+        continue;
+      }
+      const existing = map.get(emailKey);
+      const role = String(pr.role || existing?.role || 'Field Salesman (Android APK)');
+      const accountType = (pr.account_type as AccountType) || existing?.accountType || determineAccountType(emailKey, role);
+      map.set(emailKey, {
+        id: existing?.id || String(pr.id),
+        email: existing?.email || emailKey,
+        // No legacy directory password (leave undefined/empty): Supabase Auth
+        // is the credential. Never copy the retired shared hash here.
+        password: existing?.password || '',
+        firstName: pr.first_name || existing?.firstName || '',
+        lastName: pr.last_name || existing?.lastName || '',
+        name: pr.name || existing?.name || emailKey,
+        phone: pr.phone || existing?.phone || '',
+        role,
+        accountType,
+        roleType: (pr.role_type as AuthUser['roleType']) || existing?.roleType || deriveRoleType(accountType, pr.role_label || role),
+        roleLabel: String(pr.role_label || role),
+        allowedPlatform: (pr.allowed_platform as AuthUser['allowedPlatform']) || existing?.allowedPlatform || deriveAllowedPlatform(accountType),
+        isVerified: pr.is_verified ?? existing?.isVerified ?? true,
+        salesAgentId: pr.sales_agent_id || existing?.salesAgentId || null,
+        approvedByEmail: existing?.approvedByEmail || OFFICIAL_BOSS_EMAIL,
+        isActive: true,
+        createdAt: existing?.createdAt || pr.created_at,
+        updatedAt: pr.updated_at || existing?.updatedAt
+      });
+      removeRevokedEmail(emailKey);
+    }
+
     const defaultEmails = new Set(DEFAULT_AUTHORIZED_USERS.map((d) => d.email.toLowerCase()));
     const revoked = new Set(getRevokedEmails());
     const merged = Array.from(map.values()).filter((u) => {
       const k = u.email.toLowerCase();
       if (revoked.has(k)) return false;
-      // Prune non-default accounts deleted from cloud crm_users so revocations propagate cleanly
+      // Prune only non-default accounts absent from BOTH crm_users and profiles.
       if (cloudEmails.size > 0 && !cloudEmails.has(k) && !defaultEmails.has(k)) return false;
       return true;
     });

@@ -1018,6 +1018,25 @@ export const supabaseRestService = {
     };
   },
 
+  /** All auth-linked profiles — used so active Auth accounts are never pruned locally. */
+  async fetchProfiles(): Promise<Record<string, any>[]> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return [];
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/profiles?select=*&limit=1000`, {
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`
+        }
+      });
+      if (!res.ok) return [];
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  },
+
   /** Fetch the auth-linked profile row for an email (role source of truth). */
   async fetchProfileByEmail(email: string): Promise<Record<string, any> | null> {
     const cfg = getSupabaseConfig();
