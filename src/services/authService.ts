@@ -521,12 +521,19 @@ export const authService = {
     const meta = session.user.user_metadata || {};
     const role = String(profile?.role || meta.role || 'Field Salesman (Android APK)');
     const accountType = ((profile?.account_type as AccountType) || determineAccountType(email, role));
+    const isOfficialBoss = email === OFFICIAL_BOSS_EMAIL || email === LEGACY_BOSS_EMAIL;
+    const rawFirst = String(profile?.first_name || meta.firstName || email.split('@')[0]);
+    const rawLast = String(profile?.last_name || meta.lastName || '');
+    const rawName = String(profile?.name || meta.fullName || email.split('@')[0]);
+    const cleanFirst = isOfficialBoss && /bharat/i.test(rawFirst) ? 'Love' : rawFirst;
+    const cleanLast = isOfficialBoss && /patel/i.test(rawLast) && /bharat/i.test(rawFirst) ? 'Thacker' : rawLast;
+    const cleanName = isOfficialBoss && /bharat/i.test(rawName) ? 'Love Thacker (Proprietor)' : rawName;
     const user: AuthUser = {
       id: String(profile?.id || session.user.id),
       email,
-      firstName: String(profile?.first_name || meta.firstName || email.split('@')[0]),
-      lastName: String(profile?.last_name || meta.lastName || ''),
-      name: String(profile?.name || meta.fullName || email.split('@')[0]),
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      name: cleanName,
       phone: String(profile?.phone || meta.phone || ''),
       role,
       accountType,
@@ -543,7 +550,15 @@ export const authService = {
     const hasTempSession = typeof sessionStorage !== 'undefined' && Boolean(sessionStorage.getItem(ACTIVE_SESSION_USER_KEY));
     const rememberMe = hasLocalSession || !hasTempSession;
     rememberLastLoginEmail(email);
-    if (!current || current.email.toLowerCase() !== email || current.accountType !== user.accountType || current.role !== user.role || (rememberMe && !hasLocalSession)) {
+    if (
+      !current ||
+      current.email.toLowerCase() !== email ||
+      current.accountType !== user.accountType ||
+      current.role !== user.role ||
+      current.name !== user.name ||
+      current.firstName !== user.firstName ||
+      (rememberMe && !hasLocalSession)
+    ) {
       this.setActiveUser(user, rememberMe);
     }
     return user;

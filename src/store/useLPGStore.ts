@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { authService } from '../services/authService';
 import {
   AgencyProfile,
   AuditLogEntry,
@@ -65,6 +66,28 @@ const STORAGE_KEYS = {
   CRM_SETTINGS: 'mae_crm_settings',
   PURCHASES: 'mae_lpg_purchases',
   LAST_SYNCED: 'mae_lpg_last_synced'
+};
+
+/** Cloud collection name -> local storage key (used by failed-push retry). */
+const COLLECTION_STORAGE_KEYS: Record<string, string> = {
+  agency: STORAGE_KEYS.AGENCY,
+  customers: STORAGE_KEYS.CUSTOMERS,
+  products: STORAGE_KEYS.PRODUCTS,
+  invoices: STORAGE_KEYS.INVOICES,
+  bookings: STORAGE_KEYS.BOOKINGS,
+  deliveries: STORAGE_KEYS.DELIVERIES,
+  movements: STORAGE_KEYS.MOVEMENTS,
+  receipts: STORAGE_KEYS.RECEIPTS,
+  expenses: STORAGE_KEYS.EXPENSES,
+  sales_team: STORAGE_KEYS.SALES_TEAM,
+  sales_visits: STORAGE_KEYS.SALES_VISITS,
+  tally_mapping: STORAGE_KEYS.TALLY_MAP,
+  drive_files: STORAGE_KEYS.DRIVE_FILES,
+  audit_logs: STORAGE_KEYS.AUDIT_LOGS,
+  saved_bank_accounts: STORAGE_KEYS.BANK_ACCOUNTS,
+  gst_profiles: STORAGE_KEYS.GST_PROFILES,
+  crm_settings: STORAGE_KEYS.CRM_SETTINGS,
+  purchases: STORAGE_KEYS.PURCHASES
 };
 
 /** Normalise a bank account number/IFSC for duplicate detection. */
@@ -152,6 +175,73 @@ function mergeSalesRoster(
     if (!prev || String(a.lastUpdatedAt || '') >= String(prev.lastUpdatedAt || '')) byId.set(a.id, a);
   });
   return Array.from(byId.values());
+}
+
+/** Map SQL `sales_visits` rows into `SalesVisitOrder` objects. */
+function mapSqlVisits(rows: any[]): SalesVisitOrder[] {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((r: any) => r?.id)
+    .map((r: any) => ({
+      id: String(r.id),
+      visitNumber: String(r.visit_number || r.id),
+      salesmanId: String(r.salesman_id || ''),
+      salesmanName: String(r.salesman_name || 'Field Salesman'),
+      salesmanPhone: String(r.salesman_phone || ''),
+      hotelName: String(r.hotel_name || ''),
+      address: String(r.address || ''),
+      mobileNumber: String(r.mobile_number || ''),
+      locationText: String(r.location_text || ''),
+      latitude: r.latitude != null ? Number(r.latitude) : undefined,
+      longitude: r.longitude != null ? Number(r.longitude) : undefined,
+      orderDetails: String(r.order_details || ''),
+      visitOutcome: (r.visit_outcome || 'Order Confirmed') as SalesVisitOrder['visitOutcome'],
+      visitTime: String(r.visit_time || r.created_at || '')
+    }));
+}
+
+/** Ensure every active registered salesman account appears in the CRM roster. */
+function mergeRegisteredSalesmen(roster: SalesAgentLocation[], tombstones?: Set<string>): SalesAgentLocation[] {
+  try {
+    const users = authService.getRegisteredUsers().filter(
+      (u) => u && u.isActive !== false && u.accountType === 'salesman'
+    );
+    if (users.length === 0) return roster;
+    const next = [...roster];
+    for (const u of users) {
+      const candidateId = u.salesAgentId || `sa-${u.id}`;
+      if (tombstones?.has(candidateId)) continue;
+      const uPhone = (u.phone || '').replace(/\D/g, '').slice(-8);
+      const uName = (u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email).trim();
+      const exists = next.some((a) => {
+        if (a.id === candidateId || (u.salesAgentId && a.id === u.salesAgentId)) return true;
+        const aPhone = (a.phone || '').replace(/\D/g, '').slice(-8);
+        if (uPhone.length >= 8 && aPhone === uPhone) return true;
+        return (a.name || '').trim().toLowerCase() === uName.toLowerCase();
+      });
+      if (!exists) {
+        next.push({
+          id: candidateId,
+          name: uName,
+          phone: u.phone || '',
+          role: 'Field Salesman',
+          vehicleNo: 'GJ-12-SALES',
+          status: 'Offline',
+          latitude: 23.1182,
+          longitude: 70.0391,
+          accuracyMeters: 25,
+          areaName: 'Registered Salesman (Awaiting GPS Ping)',
+          lastUpdatedAt: '',
+          ordersBookedToday: 0,
+          visitsToday: 0,
+          apkLinked: true,
+          deviceLabel: 'Android Sales APK'
+        });
+      }
+    }
+    return next;
+  } catch {
+    return roster;
+  }
 }
 
 type StockBucketKey = 'stockFilled' | 'stockEmpty' | 'stockInTransit' | 'stockDamaged';
@@ -292,6 +382,7 @@ const globalSyncCoordinator: {
   autoBackupTimerId: number | null;
   pullFn: (opts?: { silent?: boolean }) => Promise<unknown>;
   pullGpsFn: () => Promise<unknown>;
+  retryPushFn: () => Promise<void>;
 } = {
   hooksCount: 0,
   startupPulled: false,
@@ -299,8 +390,23 @@ const globalSyncCoordinator: {
   autoBackupHooksCount: 0,
   autoBackupTimerId: null,
   pullFn: async () => undefined,
-  pullGpsFn: async () => undefined
+  pullGpsFn: async () => undefined,
+  retryPushFn: async () => {}
 };
+
+/** Re-upload only collections whose previous cloud push failed (e.g. offline salesman entry). */
+async function retryPendingCloudPushes(): Promise<void> {
+  const failed = apiClient.getFailedPushes();
+  for (const col of failed) {
+    const key = COLLECTION_STORAGE_KEYS[col];
+    if (!key) continue;
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) continue;
+      await apiClient.syncCollection(col, JSON.parse(raw), `Retry pending cloud sync: ${col}`);
+    } catch {}
+  }
+}
 
 function readSalesRoster(): SalesAgentLocation[] {
   try {
@@ -2565,12 +2671,26 @@ export function useLPGStore() {
         // device's roster overwrite another's (seen live: cloud payload had 1
         // agent while the sales_team table had 2). Union by id, newest wins.
         if (col === 'sales_team' && Array.isArray(res.data)) {
-          const merged = mergeSalesRoster(
-            readSalesRoster(),
-            res.data as SalesAgentLocation[],
-            await fetchMergedTombstones('sales_team')
+          const teamTombstones = await fetchMergedTombstones('sales_team');
+          const merged = mergeRegisteredSalesmen(
+            mergeSalesRoster(readSalesRoster(), res.data as SalesAgentLocation[], teamTombstones),
+            teamTombstones
           );
           (setter as (v: SalesAgentLocation[]) => void)(merged);
+          saveAndBroadcast(lsKey, merged);
+          updatedCount++;
+          lastSource = res.source;
+          continue;
+        }
+        if (col === 'sales_visits' && Array.isArray(res.data)) {
+          const visitTombstones = await fetchMergedTombstones('sales_visits');
+          const sqlVisits = mapSqlVisits(await supabaseRestService.fetchSalesVisitsTable(200).catch(() => []));
+          const merged = mergeArrayById(
+            mergeArrayById(localNow as SalesVisitOrder[], res.data as SalesVisitOrder[], visitTombstones),
+            sqlVisits,
+            visitTombstones
+          );
+          setter(merged);
           saveAndBroadcast(lsKey, merged);
           updatedCount++;
           lastSource = res.source;
@@ -2621,10 +2741,11 @@ export function useLPGStore() {
     try {
       let teamCount = 0;
       let visitCount = 0;
-      const [teamRes, sqlTeamRows, latestPings] = await Promise.all([
+      const [teamRes, sqlTeamRows, latestPings, sqlVisitRows] = await Promise.all([
         apiClient.pullCollection<SalesAgentLocation[]>('sales_team'),
         supabaseRestService.fetchSalesTeamTable().catch(() => []),
-        supabaseRestService.fetchLatestSalesPings(100).catch(() => [])
+        supabaseRestService.fetchLatestSalesPings(100).catch(() => []),
+        supabaseRestService.fetchSalesVisitsTable(200).catch(() => [])
       ]);
 
       const remoteFromSql: SalesAgentLocation[] = (Array.isArray(sqlTeamRows) ? sqlTeamRows : [])
@@ -2699,6 +2820,8 @@ export function useLPGStore() {
         merged = mergeSalesRoster(merged, pingUpdates, tombstones);
       }
 
+      merged = mergeRegisteredSalesmen(merged, tombstones);
+
       if (merged.length > 0) {
         setSalesTeam(merged);
         saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, merged);
@@ -2706,9 +2829,15 @@ export function useLPGStore() {
       }
 
       const visitsRes = await apiClient.pullCollection<SalesVisitOrder[]>('sales_visits');
-      if (Array.isArray(visitsRes.data) && visitsRes.data.length > 0) {
+      const sqlVisits = mapSqlVisits(sqlVisitRows);
+      const visitTombstones = getDeletedTombstones('sales_visits');
+      const remoteVisits = [
+        ...(Array.isArray(visitsRes.data) ? visitsRes.data : []),
+        ...sqlVisits
+      ];
+      if (remoteVisits.length > 0) {
         const localVisits = getStored<SalesVisitOrder[]>(STORAGE_KEYS.SALES_VISITS, []);
-        const mergedVisits = mergeArrayById(localVisits, visitsRes.data, getDeletedTombstones('sales_visits'));
+        const mergedVisits = mergeArrayById(localVisits, remoteVisits, visitTombstones);
         setSalesVisits(mergedVisits);
         saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, mergedVisits);
         visitCount = mergedVisits.length;
@@ -2724,6 +2853,7 @@ export function useLPGStore() {
   pullGpsRef.current = pullSalesGpsFromCloud;
   globalSyncCoordinator.pullFn = (opts) => syncPullRef.current(opts);
   globalSyncCoordinator.pullGpsFn = () => pullGpsRef.current();
+  globalSyncCoordinator.retryPushFn = retryPendingCloudPushes;
 
   // Singleton cross-device Realtime + background sync hub: shared across all
   // mounted views so switching roles/tabs never destroys the Supabase channel
@@ -2733,28 +2863,38 @@ export function useLPGStore() {
 
     if (!globalSyncCoordinator.teardown) {
       const hasRemoteBackend = () => getSupabaseConfig().configured || githubDbService.isWriteEnabled();
+      const syncTick = async () => {
+        await globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+        await globalSyncCoordinator.retryPushFn().catch(() => {});
+      };
       const pollTick = () => {
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
         if (!getSupabaseConfig().configured) return; // 10s cadence only for Supabase
-        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+        void syncTick();
       };
       const resumeTick = () => {
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
         if (!hasRemoteBackend()) return;
-        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+        void syncTick();
       };
       const onVisibility = () => { if (document.visibilityState === 'visible') resumeTick(); };
       const onBackendChanged = () => { resumeTick(); };
+      const onAuthChanged = () => {
+        if (authService.getActiveUser() && hasRemoteBackend()) {
+          void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+        }
+      };
       const intervalId = window.setInterval(pollTick, 10000);
       window.addEventListener('focus', resumeTick);
       window.addEventListener('online', resumeTick);
+      window.addEventListener('mae-auth-changed', onAuthChanged);
       window.addEventListener('mae-backend-config-updated', onBackendChanged);
       document.addEventListener('visibilitychange', onVisibility);
 
       // Immediate startup hydration from cloud (once per browser session launch)
       if (!globalSyncCoordinator.startupPulled && hasRemoteBackend()) {
         globalSyncCoordinator.startupPulled = true;
-        void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+        void syncTick();
       }
 
       const unsubscribeRealtime = supabaseRestService.subscribeToSalesGps((payload: any) => {
@@ -2771,6 +2911,7 @@ export function useLPGStore() {
         unsubscribeRealtime();
         window.removeEventListener('focus', resumeTick);
         window.removeEventListener('online', resumeTick);
+        window.removeEventListener('mae-auth-changed', onAuthChanged);
         window.removeEventListener('mae-backend-config-updated', onBackendChanged);
         document.removeEventListener('visibilitychange', onVisibility);
       };
@@ -2788,25 +2929,36 @@ export function useLPGStore() {
   // Full Cloud Push (commits all JSON collections to GitHub / Express / Supabase)
   const syncPushAllToCloud = async (): Promise<{ ok: boolean; synced: number; errors: string[] }> => {
     setSyncStatus('syncing');
+    // CRITICAL: hydrate from cloud before pushing whole collections. Otherwise
+    // a stale desktop cache (e.g. from before a salesman's visit) would
+    // overwrite the newer bookings/customers/visits uploaded by the APK.
+    await syncPullFromCloud({ silent: true }).catch(() => null);
+    const fresh = (col: string, fallback: unknown): unknown => {
+      try {
+        const raw = localStorage.getItem(COLLECTION_STORAGE_KEYS[col] || '');
+        if (raw) return JSON.parse(raw);
+      } catch {}
+      return fallback;
+    };
     const collections: Array<[string, unknown]> = [
-      ['agency', agency],
-      ['customers', customers],
-      ['products', products],
-      ['invoices', invoices],
-      ['bookings', bookings],
-      ['deliveries', deliveries],
-      ['movements', movements],
-      ['receipts', receipts],
-      ['expenses', expenses],
-      ['sales_team', salesTeam],
-      ['sales_visits', salesVisits],
-      ['tally_mapping', tallyMapping],
-      ['drive_files', driveFiles],
-      ['audit_logs', auditLogs],
-      ['saved_bank_accounts', savedBankAccounts],
-      ['gst_profiles', gstProfiles],
-      ['crm_settings', crmSettings],
-      ['purchases', purchases]
+      ['agency', fresh('agency', agency)],
+      ['customers', fresh('customers', customers)],
+      ['products', fresh('products', products)],
+      ['invoices', fresh('invoices', invoices)],
+      ['bookings', fresh('bookings', bookings)],
+      ['deliveries', fresh('deliveries', deliveries)],
+      ['movements', fresh('movements', movements)],
+      ['receipts', fresh('receipts', receipts)],
+      ['expenses', fresh('expenses', expenses)],
+      ['sales_team', fresh('sales_team', salesTeam)],
+      ['sales_visits', fresh('sales_visits', salesVisits)],
+      ['tally_mapping', fresh('tally_mapping', tallyMapping)],
+      ['drive_files', fresh('drive_files', driveFiles)],
+      ['audit_logs', fresh('audit_logs', auditLogs)],
+      ['saved_bank_accounts', fresh('saved_bank_accounts', savedBankAccounts)],
+      ['gst_profiles', fresh('gst_profiles', gstProfiles)],
+      ['crm_settings', fresh('crm_settings', crmSettings)],
+      ['purchases', fresh('purchases', purchases)]
     ];
 
     let synced = 0;

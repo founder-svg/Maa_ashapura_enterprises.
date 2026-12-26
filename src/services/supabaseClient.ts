@@ -412,6 +412,21 @@ export const supabaseRestService = {
     }
   },
 
+  async fetchSalesVisitsTable(limit = 200): Promise<any[]> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return [];
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_visits?select=*&order=created_at.desc&limit=${limit}`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+      if (!res.ok) return [];
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  },
+
   async fetchLatestSalesPings(limit = 100): Promise<any[]> {
     const cfg = getSupabaseConfig();
     if (!cfg.configured) return [];

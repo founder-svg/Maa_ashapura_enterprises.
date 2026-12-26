@@ -162,11 +162,18 @@ export const apiClient = {
 
     inFlight.add(collection);
     try {
-      const firstResult = await executeOnce(collection, payload, commitMessage);
+      const track = (r: SyncRes): SyncRes => {
+        // Remember failed pushes so the store can retry them every poll
+        // (salesman entries made during a network drop must never be lost).
+        if (!r.ok && r.target !== 'local_cache') apiClient.markPushFailed(collection);
+        else if (r.ok) apiClient.clearPushFailed(collection);
+        return r;
+      };
+      const firstResult = track(await executeOnce(collection, payload, commitMessage));
       while (pending.has(collection)) {
         const nextJob = pending.get(collection)!;
         pending.delete(collection);
-        const nextResult = await executeOnce(collection, nextJob.payload, nextJob.commitMessage);
+        const nextResult = track(await executeOnce(collection, nextJob.payload, nextJob.commitMessage));
         nextJob.resolvers.forEach((r: (v: { ok: boolean; target: string; error?: string }) => void) => r(nextResult));
       }
       return firstResult;
@@ -174,6 +181,12 @@ export const apiClient = {
       inFlight.delete(collection);
     }
   },
+
+  /** Collections whose last cloud push failed — retried automatically by the sync hub. */
+  _failedPushes: new Set<string>() as Set<string>,
+  markPushFailed(collection: string): void { apiClient._failedPushes.add(collection); },
+  clearPushFailed(collection: string): void { apiClient._failedPushes.delete(collection); },
+  getFailedPushes(): string[] { return Array.from(apiClient._failedPushes); },
 
   /**
    * Pull collection from remote backend (GitHub Raw/API, Express, or Supabase)
