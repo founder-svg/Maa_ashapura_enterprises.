@@ -6,8 +6,8 @@ import type { CrmSettings } from '../types';
  * Windows desktop app and the salesman APK.
  */
 export const DEFAULT_CRM_SETTINGS: CrmSettings = {
-  version: '1.0.6',
-  whatsNew: 'Live tracking fix: salesmen without a GPS ping are no longer plotted at a shared fake location; each agent uses their own live GPS.',
+  version: '1.0.7',
+  whatsNew: 'Android APK login fix: no more repeated auto-logout loops; only a cloud-confirmed revocation ends a session.',
   billing: {
     invoiceTitle: 'GST TAX INVOICE',
     showLogo: true,

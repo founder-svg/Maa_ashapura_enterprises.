@@ -143,7 +143,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       if (isSalesmanApk && user.accountType !== 'salesman') {
         await authService.signOut();
         setErrorMsg(
-          'This Android APK is exclusively for Field Salesmen. Sign in with your Salesman account (e.g. ramesh@maaashapura.com).'
+          'This Android APK is exclusively for Field Salesmen. Sign in with a Salesman account (ramesh@maaashapura.com, mukesh@maaashapura.com or your salesman ID) — the Boss/Office login works on the web and Windows CRM.'
         );
         return;
       }

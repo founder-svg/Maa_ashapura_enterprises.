@@ -101,6 +101,12 @@ function rememberLastLoginEmail(email: string): void {
 }
 const ACTIVE_SESSION_USER_KEY = 'mae_active_user_v1';
 const REVOKED_USERS_KEY = 'mae_revoked_users_v1';
+/**
+ * Revocations confirmed by Supabase (crm_users/profiles.is_active === false).
+ * A stale device-local revoked flag must NEVER force a logout loop — only a
+ * cloud-confirmed revocation or an explicit local account deletion does.
+ */
+const confirmedRevocations = new Set<string>();
 
 
 
@@ -427,7 +433,7 @@ export const authService = {
         const raw = storage.getItem(ACTIVE_SESSION_USER_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as AuthUser;
-          if (parsed?.email && !getRevokedEmails().includes(parsed.email.toLowerCase())) {
+          if (parsed?.email && !confirmedRevocations.has(parsed.email.toLowerCase())) {
             // Retired shared-default sessions are terminated immediately.
             const clearStoredSession = () => {
               try { localStorage.removeItem(ACTIVE_SESSION_USER_KEY); sessionStorage.removeItem(ACTIVE_SESSION_USER_KEY); } catch {}
@@ -447,8 +453,8 @@ export const authService = {
             // directory currently has no password for this email. Accounts
             // created/authenticated through Supabase Auth intentionally carry
             // no legacy directory password — that used to log staff out on
-            // every reload. Revocation is enforced via getRevokedEmails() above
-            // and via crm_users/profiles.is_active in syncUsersFromCloud().
+            // every reload. Revocation is enforced only via cloud-confirmed
+            // crm_users/profiles.is_active === false in syncUsersFromCloud().
             // Never expose a stored password through the session object.
             const { password: _storedPassword, ...safeUser } = parsed;
             const emailLower = String(safeUser.email || '').trim().toLowerCase();
@@ -517,7 +523,7 @@ export const authService = {
     const session = data?.session;
     if (!session?.user?.email) return current;
     const email = String(session.user.email).trim().toLowerCase();
-    if (getRevokedEmails().includes(email)) {
+    if (confirmedRevocations.has(email)) {
       await client.auth.signOut().catch(() => {});
       this.setActiveUser(null);
       return null;
@@ -644,7 +650,9 @@ export const authService = {
       sanitizeStoredPassword(mapped);
       if (mapped.isActive === false) {
         addRevokedEmail(mapped.email);
+        confirmedRevocations.add(emailKey);
       } else {
+        confirmedRevocations.delete(emailKey);
         removeRevokedEmail(mapped.email);
         map.set(emailKey, mapped);
       }
@@ -661,9 +669,11 @@ export const authService = {
       cloudEmails.add(emailKey);
       if (pr.is_active === false) {
         addRevokedEmail(emailKey);
+        confirmedRevocations.add(emailKey);
         map.delete(emailKey);
         continue;
       }
+      confirmedRevocations.delete(emailKey);
       const existing = map.get(emailKey);
       const role = String(pr.role || existing?.role || 'Field Salesman (Android APK)');
       const accountType = (pr.account_type as AccountType) || existing?.accountType || determineAccountType(emailKey, role);
@@ -693,10 +703,9 @@ export const authService = {
     }
 
     const defaultEmails = new Set(DEFAULT_AUTHORIZED_USERS.map((d) => d.email.toLowerCase()));
-    const revoked = new Set(getRevokedEmails());
     const merged = Array.from(map.values()).filter((u) => {
       const k = u.email.toLowerCase();
-      if (revoked.has(k)) return false;
+      if (confirmedRevocations.has(k)) return false;
       // Prune only non-default accounts absent from BOTH crm_users and profiles.
       if (cloudEmails.size > 0 && !cloudEmails.has(k) && !defaultEmails.has(k)) return false;
       return true;
@@ -708,9 +717,9 @@ export const authService = {
       }
     } catch {}
 
-    // If currently signed in user was revoked on another device, force logout
+    // Force logout ONLY when the cloud explicitly marked this account inactive.
     const active = this.getActiveUser();
-    if (active && revoked.has(active.email.toLowerCase())) {
+    if (active && confirmedRevocations.has(active.email.toLowerCase())) {
       this.setActiveUser(null);
     }
 

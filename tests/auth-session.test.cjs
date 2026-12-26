@@ -9,7 +9,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 test('active session is not killed just because the local directory has no legacy password', () => {
   const src = read('src/services/authService.ts');
   assert.doesNotMatch(src, /wasRetired && \(!registered \|\| !registered\.password\)/);
-  assert.match(src, /Revocation is enforced via getRevokedEmails/);
+  assert.match(src, /Revocation is enforced only via cloud-confirmed/);
 });
 
 test('cloud user sync merges active Supabase profiles instead of pruning to crm_users', () => {
