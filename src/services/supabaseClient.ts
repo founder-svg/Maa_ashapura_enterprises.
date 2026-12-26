@@ -490,6 +490,38 @@ export const supabaseRestService = {
     }
   },
 
+  /** Permanently delete a salesman from `public.sales_team` + `public.sales_pings`. */
+  async deleteSalesAgentRow(agentId: string): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !agentId) return { ok: false };
+    try {
+      const token = await accessTokenFor(cfg);
+      const headers = { apikey: cfg.anonKey, Authorization: `Bearer ${token}` };
+      const [rTeam, rPings] = await Promise.all([
+        fetch(`${cfg.url}/rest/v1/sales_team?id=eq.${encodeURIComponent(agentId)}`, { method: 'DELETE', headers }),
+        fetch(`${cfg.url}/rest/v1/sales_pings?sales_agent_id=eq.${encodeURIComponent(agentId)}`, { method: 'DELETE', headers })
+      ]);
+      return { ok: rTeam.ok || rPings.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  /** Permanently delete a field visit from `public.sales_visits`. */
+  async deleteSalesVisitRow(visitId: string): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured || !visitId) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/sales_visits?id=eq.${encodeURIComponent(visitId)}`, {
+        method: 'DELETE',
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${await accessTokenFor(cfg)}` }
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
   async fetchLatestSalesPings(limit = 100): Promise<any[]> {
     const cfg = getSupabaseConfig();
     if (!cfg.configured) return [];

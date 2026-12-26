@@ -725,8 +725,10 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
     setMobileNumber('');
     setLocationText('');
     setStatusBanner({
-      ok: true,
-      text: `Uploaded ${visitNo} (${newVisit.hotelName})! Boss can now see the order & live GPS pin.`
+      ok: visitUploaded && bookingUploaded,
+      text: visitUploaded && bookingUploaded
+        ? `Uploaded ${visitNo} (${newVisit.hotelName})! Boss can now see the order & live GPS pin.`
+        : `Saved ${visitNo} on this phone. Cloud upload will auto-retry when online — keep the app open until it succeeds.`
     });
   };
 

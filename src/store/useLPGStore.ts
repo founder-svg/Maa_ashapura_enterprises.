@@ -209,7 +209,13 @@ function mergeRegisteredSalesmen(roster: SalesAgentLocation[], tombstones?: Set<
     const next = [...roster];
     for (const u of users) {
       const candidateId = u.salesAgentId || `sa-${u.id}`;
-      if (tombstones?.has(candidateId)) continue;
+      const userTombKey = `user:${u.email.toLowerCase()}`;
+      if (
+        tombstones?.has(candidateId) ||
+        tombstones?.has(`sa-${u.id}`) ||
+        (u.salesAgentId && tombstones?.has(u.salesAgentId)) ||
+        tombstones?.has(userTombKey)
+      ) continue;
       const uPhone = (u.phone || '').replace(/\D/g, '').slice(-8);
       const uName = (u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email).trim();
       const exists = next.some((a) => {
@@ -290,6 +296,9 @@ function movementStockEffect(m: InventoryMovement): Partial<Record<StockBucketKe
  * (preserving gapless numbering after deletion across all tabs/devices).
  */
 const DELETED_TOMBSTONES_KEY = 'mae_deleted_tombstones';
+const LOCAL_TOMBSTONE_TTL_MS = 90 * 24 * 3600 * 1000;
+const serverTombstoneCache = new Map<string, { at: number; ids: string[] }>();
+
 function recordDeletedTombstone(collection: string, id?: string): void {
   if (!id || typeof window === 'undefined') return;
   try {
@@ -298,19 +307,22 @@ function recordDeletedTombstone(collection: string, id?: string): void {
     const now = Date.now();
     const bucket = map[collection] || {};
     Object.keys(bucket).forEach(k => { if (bucket[k] <= now) delete bucket[k]; });
-    bucket[id] = now + 120_000;
+    bucket[id] = now + LOCAL_TOMBSTONE_TTL_MS;
     map[collection] = bucket;
     localStorage.setItem(DELETED_TOMBSTONES_KEY, JSON.stringify(map));
   } catch {}
+  // Keep in-memory server tombstone cache immediately up to date so any
+  // syncPull running within the 60s cache window still blocks resurrection.
+  const cached = serverTombstoneCache.get(collection);
+  if (cached && !cached.ids.includes(id)) {
+    cached.ids.push(id);
+  }
   // Phase 2: mirror to the server-side deleted_records table so the delete
-  // survives on every device indefinitely (not just the local 120s TTL).
-  // Fire-and-forget: local tombstone + collection push already cover the
-  // immediate window if the server write fails.
+  // survives on every device permanently.
   try { supabaseRestService.recordDeletedRecord(collection, id).catch(() => {}); } catch {}
 }
 
 /** Server tombstones cached 60s per collection (pull runs every 10s). */
-const serverTombstoneCache = new Map<string, { at: number; ids: string[] }>();
 async function fetchMergedTombstones(collection: string): Promise<Set<string>> {
   const merged = getDeletedTombstones(collection);
   try {
@@ -682,6 +694,7 @@ export function useLPGStore() {
     const current = readSavedBankAccounts();
     const target = current.find(b => b.id === id);
     if (!target) return;
+    recordDeletedTombstone('saved_bank_accounts', id);
     let next = current.filter(b => b.id !== id);
     if (target.isDefault && next.length > 0) {
       next = next.map((b, i) => ({ ...b, isDefault: i === 0 }));
@@ -755,6 +768,7 @@ export function useLPGStore() {
     const current = readGstProfiles();
     const target = current.find(p => p.id === id);
     if (!target) return;
+    recordDeletedTombstone('gst_profiles', id);
     let next = current.filter(p => p.id !== id);
     if (target.isDefault && next.length) next = next.map((p, i) => ({ ...p, isDefault: i === 0 }));
     persistGstProfiles(next, `Delete GST profile ${target.label || target.gstin}`);
@@ -2430,12 +2444,33 @@ export function useLPGStore() {
   const deleteSalesAgent = (agentId: string) => {
     const target = salesTeam.find(a => a.id === agentId);
     recordDeletedTombstone('sales_team', agentId);
+    // Also tombstone matching registered-user aliases so mergeRegisteredSalesmen
+    // never resurrects a deleted salesman (e.g. Ramesh/Mukesh/testing).
+    try {
+      const targetPhone = (target?.phone || '').replace(/\D/g, '').slice(-8);
+      const targetName = (target?.name || '').trim().toLowerCase();
+      authService.getRegisteredUsers().forEach((u) => {
+        const uPhone = (u.phone || '').replace(/\D/g, '').slice(-8);
+        const uName = (u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email).trim().toLowerCase();
+        const matches =
+          u.salesAgentId === agentId ||
+          `sa-${u.id}` === agentId ||
+          (targetPhone.length >= 8 && uPhone === targetPhone) ||
+          (targetName && uName === targetName);
+        if (matches) {
+          recordDeletedTombstone('sales_team', `sa-${u.id}`);
+          if (u.salesAgentId) recordDeletedTombstone('sales_team', u.salesAgentId);
+          recordDeletedTombstone('sales_team', `user:${u.email.toLowerCase()}`);
+        }
+      });
+    } catch {}
     setSalesTeam(prev => {
       const next = prev.filter(a => a.id !== agentId);
       saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, next);
       apiClient.syncCollection('sales_team', next, `Remove salesman ${target?.name || agentId}`).catch(() => {});
       return next;
     });
+    supabaseRestService.deleteSalesAgentRow(agentId).catch(() => {});
     recordAudit('Sales Tracking', 'SALESMAN_DELETED', target?.name || agentId, 'Removed salesman from GPS tracker');
   };
 
@@ -2494,6 +2529,7 @@ export function useLPGStore() {
       apiClient.syncCollection('sales_visits', next, `Delete field visit ${target?.visitNumber || visitId}`).catch(() => {});
       return next;
     });
+    supabaseRestService.deleteSalesVisitRow(visitId).catch(() => {});
     recordAudit('Sales Tracking', 'FIELD_VISIT_DELETED', target?.visitNumber || visitId, 'Deleted field visit log');
   };
 
@@ -2670,7 +2706,20 @@ export function useLPGStore() {
             })()
           : [];
         if (!isObjectCollection && Array.isArray(res.data) && res.data.length === 0 && localNow.length > 0) {
-          console.warn(`[sync] Skipping empty remote "${col}" — local data (${localNow.length} records) preserved.`);
+          const emptyTombstones = await fetchMergedTombstones(col);
+          const unTombstonedLocal = localNow.filter((r: any) => !r?.id || !emptyTombstones.has(String(r.id)));
+          if (unTombstonedLocal.length === 0) {
+            setter([]);
+            saveAndBroadcast(lsKey, []);
+            updatedCount++;
+            lastSource = res.source;
+          } else {
+            if (unTombstonedLocal.length !== localNow.length) {
+              setter(unTombstonedLocal);
+              saveAndBroadcast(lsKey, unTombstonedLocal);
+            }
+            console.warn(`[sync] Skipping empty remote "${col}" — local data (${unTombstonedLocal.length} records) preserved.`);
+          }
           continue;
         }
         // sales_team merge (GPS roster): full-array last-writer-wins made one
@@ -2797,8 +2846,9 @@ export function useLPGStore() {
         });
       });
 
-      const tombstones = getDeletedTombstones('sales_team');
-      let merged = readSalesRoster();
+      const tombstones = await fetchMergedTombstones('sales_team');
+      const beforeRoster = readSalesRoster();
+      let merged = mergeSalesRoster(beforeRoster, [], tombstones);
       if (Array.isArray(teamRes.data) && teamRes.data.length > 0) {
         merged = mergeSalesRoster(merged, teamRes.data, tombstones);
       }
@@ -2828,7 +2878,7 @@ export function useLPGStore() {
 
       merged = mergeRegisteredSalesmen(merged, tombstones);
 
-      if (merged.length > 0) {
+      if (merged.length > 0 || merged.length !== beforeRoster.length) {
         setSalesTeam(merged);
         saveAndBroadcast(STORAGE_KEYS.SALES_TEAM, merged);
         teamCount = merged.length;
@@ -2836,13 +2886,13 @@ export function useLPGStore() {
 
       const visitsRes = await apiClient.pullCollection<SalesVisitOrder[]>('sales_visits');
       const sqlVisits = mapSqlVisits(sqlVisitRows);
-      const visitTombstones = getDeletedTombstones('sales_visits');
+      const visitTombstones = await fetchMergedTombstones('sales_visits');
       const remoteVisits = [
         ...(Array.isArray(visitsRes.data) ? visitsRes.data : []),
         ...sqlVisits
       ];
-      if (remoteVisits.length > 0) {
-        const localVisits = getStored<SalesVisitOrder[]>(STORAGE_KEYS.SALES_VISITS, []);
+      const localVisits = getStored<SalesVisitOrder[]>(STORAGE_KEYS.SALES_VISITS, []);
+      if (remoteVisits.length > 0 || visitTombstones.size > 0) {
         const mergedVisits = mergeArrayById(localVisits, remoteVisits, visitTombstones);
         setSalesVisits(mergedVisits);
         saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, mergedVisits);
