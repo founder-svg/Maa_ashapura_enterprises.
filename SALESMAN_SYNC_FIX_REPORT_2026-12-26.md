@@ -20,5 +20,10 @@
 - Rebuilt `installer\Maa-Ashapura-CRM-Setup.exe` and `APK\Maa-Ashapura-Sales-Tracker.apk`; refreshed both on GitHub Release `v1.0.3` (public download HTTP 200).
 - Live bundle `assets/index-MRze4LiN.js` verified. Git `main` pushed (`42aaada`).
 
+## Second-pass hardening (same day)
+- **Relational `bookings` table was empty** while `lpg_crm_sync` held the 4 bookings (salesman app only wrote `sales_visits` directly). Added `supabaseClient.pushBookingRow()` and called it from `addBooking`; backfilled the 4 existing 25-Dec bookings into the SQL `bookings` table (`BK-SV-0101`–`BK-SV-0104` verified).
+- **False "Uploaded" message:** `addSalesVisit` and `addBooking` now return the real cloud-upload result. The Salesman APK awaits both and only says "Uploaded" when cloud save succeeded; otherwise it shows a clear retry warning while the failed-push retry uploads automatically.
+- Synced settings bumped to **v1.0.5**; live bundle `assets/index-2LJVMb7O.js` confirmed; desktop setup and salesman APK refreshed on GitHub Release `v1.0.3`; 47/47 tests pass.
+
 ## Client action
 Open the CRM on the client PC and tap **Update Now** in the update popup. All 4 salesman entries will be visible in Dashboard, Bookings & Refills, Salesman GPS & Visits, and outgoing sync will no longer overwrite newer salesman entries.
