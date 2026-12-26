@@ -138,6 +138,12 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
     return Number.isFinite(n) ? n : fallback;
   };
 
+  const hasGpsCoords = (lat: unknown, lng: unknown): boolean => {
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    return Number.isFinite(nLat) && Number.isFinite(nLng) && !(nLat === 0 && nLng === 0);
+  };
+
   // Keep selected/beacon agent IDs aligned when salesTeam loads asynchronously from cloud
   useEffect(() => {
     if (matchedSalesman?.id) {
@@ -146,15 +152,19 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
       return;
     }
     if (salesTeam.length > 0) {
-      if (!salesTeam.some(a => a.id === selectedAgentId)) setSelectedAgentId(salesTeam[0].id);
-      if (!salesTeam.some(a => a.id === beaconAgentId)) setBeaconAgentId(salesTeam[0].id);
+      const preferredAgent = salesTeam.find(a => hasGpsCoords(a.latitude, a.longitude)) || salesTeam[0];
+      if (!salesTeam.some(a => a.id === selectedAgentId)) setSelectedAgentId(preferredAgent.id);
+      if (!salesTeam.some(a => a.id === beaconAgentId)) setBeaconAgentId(preferredAgent.id);
     }
   }, [salesTeam, matchedSalesman?.id]);
 
   const selectedAgent = salesTeam.find(a => a.id === selectedAgentId) || salesTeam[0];
-  const activeMapPoint = mapFocus || (selectedAgent
-    ? { lat: safeNum(selectedAgent.latitude, 23.1182), lng: safeNum(selectedAgent.longitude, 70.0391), label: `${selectedAgent.name} — ${selectedAgent.areaName}` }
-    : { lat: 23.1182, lng: 70.0391, label: 'Maa Ashapura Enterprise (Karmdhara Godown)' });
+  const fallbackGpsAgent = salesTeam.find(a => hasGpsCoords(a.latitude, a.longitude));
+  const activeMapPoint = mapFocus || (selectedAgent && hasGpsCoords(selectedAgent.latitude, selectedAgent.longitude)
+    ? { lat: Number(selectedAgent.latitude), lng: Number(selectedAgent.longitude), label: `${selectedAgent.name} — ${selectedAgent.areaName}` }
+    : fallbackGpsAgent
+      ? { lat: Number(fallbackGpsAgent.latitude), lng: Number(fallbackGpsAgent.longitude), label: `${fallbackGpsAgent.name} — ${fallbackGpsAgent.areaName}` }
+      : { lat: 23.1182, lng: 70.0391, label: 'Maa Ashapura Enterprise (Karmdhara Godown)' });
 
   // Subscribe to Supabase Realtime updates + auto-flush Offline GPS queue when back online.
   // Realtime events trigger a LIGHTWEIGHT GPS pull (sales_team + sales_visits only);
@@ -812,13 +822,21 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                 <div className="text-[11px] text-slate-700 bg-white/80 border border-slate-200/80 rounded-xl p-2.5 space-y-1">
                   <p className="font-semibold flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                    <span className="truncate">{agent.areaName}</span>
+                    <span className="truncate">{agent.areaName || (hasGpsCoords(agent.latitude, agent.longitude) ? 'GPS Locked' : 'Awaiting GPS Ping')}</span>
                   </p>
                   <div className="flex flex-wrap items-center justify-between text-[10px] text-slate-500">
-                    <span className="font-mono">
-                      GPS: {safeNum(agent.latitude, 23.1182).toFixed(4)}, {safeNum(agent.longitude, 70.0391).toFixed(4)} (±{agent.accuracyMeters || 15}m)
-                    </span>
-                    <span>Updated: {agent.lastUpdatedAt}</span>
+                    {hasGpsCoords(agent.latitude, agent.longitude) ? (
+                      <>
+                        <span className="font-mono">
+                          GPS: {Number(agent.latitude).toFixed(4)}, {Number(agent.longitude).toFixed(4)} (±{agent.accuracyMeters || 15}m)
+                        </span>
+                        <span>Updated: {agent.lastUpdatedAt || 'Just now'}</span>
+                      </>
+                    ) : (
+                      <span className="italic text-slate-400">
+                        Awaiting first live GPS signal from salesman APK
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -827,16 +845,20 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                     <Truck className="w-3.5 h-3.5 text-slate-400" />
                     {agent.vehicleNo || 'Two-Wheeler'} • {agent.visitsToday} Visits / {agent.ordersBookedToday} Orders
                   </span>
-                  <a
-                    href={`https://maps.google.com/?q=${agent.latitude},${agent.longitude}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={e => e.stopPropagation()}
-                    className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
-                  >
-                    <span>Google Maps</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  {hasGpsCoords(agent.latitude, agent.longitude) ? (
+                    <a
+                      href={`https://maps.google.com/?q=${agent.latitude},${agent.longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={e => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
+                    >
+                      <span>Google Maps</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-slate-400">No GPS Pin Yet</span>
+                  )}
                 </div>
               </div>
             );

@@ -133,13 +133,24 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
     );
     hqMarker.addTo(group);
 
-    // 2. Sales Team live markers
+    // 2. Sales Team live markers (spiral-offset overlapping pins so every
+    // salesman remains distinct and clickable even if parked at the same site)
+    const coordCount = new Map<string, number>();
     salesTeam.forEach((agent) => {
-      // Agents synced from cloud may carry missing/non-finite coords —
+      // Agents synced from cloud may carry missing/non-finite/zero coords —
       // Leaflet throws "Invalid LatLng" for those. Skip the marker.
       if (!hasValidCoords(agent.latitude, agent.longitude)) return;
+      const baseLat = Number(agent.latitude);
+      const baseLng = Number(agent.longitude);
+      const bucket = `${baseLat.toFixed(4)},${baseLng.toFixed(4)}`;
+      const dupIdx = coordCount.get(bucket) || 0;
+      coordCount.set(bucket, dupIdx + 1);
+      const angle = dupIdx * (Math.PI / 3);
+      const radius = dupIdx === 0 ? 0 : 0.00018;
+      const plotLat = baseLat + radius * Math.cos(angle);
+      const plotLng = baseLng + radius * Math.sin(angle);
       const staleMins = agentStalenessMinutes(agent.lastUpdatedAt);
-      const isStale = staleMins !== null && staleMins > 15;
+      const isStale = staleMins === null || staleMins > 15;
       const color = isStale
         ? '#94A3B8'
         : agent.status === 'Live Tracking'
@@ -149,11 +160,13 @@ export const LiveSalesMap: React.FC<LiveSalesMapProps> = ({
             : agent.status === 'Idle'
               ? '#D97706'
               : '#64748B';
-      const badgeSub = isStale
-        ? `OFFLINE · seen ${staleMins}m ago`
-        : agent.status;
+      const badgeSub = staleMins === null
+        ? 'No live GPS yet'
+        : isStale
+          ? `OFFLINE · seen ${staleMins}m ago`
+          : agent.status;
 
-      const marker = L.marker([agent.latitude, agent.longitude], {
+      const marker = L.marker([plotLat, plotLng], {
         icon: createBadgeIcon((agent.name || 'Staff').split(' ')[0], color, badgeSub)
       });
 

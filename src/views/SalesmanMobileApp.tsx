@@ -72,29 +72,29 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
 
   const [activeTab, setActiveTab] = useState<MobileTab>('upload');
 
-  // Resolve matching salesman agent record for this signed-in user (or auto-provision one)
+  // Resolve matching salesman agent record strictly for this signed-in user
+  // (never share fallback phone numbers or partial name matches across staff)
+  const expectedName = (currentUser.name || `${currentUser.firstName} ${currentUser.lastName}`.trim() || currentUser.email).trim();
   const matchedAgent: SalesAgentLocation =
     salesTeam.find((a) => {
       if (currentUser.salesAgentId && a.id === currentUser.salesAgentId) return true;
-      // Guarded matching (see SalesTrackingView): empty/short first names
-      // must never substring-match an arbitrary roster agent.
-      const firstNameKey = (currentUser.firstName || '').trim().toLowerCase();
-      if (firstNameKey.length >= 3 && (a.name || '').toLowerCase().includes(firstNameKey)) return true;
-      const userPhoneDigits = (currentUser.phone || '').replace(/\D/g, '');
-      if (userPhoneDigits.length >= 10 && (a.phone || '').replace(/\D/g, '').endsWith(userPhoneDigits.slice(-8))) return true;
+      if (a.id === `sa-${currentUser.id}`) return true;
+      if (!currentUser.salesAgentId && expectedName.length >= 3) {
+        return (a.name || '').trim().toLowerCase() === expectedName.toLowerCase();
+      }
       return false;
     }) || {
       id: currentUser.salesAgentId || `sa-${currentUser.id}`,
-      name: currentUser.name || `${currentUser.firstName} ${currentUser.lastName}`.trim(),
-      phone: currentUser.phone || '7801921514',
+      name: expectedName,
+      phone: currentUser.phone || '',
       role: 'Field Salesman',
       vehicleNo: 'GJ-12-SALES',
-      status: 'Live Tracking',
-      latitude: 23.1182,
-      longitude: 70.0391,
-      accuracyMeters: 20,
-      areaName: 'Anjar – Highway Route',
-      lastUpdatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      status: 'Offline',
+      latitude: 0,
+      longitude: 0,
+      accuracyMeters: 0,
+      areaName: 'Registered Salesman (Awaiting GPS Ping)',
+      lastUpdatedAt: '',
       batteryPercent: 100,
       ordersBookedToday: 0,
       visitsToday: 0,
