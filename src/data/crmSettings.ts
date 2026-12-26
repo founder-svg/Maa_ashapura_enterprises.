@@ -6,8 +6,8 @@ import type { CrmSettings } from '../types';
  * Windows desktop app and the salesman APK.
  */
 export const DEFAULT_CRM_SETTINGS: CrmSettings = {
-  version: '1.0.3',
-  whatsNew: 'One-tap CRM update popup with desktop/APK installer links, plus account-session and login persistence fixes.',
+  version: '1.0.4',
+  whatsNew: 'Salesman entries now sync reliably to desktop & web: failed uploads auto-retry and full sync hydrates before pushing.',
   billing: {
     invoiceTitle: 'GST TAX INVOICE',
     showLogo: true,

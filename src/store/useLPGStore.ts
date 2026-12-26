@@ -2902,7 +2902,7 @@ export function useLPGStore() {
         if (table === 'sales_team' || table === 'sales_pings' || table === 'sales_visits') {
           void globalSyncCoordinator.pullGpsFn().catch(() => {});
         } else {
-          void globalSyncCoordinator.pullFn({ silent: true }).catch(() => {});
+          void syncTick();
         }
       });
 
