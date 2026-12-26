@@ -10,7 +10,7 @@ const { DEFAULT_CRM_SETTINGS } = require('../src/data/crmSettings.ts');
 
 test('CRM settings defaults cover billing style, print style and update notes', () => {
   assert.equal(DEFAULT_CRM_SETTINGS.version, '1.0.5');
-  assert.match(DEFAULT_CRM_SETTINGS.whatsNew, /sync/i);
+  assert.match(DEFAULT_CRM_SETTINGS.whatsNew, /bookings|upload/i);
   assert.equal(DEFAULT_CRM_SETTINGS.billing.invoiceTitle, 'GST TAX INVOICE');
   assert.equal(typeof DEFAULT_CRM_SETTINGS.billing.showLogo, 'boolean');
   assert.equal(typeof DEFAULT_CRM_SETTINGS.billing.bankDetailsByDefault, 'boolean');
