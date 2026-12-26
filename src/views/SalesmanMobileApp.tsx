@@ -152,9 +152,9 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
   const [isGpsTracking, setIsGpsTracking] = useState(false);
   const [offlineCount, setOfflineCount] = useState(() => loadOfflineGpsQueue().length);
   const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number; acc: number }>({
-    lat: matchedAgent.latitude || 23.1182,
-    lng: matchedAgent.longitude || 70.0391,
-    acc: matchedAgent.accuracyMeters || 15
+    lat: Number(matchedAgent.latitude) || 0,
+    lng: Number(matchedAgent.longitude) || 0,
+    acc: Number(matchedAgent.accuracyMeters) || 0
   });
   const stopWatcherRef = useRef<(() => Promise<void>) | null>(null);
   const gpsWatchdogRef = useRef<number | null>(null);

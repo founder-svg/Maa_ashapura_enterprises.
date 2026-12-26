@@ -1213,6 +1213,16 @@ export const supabaseRestService = {
       )
       .on(
         'postgres_changes',
+        { event: '*', schema: 'public', table: 'crm_users' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles' },
+        (payload) => onSyncTrigger(payload)
+      )
+      .on(
+        'postgres_changes',
         { event: '*', schema: 'public', table: 'sales_visits' },
         (payload) => onSyncTrigger(payload)
       )

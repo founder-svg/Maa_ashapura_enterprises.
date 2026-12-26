@@ -389,6 +389,7 @@ function mergeArrayById<T extends { id?: string }>(local: T[], remote: T[], tomb
 const globalSyncCoordinator: {
   hooksCount: number;
   startupPulled: boolean;
+  lastDirectorySyncAt: number;
   teardown: (() => void) | null;
   autoBackupHooksCount: number;
   autoBackupTimerId: number | null;
@@ -398,6 +399,7 @@ const globalSyncCoordinator: {
 } = {
   hooksCount: 0,
   startupPulled: false,
+  lastDirectorySyncAt: 0,
   teardown: null,
   autoBackupHooksCount: 0,
   autoBackupTimerId: null,
@@ -405,6 +407,14 @@ const globalSyncCoordinator: {
   pullGpsFn: async () => undefined,
   retryPushFn: async () => {}
 };
+
+async function syncCloudDirectoryIfDue(force = false): Promise<void> {
+  if (!getSupabaseConfig().configured) return;
+  const now = Date.now();
+  if (!force && now - globalSyncCoordinator.lastDirectorySyncAt < 15000) return;
+  globalSyncCoordinator.lastDirectorySyncAt = now;
+  await authService.syncUsersFromCloud().catch(() => []);
+}
 
 /** Re-upload only collections whose previous cloud push failed (e.g. offline salesman entry). */
 async function retryPendingCloudPushes(): Promise<void> {
@@ -2726,6 +2736,7 @@ export function useLPGStore() {
         // device's roster overwrite another's (seen live: cloud payload had 1
         // agent while the sales_team table had 2). Union by id, newest wins.
         if (col === 'sales_team' && Array.isArray(res.data)) {
+          await syncCloudDirectoryIfDue();
           const teamTombstones = await fetchMergedTombstones('sales_team');
           const merged = mergeRegisteredSalesmen(
             mergeSalesRoster(readSalesRoster(), res.data as SalesAgentLocation[], teamTombstones),
@@ -2812,9 +2823,10 @@ export function useLPGStore() {
           role: (r.role || 'Field Salesman') as SalesAgentLocation['role'],
           vehicleNo: String(r.vehicle_no || ''),
           status: (r.status || 'Live Tracking') as SalesAgentLocation['status'],
-          latitude: Number(r.latitude) || 23.1182,
-          longitude: Number(r.longitude) || 70.0391,
-          accuracyMeters: Number(r.accuracy_meters) || 15,
+          // Never invent shared godown coordinates for agents without a GPS fix.
+          latitude: Number(r.latitude) || 0,
+          longitude: Number(r.longitude) || 0,
+          accuracyMeters: Number(r.accuracy_meters) || 0,
           areaName: String(r.area_name || ''),
           batteryPercent: r.battery_percent != null ? Number(r.battery_percent) : undefined,
           ordersBookedToday: Number(r.orders_booked_today) || 0,
@@ -2834,9 +2846,9 @@ export function useLPGStore() {
           role: 'Field Salesman',
           vehicleNo: '',
           status: 'Live Tracking',
-          latitude: Number(p.latitude) || 23.1182,
-          longitude: Number(p.longitude) || 70.0391,
-          accuracyMeters: p.accuracy_meters != null ? Number(p.accuracy_meters) : 15,
+          latitude: Number(p.latitude) || 0,
+          longitude: Number(p.longitude) || 0,
+          accuracyMeters: p.accuracy_meters != null ? Number(p.accuracy_meters) : 0,
           areaName: String(p.area_name || ''),
           batteryPercent: p.battery_percent != null ? Number(p.battery_percent) : undefined,
           ordersBookedToday: 0,
@@ -2876,6 +2888,7 @@ export function useLPGStore() {
         merged = mergeSalesRoster(merged, pingUpdates, tombstones);
       }
 
+      await syncCloudDirectoryIfDue();
       merged = mergeRegisteredSalesmen(merged, tombstones);
 
       if (merged.length > 0 || merged.length !== beforeRoster.length) {
@@ -2955,7 +2968,11 @@ export function useLPGStore() {
 
       const unsubscribeRealtime = supabaseRestService.subscribeToSalesGps((payload: any) => {
         const table = payload?.table || payload?.new?.collection_name || '';
-        if (table === 'sales_team' || table === 'sales_pings' || table === 'sales_visits') {
+        if (table === 'crm_users' || table === 'profiles') {
+          void syncCloudDirectoryIfDue(true)
+            .then(() => globalSyncCoordinator.pullGpsFn())
+            .catch(() => {});
+        } else if (table === 'sales_team' || table === 'sales_pings' || table === 'sales_visits') {
           void globalSyncCoordinator.pullGpsFn().catch(() => {});
         } else {
           void syncTick();

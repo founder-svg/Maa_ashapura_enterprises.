@@ -1199,18 +1199,22 @@ export const SalesTrackingView: React.FC<SalesTrackingViewProps> = ({
                 <div>
                   <p className="font-bold text-blue-950">Current GPS Area: {previewAgent.areaName}</p>
                   <p className="font-mono text-[11px] text-slate-600">
-                    LAT {safeNum(previewAgent.latitude, 23.1182).toFixed(5)} • LNG {safeNum(previewAgent.longitude, 70.0391).toFixed(5)} • Last Ping: {previewAgent.lastUpdatedAt}
+                    {hasGpsCoords(previewAgent.latitude, previewAgent.longitude)
+                      ? `LAT ${Number(previewAgent.latitude).toFixed(5)} • LNG ${Number(previewAgent.longitude).toFixed(5)} • Last Ping: ${previewAgent.lastUpdatedAt || '—'}`
+                      : 'No live GPS ping yet — awaiting location from this salesman’s Android APK'}
                   </p>
                 </div>
-                <a
-                  href={`https://maps.google.com/?q=${previewAgent.latitude},${previewAgent.longitude}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold inline-flex items-center gap-1"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  <span>Track on Maps</span>
-                </a>
+                {hasGpsCoords(previewAgent.latitude, previewAgent.longitude) && (
+                  <a
+                    href={`https://maps.google.com/?q=${previewAgent.latitude},${previewAgent.longitude}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Track on Maps</span>
+                  </a>
+                )}
               </div>
 
               <div>

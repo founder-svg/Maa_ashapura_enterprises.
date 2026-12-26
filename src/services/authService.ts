@@ -702,6 +702,11 @@ export const authService = {
       return true;
     });
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(merged));
+    try {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mae-staff-directory-updated', { detail: { count: merged.length } }));
+      }
+    } catch {}
 
     // If currently signed in user was revoked on another device, force logout
     const active = this.getActiveUser();
@@ -1128,8 +1133,13 @@ export const authService = {
 
     const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
     const passwordHash = await hashPassword(params.password.trim());
+    const userId = existing?.id || `usr-${Date.now()}`;
+    const resolvedSalesAgentId =
+      params.salesAgentId ??
+      existing?.salesAgentId ??
+      (accountType === 'salesman' ? `sa-${userId}` : null);
     const savedUser: AuthUser = {
-      id: existing?.id || `usr-${Date.now()}`,
+      id: userId,
       email: cleanEmail,
       password: passwordHash,
       firstName: params.firstName.trim(),
@@ -1142,7 +1152,7 @@ export const authService = {
       roleLabel,
       allowedPlatform: deriveAllowedPlatform(accountType),
       isVerified: true,
-      salesAgentId: params.salesAgentId ?? existing?.salesAgentId ?? null,
+      salesAgentId: resolvedSalesAgentId,
       approvedByEmail: OFFICIAL_BOSS_EMAIL,
       isActive: true,
       createdAt: existing?.createdAt || new Date().toISOString(),
@@ -1166,7 +1176,7 @@ export const authService = {
       roleLabel,
       allowedPlatform: savedUser.allowedPlatform,
       isVerified: true,
-      salesAgentId: params.salesAgentId ?? existing?.salesAgentId ?? null,
+      salesAgentId: resolvedSalesAgentId,
       phone: params.phone
     };
     let provisionedUserId: string | undefined;
@@ -1237,6 +1247,28 @@ export const authService = {
     }
     if (provisionedUserId) {
       await this.syncProfileMapping(savedUser, provisionedUserId).catch(() => {});
+    }
+    // Ensure crm_users also holds the updated name, phone, role & sales_agent_id
+    // (complete_otp_request updates password on conflict without touching name/sales_agent_id).
+    await this.saveUserToCloud(savedUser).catch(() => {});
+
+    // When a Field Salesman registers (e.g. from the Android APK), push them
+    // straight into Supabase `sales_team` so Boss CRM receives their name, phone
+    // and profile in real time without waiting for their first GPS ping.
+    if (savedUser.accountType === 'salesman' && resolvedSalesAgentId && getSupabaseConfig().configured) {
+      await supabaseRestService.pushSalesLocationRow({
+        id: resolvedSalesAgentId,
+        name: savedUser.name,
+        phone: savedUser.phone,
+        role: 'Field Salesman',
+        vehicleNo: 'GJ-12-SALES',
+        status: 'Offline',
+        latitude: 0,
+        longitude: 0,
+        accuracyMeters: 0,
+        areaName: 'Registered Salesman (Awaiting GPS Ping)',
+        lastUpdatedAt: ''
+      }).catch(() => {});
     }
 
     if (params.autoLogin !== false) {

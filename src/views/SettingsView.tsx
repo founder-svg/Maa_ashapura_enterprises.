@@ -104,6 +104,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUser = null }
 
   useEffect(() => {
     authService.syncUsersFromCloud().then(setStaffUsers);
+    const refreshStaff = () => setStaffUsers(authService.getRegisteredUsers());
+    window.addEventListener('mae-staff-directory-updated', refreshStaff);
+    return () => window.removeEventListener('mae-staff-directory-updated', refreshStaff);
   }, []);
 
   // Pending email-approval requests (boss only) — instant in-app approvals,
