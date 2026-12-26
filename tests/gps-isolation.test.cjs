@@ -10,9 +10,10 @@ test('no shared godown fallback coordinates are assigned to salesmen without GPS
   const store = read('src/store/useLPGStore.ts');
   const merge = store.slice(store.indexOf('function mergeRegisteredSalesmen'), store.indexOf('type StockBucketKey'));
   assert.match(merge, /latitude: 0,\s*longitude: 0/);
-  const gpsPull = store.slice(store.indexOf('const pullSalesGpsFromCloud'), store.indexOf('const syncPullFromCloud'));
+  const gpsPull = store.slice(store.indexOf('const pullSalesGpsFromCloud'), store.indexOf('// Keep the latest pull implementations reachable'));
   assert.doesNotMatch(gpsPull, /Number\((r|p)\.latitude\) \|\| 23\.1182/);
-  assert.match(gpsPull, /latitude: Number\((r|p)\.latitude\) \|\| 0/);
+  assert.match(gpsPull, /latitude: Number\(r\.latitude\) \|\| 0/);
+  assert.match(gpsPull, /latitude: Number\(p\.latitude\) \|\| 0/);
   const apk = read('src/views/SalesmanMobileApp.tsx');
   assert.doesNotMatch(apk, /matchedAgent\.latitude \|\| 23\.1182/);
 });
