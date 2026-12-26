@@ -451,6 +451,16 @@ export const authService = {
             // and via crm_users/profiles.is_active in syncUsersFromCloud().
             // Never expose a stored password through the session object.
             const { password: _storedPassword, ...safeUser } = parsed;
+            const emailLower = String(safeUser.email || '').trim().toLowerCase();
+            if (
+              (emailLower === OFFICIAL_BOSS_EMAIL || emailLower === LEGACY_BOSS_EMAIL) &&
+              (/bharat/i.test(safeUser.firstName || '') || /bharat/i.test(safeUser.name || ''))
+            ) {
+              safeUser.firstName = 'Love';
+              safeUser.lastName = 'Thacker';
+              safeUser.name = 'Love Thacker (Proprietor)';
+              try { storage.setItem(ACTIVE_SESSION_USER_KEY, JSON.stringify(safeUser)); } catch {}
+            }
             return safeUser;
           }
         }

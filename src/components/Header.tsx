@@ -259,7 +259,11 @@ export const Header: React.FC<HeaderProps> = ({
         {currentUser && (
           <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
             <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
-            <span>{currentUser.firstName}</span>
+            <span>
+              {currentUser.accountType === 'boss' || /bharat/i.test(currentUser.firstName || '')
+                ? 'Love Thacker'
+                : currentUser.firstName}
+            </span>
             <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-200/70 text-amber-950 uppercase">
               {currentUser.accountType}
             </span>
