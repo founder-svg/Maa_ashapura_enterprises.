@@ -6,8 +6,8 @@ import type { CrmSettings } from '../types';
  * Windows desktop app and the salesman APK.
  */
 export const DEFAULT_CRM_SETTINGS: CrmSettings = {
-  version: '1.0.5',
-  whatsNew: 'Salesman bookings now mirror to the SQL bookings table, and the APK confirms real cloud upload before reporting success.',
+  version: '1.0.6',
+  whatsNew: 'Live tracking fix: salesmen without a GPS ping are no longer plotted at a shared fake location; each agent uses their own live GPS.',
   billing: {
     invoiceTitle: 'GST TAX INVOICE',
     showLogo: true,
