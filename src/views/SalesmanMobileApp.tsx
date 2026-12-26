@@ -699,8 +699,10 @@ export const SalesmanMobileApp: React.FC<SalesmanMobileAppProps> = ({
       notes: `Uploaded via Salesman APK (${visitNo})`
     };
 
-    addSalesVisit(newVisit);
-    addBooking(linkedBooking);
+    const [visitUploaded, bookingUploaded] = await Promise.all([
+      addSalesVisit(newVisit),
+      addBooking(linkedBooking)
+    ]);
     if (typeof lat === 'number' && typeof lng === 'number') {
       supabaseRestService
         .pushSalesLocationRow({
