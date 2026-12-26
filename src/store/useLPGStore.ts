@@ -2123,7 +2123,7 @@ export function useLPGStore() {
     recordAudit('Inventory', 'PRODUCT_UPDATED', updated.name, `Updated rate ₹${updated.sellingPrice}${bucketDeltas.length ? ` · ${remarks || 'stock adjusted'}` : ''}`);
   };
 
-  const addBooking = (b: Booking) => {
+  const addBooking = (b: Booking): Promise<boolean> => {
     let bookingToStore = b;
     if (
       (b.customerId || '').startsWith('walkin-') ||
@@ -2163,15 +2163,19 @@ export function useLPGStore() {
         });
       }
     }
-    setBookings((prev) => {
-      const next = [bookingToStore, ...prev];
-      saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
-      apiClient.syncCollection('bookings', next, `New booking ${bookingToStore.bookingNumber}`).catch(() => {});
-      return next;
-    });
+    const currentBookings = mergeArrayById(getStored<Booking[]>(STORAGE_KEYS.BOOKINGS, bookings), bookings);
+    const next = [bookingToStore, ...currentBookings.filter(x => x.id !== bookingToStore.id)];
+    saveAndBroadcast(STORAGE_KEYS.BOOKINGS, next);
+    setBookings(next);
+    // Mirror to both the sync collection and the relational bookings table, and
+    // return the upload result so the Salesman APK can confirm real cloud save.
+    const uploadPromise = apiClient
+      .syncCollection('bookings', next, `New booking ${bookingToStore.bookingNumber}`)
+      .then(r => r.ok && r.target !== 'local_cache');
+    supabaseRestService.pushBookingRow(bookingToStore).catch(() => {});
     recordAudit('Bookings', 'BOOKING_CREATED', bookingToStore.bookingNumber, `${bookingToStore.customerName} (${bookingToStore.quantity}x ${bookingToStore.productName})`);
-    // Phase 1: micro-JSON order snapshot to Cloudinary (maa_ashapura/orders/<id>)
     uploadMicroJson('orders', bookingToStore.id, bookingToStore).catch(() => {});
+    return uploadPromise;
   };
 
   const updateBookingStatus = (id: string, status: Booking['status']) => {
@@ -2435,13 +2439,14 @@ export function useLPGStore() {
     recordAudit('Sales Tracking', 'SALESMAN_DELETED', target?.name || agentId, 'Removed salesman from GPS tracker');
   };
 
-  const addSalesVisit = (visit: SalesVisitOrder) => {
-    setSalesVisits(prev => {
-      const next = [visit, ...prev];
-      saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
-      apiClient.syncCollection('sales_visits', next, `Field visit ${visit.visitNumber} (${visit.hotelName})`).catch(() => {});
-      return next;
-    });
+  const addSalesVisit = (visit: SalesVisitOrder): Promise<boolean> => {
+    const currentVisits = mergeArrayById(getStored<SalesVisitOrder[]>(STORAGE_KEYS.SALES_VISITS, salesVisits), salesVisits);
+    const next = [visit, ...currentVisits.filter(x => x.id !== visit.id)];
+    saveAndBroadcast(STORAGE_KEYS.SALES_VISITS, next);
+    setSalesVisits(next);
+    const uploadPromise = apiClient
+      .syncCollection('sales_visits', next, `Field visit ${visit.visitNumber} (${visit.hotelName})`)
+      .then(r => r.ok && r.target !== 'local_cache');
     // Increment salesman visit counter + update latest GPS if provided
     setSalesTeam(prev => {
       const next = prev.map(a =>
@@ -2466,6 +2471,7 @@ export function useLPGStore() {
     // Phase 1: micro-JSON activity snapshot to Cloudinary (maa_ashapura/salesman_activities/<id>)
     uploadMicroJson('salesmanActivities', visit.id, visit).catch(() => {});
     recordAudit('Sales Tracking', 'FIELD_VISIT_LOGGED', visit.hotelName, `${visit.salesmanName} • ${visit.orderDetails}`);
+    return uploadPromise;
   };
 
   const updateSalesVisit = (updated: SalesVisitOrder) => {

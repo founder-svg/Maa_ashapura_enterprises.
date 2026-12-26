@@ -360,6 +360,69 @@ export const supabaseRestService = {
     }
   },
 
+  /** Mirror a salesman booking into the relational `bookings` table. */
+  async pushBookingRow(b: {
+    id: string;
+    bookingNumber: string;
+    customerId?: string;
+    customerName?: string;
+    hotelName?: string;
+    customerPhone?: string;
+    customerAddress?: string;
+    locationLabel?: string;
+    latitude?: number;
+    longitude?: number;
+    productId?: string;
+    productName?: string;
+    quantity?: number;
+    orderDetails?: string;
+    bookingDate?: string;
+    requestedDate?: string;
+    status?: string;
+    source?: string;
+    assignedDeliveryStaff?: string;
+    notes?: string;
+  }): Promise<{ ok: boolean }> {
+    const cfg = getSupabaseConfig();
+    if (!cfg.configured) return { ok: false };
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/bookings`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${await accessTokenFor(cfg)}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify([{
+          id: b.id,
+          booking_number: b.bookingNumber,
+          customer_id: b.customerId || null,
+          customer_name: b.customerName || b.hotelName || '',
+          hotel_name: b.hotelName || b.customerName || '',
+          customer_phone: b.customerPhone || '',
+          customer_address: b.customerAddress || '',
+          location_label: b.locationLabel || '',
+          latitude: b.latitude ?? null,
+          longitude: b.longitude ?? null,
+          product_id: b.productId || null,
+          product_name: b.productName || '',
+          quantity: b.quantity ?? 1,
+          order_details: b.orderDetails || '',
+          booking_date: b.bookingDate || '',
+          requested_date: b.requestedDate || '',
+          status: b.status || 'Confirmed',
+          source: b.source || 'Sales App',
+          assigned_delivery_staff: b.assignedDeliveryStaff || '',
+          notes: b.notes || ''
+        }])
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
+
   /** Insert one live GPS ping into `sales_pings` (Step 2 wires the beacon to this). */
   async pushSalesPing(ping: {
     salesAgentId: string;
